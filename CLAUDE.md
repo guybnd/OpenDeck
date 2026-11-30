@@ -35,6 +35,8 @@ Three pillars:
 - **Supply chain:** pin exact versions, commit lockfiles, vendor third-party plugin source we bundle, and check licences before vendoring (OpenDeck is GPL; confirm `opendeck-akp03` and `mirajazz` licences).
 - **No network calls by default** except what a feature needs. Upstream fetches remote catalogues in `src/components/PluginManager.svelte` and has an update check (`updatecheck` in `src-tauri/src/store/mod.rs`, env `OPENDECK_DISABLE_UPDATE_CHECK`). Default these off.
 - Branch per task; PRs into `main` of this fork. Don't push to `nekename/OpenDeck`.
+- **No CI until the first versioned release.** Build and test locally on every change (`powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test`); no CI or cloud gates. Fork code ships with tests. Dev loop: `docs/fork/DEV.md`.
+- **Claude merges its own PRs** once local checks pass; don't wait for Guy. Run things on his PC via Remote Control rather than handing him commands.
 - **Event Horizon board** (`.claude/rules/event-horizon.md`): follow its board rules only when the `event-horizon` MCP tools are available (local sessions on Guy's PC; the server is localhost-only). Cloud sessions can't reach it, so they raise decisions in chat with pick pages / a TL;DR as below, and never edit `.flux/` or the `flux-data` branch.
 
 ## Talking to Guy
