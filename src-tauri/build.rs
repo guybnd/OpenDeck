@@ -1,11 +1,16 @@
 use std::fs;
 
+#[path = "build/plugin_sync.rs"]
+mod plugin_sync; // fork
+
 fn main() {
 	#[cfg(not(debug_assertions))]
 	println!("cargo:rerun-if-changed=../plugins");
 	if let Err(error) = || -> Result<(), std::io::Error> {
 		for entry in fs::read_dir("../plugins")?.flatten() {
-			let out_dir = std::path::Path::new("target").join("plugins").join(entry.file_name());
+			// fork: build into a staging dir, then sync changed files into target/plugins.
+			let out_dir = std::path::Path::new("target").join("plugins-build").join(entry.file_name());
+			let final_dir = std::path::Path::new("target").join("plugins").join(entry.file_name());
 			fs::create_dir_all(&out_dir)?;
 			let mut command = std::process::Command::new("deno");
 			// fork: `deno task tauri dev` drops `ProgramFiles(x86)` (not a plain identifier), which
@@ -31,6 +36,7 @@ fn main() {
 			if !status.success() {
 				panic!("Failed to build plugin {}: status code {}", entry.file_name().to_string_lossy(), status.code().unwrap());
 			}
+			plugin_sync::sync_dir(&out_dir, &final_dir)?;
 		}
 
 		Ok(())

@@ -50,6 +50,7 @@ if ($Test) {
 		@{ Name = 'claude plugin fmt'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
 		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo test --locked } },
+		@{ Name = 'plugin sync test'; Dir = '.'; Cmd = { rustc --edition 2024 --test src-tauri\build\plugin_sync.rs -o "$env:TEMP\plugin_sync_test.exe"; if ($LASTEXITCODE -eq 0) { & "$env:TEMP\plugin_sync_test.exe" } } },
 		@{ Name = 'whisper plugin fmt'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		@{ Name = 'whisper plugin clippy'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
 		@{ Name = 'whisper plugin test'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo test --locked } },
