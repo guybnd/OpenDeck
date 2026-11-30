@@ -9,3 +9,14 @@ node_modules
 !.env.example
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# flux-data orphan mode
+.flux/*.md
+.flux/*.body-history.json
+.flux/config.json
+.flux/assets/
+.flux/read-state.json
+.flux/open-prompts.json
+.flux/open-prompts.json.tmp
+.flux/memory/
+.flux-store/
