@@ -7,7 +7,17 @@ fn main() {
 		for entry in fs::read_dir("../plugins")?.flatten() {
 			let out_dir = std::path::Path::new("target").join("plugins").join(entry.file_name());
 			fs::create_dir_all(&out_dir)?;
-			let status = std::process::Command::new("deno")
+			let mut command = std::process::Command::new("deno");
+			// fork: `deno task tauri dev` drops `ProgramFiles(x86)` (not a plain identifier), which
+			// plugin builds need to find Visual Studio Build Tools and the Windows SDK.
+			if cfg!(windows)
+				&& std::env::var_os("ProgramFiles(x86)").is_none()
+				&& let Some(mut x86) = std::env::var_os("ProgramFiles")
+			{
+				x86.push(" (x86)");
+				command.env("ProgramFiles(x86)", x86);
+			}
+			let status = command
 				.args([
 					"run",
 					"--lock=target/deno.lock",

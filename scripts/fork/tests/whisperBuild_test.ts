@@ -1,6 +1,6 @@
 // fork: tests for the push-to-talk plugin's build helpers. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { clangArgs, cudaRuntimeDlls, cudaVars, newest, targetDir } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
+import { clangArgs, cudaRuntimeDlls, cudaVars, newest, targetDir, withProgramFilesX86 } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
 
 Deno.test("newest picks the highest dotted version", () => {
 	assert.equal(newest(["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"]), "10.0.26100.0");
@@ -45,4 +45,10 @@ Deno.test("reads the CUDA_PATH vars from reg query output", () => {
 		CUDA_PATH_V12_9: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.9",
 	});
 	assert.deepEqual(cudaVars("nothing"), {});
+});
+
+Deno.test("ProgramFiles(x86) is restored when deno task dropped it", () => {
+	assert.equal(withProgramFilesX86({ ProgramFiles: "C:\\Program Files" })["ProgramFiles(x86)"], "C:\\Program Files (x86)");
+	assert.equal(withProgramFilesX86({ "ProgramFiles(x86)": "D:\\X", ProgramFiles: "C:\\P" })["ProgramFiles(x86)"], "D:\\X");
+	assert.equal(withProgramFilesX86({ HOME: "/home/guy" })["ProgramFiles(x86)"], undefined);
 });
