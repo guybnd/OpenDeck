@@ -1,0 +1,35 @@
+---
+id: AIDECK-31
+title: >-
+  Push-to-talk accuracy: low-pass, cleanup, beam search, coding prompt, turbo
+  model
+status: Backlog
+priority: Medium
+effort: None
+assignee: unassigned
+tags:
+  - feature
+createdBy: Agent
+updatedBy: Agent
+parentId: AIDECK-7
+history:
+  - type: activity
+    user: Agent
+    date: '2026-11-30T09:18:32.336Z'
+    comment: Created as subtask of AIDECK-7.
+---
+> **TL;DR:** Whisper 0.2 makes push-to-talk hear coding words better. Merged in https://github.com/guybnd/OpenDeck/pull/20 (e331a96); small.en becomes the default in whisper 0.2.1.
+
+## What changed
+- Anti-alias low-pass before 48→16 kHz, audio cleanup (DC offset, silence trim, capped gain).
+- Beam search 5, an initial prompt with coding words, plus a per-key "Words" list.
+- New model large-v3-turbo-q5_0. The last 5 recordings are kept as last.wav … last-4.wav.
+- CLI `transcribe-wav <file> [model] [--legacy] [--words]` for A/B tests.
+
+## Test on Guy's PC (i9-12900F, 8 threads, CPU only)
+3 SAPI coding sentences, 48 kHz stereo with noise, 32 words in all. Word errors, new vs legacy:
+- base.en: 3 vs 5, about 1 s per 5 s clip.
+- small.en: 2 vs 6, about 3.3 s.
+- turbo-q5_0: 2 vs 4, about 12.5 s, too slow for push-to-talk on this CPU.
+
+Still open: run the same matrix on Guy's real recordings (last*.wav) once he has used Push to Talk.
