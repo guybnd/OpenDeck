@@ -22,6 +22,8 @@
 				const model = document.getElementById("model");
 				const enter = document.getElementById("enter");
 				enter.checked = !!settings.enter;
+				const words = document.getElementById("words");
+				words.value = settings.words ?? "";
 
 				ask = (request) => websocket.send(JSON.stringify({
 					event: "sendToPlugin",
@@ -30,7 +32,7 @@
 					payload: { request, model: model.value },
 				}));
 				save = () => {
-					settings = { model: model.value, enter: enter.checked };
+					settings = { model: model.value, enter: enter.checked, words: words.value };
 					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
 					ask("status");
 				};
@@ -85,11 +87,16 @@
 			<label class="sdpi-item-value"><input type="checkbox" id="enter" onchange="save()" /> press Enter (send right away)</label>
 		</div>
 		<div class="sdpi-item">
+			<div class="sdpi-item-label">Words</div>
+			<textarea id="words" class="sdpi-item-value" rows="3" oninput="save()" placeholder="Names and terms it should spell right, e.g. Guy, Event Horizon, FHOOU"></textarea>
+		</div>
+		<div class="sdpi-item">
 			<div class="sdpi-item-label"></div>
 			<button id="download" class="sdpi-item-value" onclick="ask('download')">Download model</button>
 		</div>
 		<p id="status" class="note">Connecting…</p>
 		<p class="note">Speech never leaves this PC. The model downloads once from Hugging Face (whisper.cpp's official files) only when you press Download, and is checked against a pinned hash. Saved in <code id="dir"></code>.</p>
-		<p class="note">Text is typed into whichever window has focus, e.g. the Claude prompt box.</p>
+		<p class="note">Text is typed into whichever window has focus, e.g. the Claude prompt box. Coding words (Claude, PR, cargo, Svelte…) are already known; add your own above.</p>
+		<p class="note">Your last 5 recordings are kept as last.wav, last-1.wav … in the folder above (never sent anywhere) so accuracy can be tuned.</p>
 	</body>
 </html>
