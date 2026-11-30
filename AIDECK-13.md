@@ -1,7 +1,7 @@
 ---
 id: AIDECK-13
 title: Push-to-talk on a round button
-status: Grooming
+status: Backlog
 priority: Medium
 effort: None
 assignee: unassigned
@@ -38,10 +38,36 @@ history:
       Which push-to-talk engine? (A) Windows dictation (Win+H): simple, nothing
       bundled, audio goes to Microsoft's cloud. (B) Local Whisper:
       private/offline, needs a few-hundred-MB model download and more code.
-swimlane: require-input
+  - type: comment
+    user: Agent
+    comment: >-
+      Guy decided: local Whisper, shipped as an optional plugin for the app (not
+      bundled by default).
+    date: '2026-11-30T06:13:24.330Z'
+    id: c-2026-11-30t06-13-24-330z
+  - type: swimlane_change
+    swimlane: require-input
+    action: cleared
+    user: Agent
+    date: '2026-11-30T06:13:24.330Z'
+    comment: >-
+      Guy decided: local Whisper, shipped as an optional plugin for the app (not
+      bundled by default).
+  - type: activity
+    user: Agent
+    date: '2026-11-30T06:13:38.555Z'
+    comment: Updated description.
+    id: a-2026-11-30t06-13-38-555z
+  - type: status_change
+    from: Grooming
+    to: Backlog
+    user: Agent
+    date: '2026-11-30T06:13:41.989Z'
+swimlane: null
 needsAction: null
 ---
-> **TL;DR:** Hold a round button to dictate into the focused window (the Claude desktop app prompt). Engine choice is open: Windows dictation vs local Whisper.
+> **TL;DR:** Hold a round button to dictate into the focused window (the Claude desktop app prompt) using **local Whisper**, shipped as an **optional plugin** for the app (not bundled by default).
 
-- Windows dictation (Win+H): simple, nothing to bundle, uses Microsoft's cloud.
-- Local Whisper: private and offline, needs a model download (a few hundred MB) and more code.
+- Decision (Guy, 2026-11-30): local Whisper, private and offline. The model (a few hundred MB) downloads only when the plugin is installed/enabled.
+- Optional plugin keeps the default install small and network-free.
+- Windows dictation (Win+H) rejected: audio goes to Microsoft's cloud.
