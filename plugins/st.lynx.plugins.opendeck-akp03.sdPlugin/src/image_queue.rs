@@ -22,6 +22,9 @@ use crate::{
 
 static QUEUES: LazyLock<Mutex<HashMap<String, Vec<SetImageEvent>>>> =
     LazyLock::new(Default::default);
+/// One USB write sequence at a time per process: an image is several HID reports, and a
+/// keep-alive landing in the middle of one could confuse the deck's firmware.
+pub static WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static WAKE: LazyLock<Mutex<HashMap<String, Arc<Notify>>>> = LazyLock::new(Default::default);
 
 fn wake(device: &str) -> Arc<Notify> {
@@ -67,6 +70,7 @@ pub async fn writer_task(device_id: String) {
         let batch = std::mem::take(QUEUES.lock().unwrap().entry(device_id.clone()).or_default());
         for evt in batch {
             let result = {
+                let _write = WRITE.lock().await;
                 let devices = DEVICES.read().await;
                 let Some(device) = devices.get(&device_id) else {
                     return;

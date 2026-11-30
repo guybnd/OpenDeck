@@ -1,6 +1,6 @@
 //! fork: Deck UX v2 pages for the AI Dock Claude plugin, built for you like the menu page
 //! (deck_menu.rs): the "AI Dock" home page (layout Context: urgent sessions on top, actions for
-//! the selected one below, round buttons Talk here / Talk to session / Stop, knobs Steer / Browse / Volume) and
+//! the selected one below, round buttons Talk here / Talk to session / Send-Redo, knobs Steer / Browse / Volume) and
 //! the "AI Dock Launchpad" (recent projects). The first time a deck connects, it is switched to
 //! the home page once; after that your choice of profile sticks.
 
@@ -16,14 +16,16 @@ const NEXT_BUTTON: &str = "com.guybnd.aideck.claude.next";
 const STOP_SELECTED: &str = "com.guybnd.aideck.claude.stopselected";
 /// Optional plugin (needs CMake to build); its key is left empty when it isn't there.
 const TALK: &str = "com.guybnd.aideck.whisper.ptt";
+/// Push-to-talk's Send / Redo: tap = send the last text, hold = say it again.
+const SEND: &str = "com.guybnd.aideck.whisper.send";
 const STEER: &str = "com.guybnd.aideck.claude.steer";
 const BROWSE: &str = "com.guybnd.aideck.claude.scroll";
 const VOLUME: &str = "com.guybnd.aideck.claude.volume";
 const LAUNCH_ITEM: &str = "com.guybnd.aideck.claude.launchitem";
 
 /// Home page key `position`: top row = sessions, second row = three actions, bottom row (the
-/// N3's round buttons) = Talk into the focused window, Talk to the selected session, Stop the
-/// selected session. Decks narrower than 3 keys get sessions only.
+/// N3's round buttons) = Talk into the focused window, Talk to the selected session, Send / Redo.
+/// Decks narrower than 3 keys get sessions only.
 pub fn home_key(position: u8, rows: u8, columns: u8) -> Option<&'static str> {
 	let (row, column) = (position / columns.max(1), position % columns.max(1));
 	if row == 0 || columns < 3 {
@@ -33,7 +35,7 @@ pub fn home_key(position: u8, rows: u8, columns: u8) -> Option<&'static str> {
 		return ACTS.get(column as usize).copied();
 	}
 	if row + 1 == rows {
-		return [TALK, TALK, STOP_SELECTED].get(column as usize).copied();
+		return [TALK, TALK, SEND].get(column as usize).copied();
 	}
 	None
 }
@@ -89,7 +91,7 @@ fn applied() -> Vec<String> {
 /// the home page and make it the selected profile.
 pub async fn first_run(device: &str) {
 	match upgrade(device).await {
-		Ok(true) => log::info!("{device}: AI Dock round buttons are now Talk here / Talk to session / Stop"),
+		Ok(true) => log::info!("{device}: AI Dock round buttons are now Talk here / Talk to session / Send-Redo"),
 		Ok(false) => {}
 		Err(error) => log::warn!("AI Dock page upgrade skipped: {error:#}"),
 	}
@@ -118,8 +120,10 @@ pub async fn first_run(device: &str) {
 	tokio::spawn(tell_editor(device.to_owned()));
 }
 
-/// The first home page had Home / Talk / Next on the bottom row. If a deck's page still has
-/// exactly that (you didn't change it), swap in the current bottom row. Ok(true) = changed.
+/// Bottom rows earlier versions built. A page that still has one of them exactly (you didn't
+/// change it) gets the current bottom row. Ok(true) = changed.
+const OLD_BOTTOM_ROWS: [[&str; 3]; 2] = [[HOME_BUTTON, TALK, NEXT_BUTTON], [TALK, TALK, STOP_SELECTED]];
+
 async fn upgrade(device_id: &str) -> anyhow::Result<bool> {
 	use crate::shared::{CATEGORIES, DEVICES};
 	let Some(device) = DEVICES.get(device_id).map(|d| d.clone()) else { return Ok(false) };
@@ -128,15 +132,15 @@ async fn upgrade(device_id: &str) -> anyhow::Result<bool> {
 	}
 	let actions: Vec<crate::shared::Action> = CATEGORIES.read().await.values().flat_map(|c| c.actions.iter().cloned()).collect();
 	let find = |uuid: &str| actions.iter().find(|a| a.uuid == uuid).cloned();
-	if find(STOP_SELECTED).is_none() || find(TALK).is_none() {
-		return Ok(false); // older Claude plugin, or push-to-talk not loaded: keep the old row
+	if find(SEND).is_none() || find(TALK).is_none() {
+		return Ok(false); // push-to-talk not loaded (or too old): keep the row
 	}
 	let mut locks = crate::store::profiles::acquire_locks_mut().await;
 	let store = locks.profile_stores.get_profile_store_mut(&device, HOME).await?;
 	let start = ((device.rows - 1) * device.columns) as usize;
-	let old = [HOME_BUTTON, TALK, NEXT_BUTTON];
 	let uuid_at = |i: usize| store.value.keys.get(i).and_then(|k| k.as_ref()).map(|k| k.action.uuid.clone());
-	if (0..3).any(|c| uuid_at(start + c).as_deref() != Some(old[c])) {
+	let row: Vec<Option<String>> = (0..3).map(|c| uuid_at(start + c)).collect();
+	if !OLD_BOTTOM_ROWS.iter().any(|old| old.iter().zip(&row).all(|(o, r)| r.as_deref() == Some(*o))) {
 		return Ok(false);
 	}
 	for c in 0..3u8 {
@@ -179,17 +183,7 @@ mod tests {
 		let keys: Vec<_> = (0..9).map(|p| home_key(p, 3, 3)).collect();
 		assert_eq!(
 			keys,
-			[
-				Some(SLOT),
-				Some(SLOT),
-				Some(SLOT),
-				Some(ACTS[0]),
-				Some(ACTS[1]),
-				Some(ACTS[2]),
-				Some(TALK),
-				Some(TALK),
-				Some(STOP_SELECTED)
-			]
+			[Some(SLOT), Some(SLOT), Some(SLOT), Some(ACTS[0]), Some(ACTS[1]), Some(ACTS[2]), Some(TALK), Some(TALK), Some(SEND)]
 		);
 		assert_eq!(home_key_settings(6, 3, 3), Some(serde_json::json!({ "target": "focused" })), "left: types where you are");
 		assert_eq!(home_key_settings(7, 3, 3), Some(serde_json::json!({ "target": "auto" })), "middle: to the selected session");
@@ -201,7 +195,7 @@ mod tests {
 
 	#[test]
 	fn other_shapes() {
-		// 5x3 Stream Deck: 5 sessions, 3 actions + 2 empty, Talk/Talk/Stop + 2 empty.
+		// 5x3 Stream Deck: 5 sessions, 3 actions + 2 empty, Talk/Talk/Send + 2 empty.
 		assert_eq!(home_key(4, 3, 5), Some(SLOT));
 		assert_eq!(home_key(7, 3, 5), Some(ACTS[2]));
 		assert_eq!(home_key(8, 3, 5), None);

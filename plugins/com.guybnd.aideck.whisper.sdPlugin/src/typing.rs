@@ -53,6 +53,44 @@ pub fn type_text(_text: &str, _enter: bool) -> anyhow::Result<()> {
 	anyhow::bail!("typing is only implemented on Windows")
 }
 
+/// Press Enter (`enter`) or Backspace `times` times in the focused window.
+#[cfg(windows)]
+pub fn press(enter: bool, times: usize) -> anyhow::Result<()> {
+	use windows::Win32::UI::Input::KeyboardAndMouse::{
+		INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+		VK_BACK, VK_RETURN,
+	};
+	let vk = if enter { VK_RETURN } else { VK_BACK };
+	let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+		r#type: INPUT_KEYBOARD,
+		Anonymous: INPUT_0 {
+			ki: KEYBDINPUT {
+				wVk: vk,
+				wScan: 0,
+				dwFlags: flags,
+				time: 0,
+				dwExtraInfo: 0,
+			},
+		},
+	};
+	let inputs: Vec<INPUT> = (0..times)
+		.flat_map(|_| [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)])
+		.collect();
+	for chunk in inputs.chunks(64) {
+		let sent = unsafe { SendInput(chunk, std::mem::size_of::<INPUT>() as i32) };
+		if sent as usize != chunk.len() {
+			anyhow::bail!("Windows blocked typed input (is an admin window focused?)");
+		}
+		std::thread::sleep(std::time::Duration::from_millis(5));
+	}
+	Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn press(_enter: bool, _times: usize) -> anyhow::Result<()> {
+	anyhow::bail!("typing is only implemented on Windows")
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

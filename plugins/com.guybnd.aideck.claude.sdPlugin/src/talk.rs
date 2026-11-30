@@ -62,6 +62,8 @@ pub enum Outcome {
 	Taken,
 	/// Taken; send `serial`'s text after [`SEND_DELAY`].
 	SendLater(u64),
+	/// Taken; send the waiting text now (push-to-talk's Send button).
+	SendNow,
 }
 
 /// Apply a message. `home`: the home page is on the deck; `selected`: its selected session.
@@ -110,6 +112,11 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 			*talk = None;
 			Outcome::Taken
 		}
+		// Send button: skip the wait. Nothing waiting: declined, push-to-talk presses Enter.
+		"send" => match talk.as_ref().map(|t| &t.phase) {
+			Some(Phase::Pending { .. }) => Outcome::SendNow,
+			_ => Outcome::Declined,
+		},
 		_ => Outcome::Declined,
 	}
 }
@@ -285,6 +292,16 @@ mod tests {
 		assert!(!cancel_pending(), "knobs don't cancel while you talk");
 		assert!(cancel());
 		update(&msg("cancel", ""), true, None, now);
+
+		// Send: only while a transcript waits.
+		assert_eq!(update(&msg("send", ""), true, None, now), Outcome::Declined);
+		update(&msg("listening", ""), true, Some("s2".into()), now);
+		update(&msg("text", "go"), true, None, now);
+		assert_eq!(update(&msg("send", ""), true, None, now), Outcome::SendNow);
+		assert_eq!(
+			take_pending(None),
+			Some(("go".into(), Some("s2".into())))
+		);
 
 		// Empty transcript: taken, nothing pending.
 		update(&msg("listening", ""), true, None, now);
