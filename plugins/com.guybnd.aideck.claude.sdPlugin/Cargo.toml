@@ -1,6 +1,6 @@
 [package]
 name = "aideck-claude"
-version = "0.12.8"
+version = "0.13.0"
 authors = ["guybnd"]
 license = "GPL-3.0-or-later"
 edition = "2024"
@@ -17,6 +17,8 @@ tokio = { version = "=1.49.0", features = ["rt-multi-thread", "macros", "time", 
 tiny_http = "=0.12.0"
 
 [target.'cfg(windows)'.dependencies]
+# fork: read-only access to Windows' notification database (project threads). MIT, bundled SQLite.
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
 windows = { version = "=0.62.2", features = [
 	"Win32_Foundation",
 	"Win32_Media_Audio",

@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.12.8",
+	"Version": "0.13.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -314,6 +314,37 @@
 			"SupportedInMultiActions": false,
 			"Tooltip": "Plan usage (5-hour and weekly %) as the Claude app last saw it, and how old that is. Press to open the app; opening its usage panel refreshes the number.",
 			"UUID": "com.guybnd.aideck.claude.usage"
+		},
+		{
+			"Icon": "icons/thread",
+			"Name": "Project Thread",
+			"States": [
+				{
+					"Image": "icons/thread"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "One Claude project thread per key (read from the Claude app's Windows notifications): amber = its latest reply needs you, blue = new reply, green = done, grey = read. Press to open its project in the Claude app and mark it read.",
+			"UUID": "com.guybnd.aideck.claude.thread"
+		},
+		{
+			"Icon": "icons/threads",
+			"Name": "Project Threads",
+			"States": [
+				{
+					"Image": "icons/threads"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "How many Claude project threads have unread replies, and how many need you. Press to open the most urgent one's project.",
+			"UUID": "com.guybnd.aideck.claude.threads"
 		},
 		{
 			"Icon": "icons/answer",

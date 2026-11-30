@@ -69,6 +69,14 @@ Design + Guy's picks: https://claude.ai/artifact/3eUrj1N4sWX8WLdCi3zxhW (layout 
 - **Deck drop fix** (akp03 0.11.3): HID reads are overlapped I/O, which Windows cancels when the starting thread exits; mirajazz's `block_in_place` image conversion retired tokio workers that later exited, so reads died ("I/O operation has been aborted because of either a thread exit") and the deck dropped. Reads now run on their own long-lived thread, and a deck dropped by an error (still plugged in) is reconnected after 3 s.
 - **"!" keys after a restart**: see the fix commit for OpenDeck's saved SVG images.
 
+#### Project threads on the deck (claude 0.13, read-only)
+- Claude Projects have no API, so the plugin reads the Claude app's own Windows toasts from `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db` (SQLite opened `mode=ro`, polled every 3 s; handler `Claude_<pkg>!Claude`). Each project reply toast has Tag `channel-thread-<chan_id>-cm~<hash>` (one per thread), Group `group-chan_<id>`, header title = project name, text `Claude: <first ~130 chars>`. No thread id and no "needs you" flag.
+- Windows drops the payload of older toasts (~20 kept with text, ~100 rows per app), so every reply is captured as it lands and kept in `%LOCALAPPDATA%\aideck\threads.json` (last 24 h, 40 threads).
+- "Needs you" is guessed from the reply text (`?`, TL;DR, decision, blocked, approve…); "done" from merged / PR is open / finished…; anything else = new reply. On first run, existing toasts count as read.
+- **Project Thread** keys: one thread each in reading order (unread needs-you, unread, read; newest first); amber / green / blue / grey with project, reply start and age. Press = mark read + `claude://code/project/<chan_id>` (opens the project; the toast has no thread id). **Project Threads** key: unread counts; press opens the most urgent.
+- A new reply that needs you goes on the deck's message strip (Title Line / home takeover, same as `deck_notify`) with the chime. Pressing its thread clears it.
+- Check from a shell without the app: `aideck-claude.exe threads` prints what the keys would show.
+
 #### Push-to-talk (`plugins/com.guybnd.aideck.whisper.sdPlugin`, AIDECK-13)
 - **Push to Talk** action (key or knob press): hold = record default mic (cpal), release = local whisper.cpp (`whisper-rs`) transcribes, text is typed into the focused window (SendInput unicode). Optional "press Enter after".
 - Models: small.en (default since 0.2.1; keys whose model wasn't picked by hand follow the default once it's downloaded: best accuracy for the wait on Guy's i9-12900F, ~3 s per 5 s clip), base.en (~1 s, more errors), large-v3-turbo-q5_0 (~12 s on CPU), base (multilingual). Downloaded only on an explicit Download press, from huggingface.co/ggerganov/whisper.cpp, checked against SHA-1s pinned from whisper.cpp's models/README.md, stored in `%LOCALAPPDATA%\aideck\whisper`. No network otherwise.
