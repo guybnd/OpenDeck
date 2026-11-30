@@ -37,7 +37,8 @@ Three pillars:
 - Branch per task; PRs into `main` of this fork. Don't push to `nekename/OpenDeck`.
 - **No CI until the first versioned release.** Build and test locally on every change (`powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test`); no CI or cloud gates. Fork code ships with tests. Dev loop: `docs/fork/DEV.md`. To (re)start the dev app, always use `scripts\fork\dev.ps1 -Restart` from the checkout you want running; never Stop-Process OpenDeck by hand.
 - **Claude merges its own PRs** once local checks pass; don't wait for Guy. Run things on his PC via Remote Control rather than handing him commands.
-- **Event Horizon board** (`.claude/rules/event-horizon.md`): follow its board rules only when the `event-horizon` MCP tools are available (local sessions on Guy's PC; the server is localhost-only). Cloud sessions can't reach it, so they raise decisions in chat with pick pages / a TL;DR as below, and never edit `.flux/` or the `flux-data` branch.
+- **Event Horizon board is the source of truth for work** (project AIDECK). Agents with the `event-horizon` MCP tools (local sessions on Guy's PC; the server is localhost-only) pick up and update tickets per `.claude/rules/event-horizon.md`. Agents without them (cloud threads) never touch `.flux/` or the `flux-data` branch: they work from chat, raise decisions there with pick pages / a TL;DR, and end their final report with a **Board follow-ups** list (tickets to create/move, with PR links) so a PC session with board access applies them.
+- Guy runs Claude Code in the **Claude desktop app**, not a terminal.
 
 ## Talking to Guy
 

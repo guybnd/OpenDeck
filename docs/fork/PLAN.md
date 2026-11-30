@@ -7,12 +7,14 @@ Living doc. Update it when decisions change.
 - Base: **OpenDeck fork** (wanted the visual editor + existing features). Considered and rejected: standalone Rust app (no editor), Bitfocus Companion (browser UI, broadcast-oriented, no Stream Deck SDK plugins), Macro Deck (phone-first), StreamController (Linux-first), GSDH/JIB (SimHub plugins).
 - Public fork is fine. Personal config (session names, paths, layouts) stays in local config, never in the repo.
 - Windows first.
+- Guy runs Claude Code in the **Claude desktop app**, not a terminal. "Jump to session" targets that app.
+- N3 knob layout in the editor is correct.
+- Work is tracked on the Event Horizon board (project AIDECK); this doc holds the plan, the board holds the tickets.
 
 ## Open questions for Guy
 
-1. Which terminal runs Claude Code: Windows Terminal, VS Code, other? (Decides how "jump to session" focuses a window.)
-2. Push-to-talk engine: Windows dictation (simple, cloud) or local Whisper (private, ~few hundred MB model)?
-3. Confirm v1 scope below.
+1. Push-to-talk engine: Windows dictation (simple, cloud) or local Whisper (private, ~few hundred MB model)? (AIDECK-13)
+2. Confirm v1 scope below.
 
 ## Roadmap
 
@@ -27,7 +29,7 @@ Living doc. Update it when decisions change.
 
 ### Phase 2: Claude integration (v1)
 - Bundled plugin (working name: "AI Deck"), Rust or TS, OpenAction / Stream Deck SDK compatible.
-- **Session keys:** Claude Code hooks (`SessionStart`, `Notification`, `Stop`, `UserPromptSubmit`, …) post to a local endpoint; each live session gets a key: blue = working, amber = waiting for you, green = done. Press = focus that terminal.
+- **Session keys:** Claude Code hooks (`SessionStart`, `Notification`, `Stop`, `UserPromptSubmit`, …) post to a local endpoint; each live session gets a key: blue = working, amber = waiting for you, green = done. Press = bring the Claude desktop app forward and open that session (via a deep link if the app has one for Code sessions, else just focus the app).
 - **Push-to-talk:** hold a round button to dictate into the focused window.
 - **Knobs:** big knob scrolls sessions; small knobs default to volume and mic.
 - Hook installer: adds/removes hooks in `%USERPROFILE%\.claude\settings.json` safely (backup first).
