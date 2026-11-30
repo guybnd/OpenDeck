@@ -48,7 +48,17 @@ fn load(
 	if !path.exists() {
 		anyhow::bail!("model {} not downloaded yet", model.id);
 	}
-	let ctx = WhisperContext::new_with_params(&path, WhisperContextParameters::default())?;
+	let mut params = WhisperContextParameters::default();
+	// use_gpu already follows the cuda feature; flash attention speeds up the GPU path.
+	params.flash_attn(model::GPU);
+	let started = std::time::Instant::now();
+	let ctx = WhisperContext::new_with_params(&path, params)?;
+	log::info!(
+		"push-to-talk: loaded {} on {} in {:.1}s",
+		model.id,
+		if model::GPU { "GPU" } else { "CPU" },
+		started.elapsed().as_secs_f32()
+	);
 	*slot = Some((model.id, ctx));
 	Ok(())
 }

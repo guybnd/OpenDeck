@@ -26,14 +26,14 @@ pub const MODELS: &[Model] = &[
 	},
 	Model {
 		id: "small.en",
-		label: "Small, English (466 MB, recommended)",
+		label: "Small, English (466 MB, best on CPU)",
 		sha1: "db8a495a91d927739e50b3fc1cc4c6b8f6c2d022",
 		mb: 466,
 		language: "en",
 	},
 	Model {
 		id: "large-v3-turbo-q5_0",
-		label: "Large v3 Turbo (547 MB, most accurate, slower)",
+		label: "Large v3 Turbo (547 MB, most accurate; fast on GPU, slow on CPU)",
 		sha1: "e050f7970618a659205450ad97eb95a18d69c9ee",
 		mb: 547,
 		language: "en",
@@ -47,9 +47,16 @@ pub const MODELS: &[Model] = &[
 	},
 ];
 
-/// Best accuracy for the wait on Guy's PC (i9-12900F, CPU): ~3 s per 5 s clip, fewest errors
-/// short of Large v3 Turbo (~12 s).
-pub const DEFAULT: &str = "small.en";
+/// GPU builds: Large v3 Turbo (~1 s on Guy's RTX 3090, most accurate). CPU builds: small.en,
+/// best accuracy for the wait on Guy's i9-12900F (~3-9 s per clip; Turbo takes 12+ s there).
+pub const DEFAULT: &str = if GPU {
+	"large-v3-turbo-q5_0"
+} else {
+	"small.en"
+};
+
+/// Built with CUDA (see build.ts).
+pub const GPU: bool = cfg!(feature = "cuda");
 
 pub fn find(id: &str) -> &'static Model {
 	MODELS
