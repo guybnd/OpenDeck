@@ -146,6 +146,8 @@ pub enum Takeover {
 		phase: TalkView,
 		text: String,
 		here: bool,
+		/// Mic level 0..=1000 while listening.
+		level: u16,
 	},
 }
 
@@ -479,13 +481,15 @@ mod tests {
 			phase,
 			text: "x".into(),
 			here: false,
+			level: 0,
 		};
 		assert_eq!(
 			actions(
 				&Takeover::Talk {
 					phase: TalkView::Listening,
 					text: String::new(),
-					here: true
+					here: true,
+					level: 0
 				},
 				None
 			),

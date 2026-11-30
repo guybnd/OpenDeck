@@ -159,6 +159,7 @@ async fn start(instance: &Instance, settings: &Settings) {
 				let _ = tokio::task::spawn_blocking(|| deck::show("listening", "")).await;
 			}
 			SHOWN.store(!took, std::sync::atomic::Ordering::Relaxed);
+			spawn_meter(instance.instance_id.clone(), !took);
 			// Load the model while you talk, so release is quick.
 			if !transcribe::is_loaded(m) {
 				tokio::task::spawn_blocking(move || {
@@ -174,6 +175,21 @@ async fn start(instance: &Instance, settings: &Settings) {
 		}
 		Err(error) => log::error!("push-to-talk: {error}"),
 	}
+}
+
+/// While `id` records, send the mic level to the deck's strip about 8 times a second.
+fn spawn_meter(id: String, here: bool) {
+	let _ = audio::take_peak();
+	tokio::spawn(async move {
+		loop {
+			tokio::time::sleep(std::time::Duration::from_millis(125)).await;
+			if RECORDING.lock().unwrap().as_deref() != Some(id.as_str()) {
+				break;
+			}
+			let level = format!("{:.2}", audio::meter(audio::take_peak()));
+			let _ = tokio::task::spawn_blocking(move || deck::level(&level, here)).await;
+		}
+	});
 }
 
 async fn finish(instance: &Instance, settings: &Settings) {

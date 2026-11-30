@@ -51,6 +51,11 @@ pub fn show(state: &str, text: &str) {
 	post(state, text, true);
 }
 
+/// The mic level (0..1 as text) for the strip's meter while recording.
+pub fn level(level: &str, here: bool) {
+	post("level", level, here);
+}
+
 fn post(state: &str, text: &str, here: bool) -> bool {
 	let Some(token) = token() else {
 		return false;

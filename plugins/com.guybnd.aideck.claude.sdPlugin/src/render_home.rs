@@ -266,7 +266,9 @@ pub fn strip(
 		}
 		Takeover::Question { text, .. } => ("CLAUDE ASKS".to_owned(), WAIT, text.clone(), false),
 		Takeover::Message(text) => ("FROM CLAUDE".to_owned(), VIOLET, text.clone(), false),
-		Takeover::Talk { phase, text, here } => {
+		Takeover::Talk {
+			phase, text, here, ..
+		} => {
 			let to = if *here {
 				"→ where you're typing"
 			} else {
@@ -313,6 +315,14 @@ pub fn strip(
 			escape(line)
 		));
 	}
+	if let Takeover::Talk {
+		phase: TalkView::Listening,
+		level,
+		..
+	} = takeover
+	{
+		content.push_str(&meter(width, *level));
+	}
 	content.push_str(&format!(
 		r#"<rect x="0" y="132" width="{width}" height="12" fill="{colour}" opacity="{opacity}"/>"#
 	));
@@ -355,6 +365,27 @@ pub fn hud(hud: &Hud, keys: usize) -> Vec<String> {
 				k * 144
 			);
 			data_url(&svg)
+		})
+		.collect()
+}
+
+/// Mic level meter across the strip (below "Speak now…"): lit segments up to `level` (0..=1000).
+fn meter(width: i32, level: u16) -> String {
+	const SEGMENTS: i32 = 24;
+	let step = (width - 32) / SEGMENTS;
+	let lit = (level as i32 * SEGMENTS + 500) / 1000;
+	(0..SEGMENTS)
+		.map(|i| {
+			let (fill, opacity) = if i < lit {
+				(if i >= SEGMENTS * 5 / 6 { WAIT } else { ERR }, 1.0)
+			} else {
+				(IDLE, 0.35)
+			};
+			format!(
+				r#"<rect x="{}" y="96" width="{}" height="26" rx="3" fill="{fill}" opacity="{opacity}"/>"#,
+				16 + i * step,
+				step - 4
+			)
 		})
 		.collect()
 }
@@ -518,6 +549,7 @@ mod tests {
 				phase: TalkView::Sending(2),
 				text: "run it".into(),
 				here: false,
+				level: 0,
 			},
 			Some("woke"),
 			3,
@@ -545,5 +577,32 @@ mod tests {
 		let plain = decode(&hud(&Hud::new("Session 2/4", "Fix <bug>"), 3)[0]);
 		assert!(plain.contains("SESSION 2/4") && plain.contains("Fix &lt;bug&gt;"));
 		assert!(!plain.contains("rx=\"5\""));
+	}
+
+	#[test]
+	fn talk_meter() {
+		let strip_at = |level| {
+			decode(
+				&strip(
+					&Takeover::Talk {
+						phase: TalkView::Listening,
+						text: String::new(),
+						here: true,
+						level,
+					},
+					None,
+					3,
+					false,
+				)[0],
+			)
+		};
+		let lit = |svg: &str| svg.matches(r#"opacity="1""#).count();
+		assert!(strip_at(0).contains("RECORDING"));
+		assert!(strip_at(0).contains("where you"));
+		assert_eq!(
+			lit(&strip_at(500)) - lit(&strip_at(0)),
+			12,
+			"half the segments"
+		);
 	}
 }

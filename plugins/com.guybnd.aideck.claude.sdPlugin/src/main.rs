@@ -1479,8 +1479,16 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 			}
 		};
 		if let Some((phase, text)) = view {
-			let here = t.here;
-			return (home::Takeover::Talk { phase, text, here }, name);
+			let (here, level) = (t.here, t.level);
+			return (
+				home::Takeover::Talk {
+					phase,
+					text,
+					here,
+					level,
+				},
+				name,
+			);
 		}
 	}
 	if let Some((session, tool, detail, queued)) = permissions::oldest_detail() {

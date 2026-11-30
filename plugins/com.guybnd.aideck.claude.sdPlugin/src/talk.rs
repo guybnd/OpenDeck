@@ -44,6 +44,8 @@ pub struct Talk {
 	pub session: Option<String>,
 	/// Shown only: push-to-talk types into the focused window itself.
 	pub here: bool,
+	/// Mic level while listening, 0..=1000 (meter on the strip).
+	pub level: u16,
 	/// Bumped on every change, so a delayed send knows it's still current.
 	pub serial: u64,
 }
@@ -118,6 +120,7 @@ fn update_here(
 		phase,
 		session: None,
 		here: true,
+		level: 0,
 		serial,
 	});
 	Outcome::Shown(until)
@@ -139,6 +142,21 @@ pub fn expire(now: Instant) -> bool {
 pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant) -> Outcome {
 	let mut talk = TALK.lock().unwrap();
 	let serial = talk.as_ref().map_or(0, |t| t.serial) + 1;
+	if msg.state == "level" {
+		return match talk.as_mut() {
+			Some(t) if t.phase == Phase::Listening => {
+				let level = msg
+					.text
+					.trim()
+					.parse::<f32>()
+					.unwrap_or(0.0)
+					.clamp(0.0, 1.0);
+				t.level = (level * 1000.0).round() as u16;
+				Outcome::Taken
+			}
+			_ => Outcome::Declined,
+		};
+	}
 	if msg.here {
 		return update_here(&mut talk, msg, home, serial, now);
 	}
@@ -156,6 +174,7 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 				phase: Phase::Listening,
 				session: selected,
 				here: false,
+				level: 0,
 				serial,
 			});
 			Outcome::Taken
@@ -180,6 +199,7 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 					},
 					session: t.session,
 					here: false,
+					level: 0,
 					serial,
 				});
 				Outcome::SendLater(serial)
@@ -411,6 +431,19 @@ mod tests {
 		assert!(!cancel_pending(), "knobs don't cancel while you talk");
 		assert!(cancel());
 		update(&msg("cancel", ""), true, None, now);
+
+		// Level: only while listening.
+		update(&msg("listening", ""), true, None, now);
+		assert_eq!(
+			update(&msg("level", "0.42"), true, None, now),
+			Outcome::Taken
+		);
+		assert_eq!(current().unwrap().level, 420);
+		update(&msg("cancel", ""), true, None, now);
+		assert_eq!(
+			update(&msg("level", "0.5"), true, None, now),
+			Outcome::Declined
+		);
 
 		// Send: only while a transcript waits.
 		assert_eq!(update(&msg("send", ""), true, None, now), Outcome::Declined);
