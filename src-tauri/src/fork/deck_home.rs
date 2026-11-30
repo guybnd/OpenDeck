@@ -88,7 +88,10 @@ pub async fn first_run(device: &str) {
 		return;
 	}
 	done.push(device.to_owned());
-	if let Err(error) = serde_json::to_string(&done).map_err(anyhow::Error::from).and_then(|t| std::fs::write(marker_path(), t).map_err(Into::into)) {
+	if let Err(error) = serde_json::to_string(&done)
+		.map_err(anyhow::Error::from)
+		.and_then(|t| std::fs::write(marker_path(), t).map_err(Into::into))
+	{
 		log::warn!("couldn't save the AI Dock first-run marker: {error:#}");
 	}
 	log::info!("switched {device} to the AI Dock home page (first run)");
@@ -104,7 +107,17 @@ mod tests {
 		let keys: Vec<_> = (0..9).map(|p| home_key(p, 3, 3)).collect();
 		assert_eq!(
 			keys,
-			[Some(SLOT), Some(SLOT), Some(SLOT), Some(ACTS[0]), Some(ACTS[1]), Some(ACTS[2]), Some(HOME_BUTTON), Some(TALK), Some(NEXT_BUTTON)]
+			[
+				Some(SLOT),
+				Some(SLOT),
+				Some(SLOT),
+				Some(ACTS[0]),
+				Some(ACTS[1]),
+				Some(ACTS[2]),
+				Some(HOME_BUTTON),
+				Some(TALK),
+				Some(NEXT_BUTTON)
+			]
 		);
 		let knobs: Vec<_> = (0..3).map(|i| home_slider(i, 3)).collect();
 		assert_eq!(knobs, [Some(STEER), Some(BROWSE), Some(VOLUME)], "big knob (middle) browses");

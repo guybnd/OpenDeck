@@ -62,7 +62,10 @@ pub(crate) async fn fill(
 	let actions: Vec<crate::shared::Action> = CATEGORIES.read().await.values().flat_map(|c| c.actions.iter().cloned()).collect();
 	let find = |uuid: &str| actions.iter().find(|a| a.uuid == uuid).cloned();
 	// Our own plugin's actions must be loaded, or we'd build a half-empty page.
-	if (0..device.rows as u16 * device.columns as u16).filter_map(|p| key(p as u8, device.rows, device.columns)).any(|uuid| uuid.starts_with("com.guybnd.aideck.claude.") && find(uuid).is_none()) {
+	if (0..device.rows as u16 * device.columns as u16)
+		.filter_map(|p| key(p as u8, device.rows, device.columns))
+		.any(|uuid| uuid.starts_with("com.guybnd.aideck.claude.") && find(uuid).is_none())
+	{
 		anyhow::bail!("AI Dock actions not registered yet");
 	}
 
