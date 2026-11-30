@@ -1,6 +1,6 @@
 // fork: tests for the push-to-talk plugin's build helpers. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { clangArgs, cudaRuntimeDlls, newest, targetDir } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
+import { clangArgs, cudaRuntimeDlls, cudaVars, newest, targetDir } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
 
 Deno.test("newest picks the highest dotted version", () => {
 	assert.equal(newest(["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"]), "10.0.26100.0");
@@ -33,4 +33,16 @@ Deno.test("only the CUDA runtime DLLs are bundled", () => {
 		cudaRuntimeDlls(["nvcc.exe", "cublasLt64_12.dll", "cudart64_12.dll", "cublas64_12.dll", "cufft64_11.dll", "cudart32_12.dll"]),
 		["cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"],
 	);
+});
+
+Deno.test("reads the CUDA_PATH vars from reg query output", () => {
+	const out = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment\r\n" +
+		"    ComSpec    REG_EXPAND_SZ    %SystemRoot%\\system32\\cmd.exe\r\n" +
+		"    CUDA_PATH    REG_SZ    C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.9\r\n" +
+		"    CUDA_PATH_V12_9    REG_SZ    C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.9\r\n\r\n";
+	assert.deepEqual(cudaVars(out), {
+		CUDA_PATH: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.9",
+		CUDA_PATH_V12_9: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.9",
+	});
+	assert.deepEqual(cudaVars("nothing"), {});
 });
