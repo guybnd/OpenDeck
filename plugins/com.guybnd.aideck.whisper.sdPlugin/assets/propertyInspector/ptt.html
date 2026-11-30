@@ -32,7 +32,7 @@
 					payload: { request, model: model.value },
 				}));
 				save = () => {
-					settings = { model: model.value, enter: enter.checked, words: words.value };
+					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked };
 					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
 					ask("status");
 				};
@@ -80,7 +80,8 @@
 	<body>
 		<div class="sdpi-item">
 			<div class="sdpi-item-label">Model</div>
-			<select id="model" class="sdpi-item-value" onchange="save()"></select>
+			<!-- Picking a model by hand stops the key following the default. -->
+			<select id="model" class="sdpi-item-value" onchange="settings.picked = true; save()"></select>
 		</div>
 		<div class="sdpi-item">
 			<div class="sdpi-item-label">Then</div>

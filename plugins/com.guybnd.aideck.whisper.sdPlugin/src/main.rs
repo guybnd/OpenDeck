@@ -38,6 +38,9 @@ struct Settings {
 	enter: bool,
 	/// Extra words to recognise (names, project terms), comma or line separated.
 	words: String,
+	/// The user chose the model in the settings panel. Until then, keys follow the default
+	/// (so a better default reaches existing keys without setup).
+	picked: bool,
 }
 
 impl Default for Settings {
@@ -46,6 +49,7 @@ impl Default for Settings {
 			model: model::DEFAULT.to_owned(),
 			enter: false,
 			words: String::new(),
+			picked: false,
 		}
 	}
 }
@@ -216,6 +220,14 @@ fn start_download(m: &'static model::Model) {
 	});
 }
 
+/// A key whose model wasn't picked by hand moves to the current default once that's downloaded.
+fn follow_default(settings: &Settings, default_downloaded: bool) -> Option<Settings> {
+	(!settings.picked && settings.model != model::DEFAULT && default_downloaded).then(|| Settings {
+		model: model::DEFAULT.to_owned(),
+		..settings.clone()
+	})
+}
+
 struct PushToTalk;
 #[async_trait]
 impl Action for PushToTalk {
@@ -227,6 +239,14 @@ impl Action for PushToTalk {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
+		if let Some(updated) =
+			follow_default(settings, model::path(model::find(model::DEFAULT)).exists())
+		{
+			log::info!("push-to-talk: key moved to default model {}", updated.model);
+			let _ = instance.set_settings(&updated).await;
+			show_idle(instance, &updated).await;
+			return Ok(());
+		}
 		show_idle(instance, settings).await;
 		Ok(())
 	}
@@ -423,9 +443,29 @@ mod tests {
 	}
 
 	#[test]
-	fn settings_default_to_base_en() {
+	fn settings_default_to_small_en() {
 		let s: Settings = serde_json::from_str("{}").unwrap();
-		assert_eq!(s.model, "base.en");
+		assert_eq!(s.model, "small.en");
 		assert!(!s.enter);
+	}
+
+	#[test]
+	fn unpicked_keys_follow_the_default() {
+		let old: Settings = serde_json::from_str(r#"{"model":"base.en","enter":true}"#).unwrap();
+		let moved = follow_default(&old, true).unwrap();
+		assert_eq!(moved.model, model::DEFAULT);
+		assert!(moved.enter);
+		assert!(
+			follow_default(&old, false).is_none(),
+			"default not downloaded yet"
+		);
+		let picked = Settings {
+			picked: true,
+			..old.clone()
+		};
+		assert!(
+			follow_default(&picked, true).is_none(),
+			"user's choice stays"
+		);
 	}
 }

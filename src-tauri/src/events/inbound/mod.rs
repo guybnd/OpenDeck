@@ -112,8 +112,10 @@ pub async fn process_incoming_message(data: Result<Message, Error>, uuid: &str, 
 					return;
 				}
 			} else if matches!(decoded, InboundEventType::SwitchProfile(_) | InboundEventType::DeviceBrightness(_))
+				// fork: the AI Dock Claude plugin may switch profiles too ("needs you" menu page)
 				&& uuid != "com.amansprojects.starterpack.sdPlugin"
 				&& uuid != "opendeck_alternative_elgato_implementation"
+				&& uuid != crate::fork::deck_menu::PLUGIN
 			{
 				return;
 			}
@@ -164,7 +166,10 @@ pub async fn process_incoming_message(data: Result<Message, Error>, uuid: &str, 
 			InboundEventType::ShowOk(event) => misc::show_ok(event).await,
 			InboundEventType::SendToPropertyInspector(event) => property_inspector::send_to_property_inspector(event).await,
 			InboundEventType::SendToPlugin(_) => Ok(()),
-			InboundEventType::SwitchProfile(event) => misc::switch_profile(event).await,
+			InboundEventType::SwitchProfile(event) => {
+				crate::fork::deck_menu::prepare(&event.device, &event.profile).await; // fork
+				misc::switch_profile(event).await
+			}
 			InboundEventType::DeviceBrightness(event) => misc::device_brightness(event).await,
 		} && !error.to_string().contains("closed connection")
 		{

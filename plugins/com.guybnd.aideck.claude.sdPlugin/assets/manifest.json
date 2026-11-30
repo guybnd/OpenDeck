@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.9.0",
+	"Version": "0.10.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -168,7 +168,7 @@
 				"Encoder"
 			],
 			"SupportedInMultiActions": true,
-			"Tooltip": "Shows how many sessions need you. Press to jump to the next one (waiting first, then done).",
+			"Tooltip": "Shows how many sessions need you. Press to open the menu page: one session per key, pick one to jump to it.",
 			"UUID": "com.guybnd.aideck.claude.needs"
 		},
 		{
@@ -359,6 +359,81 @@
 			"SupportedInMultiActions": false,
 			"Tooltip": "Shows option 3 when Claude asks you something through the deck (deck_ask). Press to answer.",
 			"UUID": "com.guybnd.aideck.claude.answer3"
+		},
+		{
+			"Icon": "icons/menuitem",
+			"Name": "Menu: Session",
+			"States": [
+				{
+					"Image": "icons/menuitem"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Used on the AI Dock Menu page (built for you): shows one session; press to open it.",
+			"UUID": "com.guybnd.aideck.claude.menuitem"
+		},
+		{
+			"Icon": "icons/menuback",
+			"Name": "Menu: Back",
+			"States": [
+				{
+					"Image": "icons/menuback"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Used on the AI Dock Menu page: go back to your normal page.",
+			"UUID": "com.guybnd.aideck.claude.menuback"
+		},
+		{
+			"Icon": "icons/menuprev",
+			"Name": "Menu: Previous Page",
+			"States": [
+				{
+					"Image": "icons/menuprev"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Used on the AI Dock Menu page: previous page of sessions.",
+			"UUID": "com.guybnd.aideck.claude.menuprev"
+		},
+		{
+			"Icon": "icons/menunext",
+			"Name": "Menu: Next Page",
+			"States": [
+				{
+					"Image": "icons/menunext"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Used on the AI Dock Menu page: next page of sessions.",
+			"UUID": "com.guybnd.aideck.claude.menunext"
+		},
+		{
+			"Icon": "icons/menuknob",
+			"Name": "Menu: Page Knob",
+			"States": [
+				{
+					"Image": "icons/menuknob"
+				}
+			],
+			"Controllers": [
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Used on the AI Dock Menu page: turn to page through sessions, press to go back.",
+			"UUID": "com.guybnd.aideck.claude.menuknob"
 		}
 	]
 }

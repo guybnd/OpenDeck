@@ -5,6 +5,7 @@ mod deck;
 mod desktop;
 mod hooks;
 mod mcp;
+mod menu;
 mod permissions;
 mod render;
 mod server;
@@ -45,6 +46,15 @@ const USAGE: &str = "com.guybnd.aideck.claude.usage";
 const ANSWER_1: &str = "com.guybnd.aideck.claude.answer1";
 const ANSWER_2: &str = "com.guybnd.aideck.claude.answer2";
 const ANSWER_3: &str = "com.guybnd.aideck.claude.answer3";
+const MENU_ITEM: &str = "com.guybnd.aideck.claude.menuitem";
+const MENU_BACK: &str = "com.guybnd.aideck.claude.menuback";
+const MENU_PREV: &str = "com.guybnd.aideck.claude.menuprev";
+const MENU_NEXT: &str = "com.guybnd.aideck.claude.menunext";
+const MENU_KNOB: &str = "com.guybnd.aideck.claude.menuknob";
+
+/// Menu page: profile to return to, per device.
+static RETURN_TO: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+static MENU_PAGE: AtomicUsize = AtomicUsize::new(0);
 
 /// F5: how long a new session view gets to load before we press Enter on its prompt.
 const NEW_SESSION_DELAY: Duration = Duration::from_millis(1500);
@@ -211,6 +221,92 @@ async fn redraw() {
 	}
 	deck::ANSWER_KEYS_VISIBLE.store(any, Ordering::Relaxed);
 	redraw_title_line(&sessions, &mut sent).await;
+	redraw_menu(&sessions, &mut sent).await;
+}
+
+/// Menu item keys per device, in reading order.
+async fn menu_keys() -> Vec<Vec<Arc<Instance>>> {
+	let mut by_device: HashMap<String, Vec<Arc<Instance>>> = HashMap::new();
+	for instance in visible_instances(MENU_ITEM).await {
+		by_device
+			.entry(instance.device_id.clone())
+			.or_default()
+			.push(instance);
+	}
+	by_device
+		.into_values()
+		.map(|mut keys| {
+			keys.sort_by_key(|i| i.coordinates.map(|c| (c.row, c.column)));
+			keys
+		})
+		.collect()
+}
+
+/// The current menu page, clamped to what exists.
+fn menu_page(items: usize, per_page: usize) -> (usize, usize) {
+	let pages = menu::pages(items, per_page);
+	let page = MENU_PAGE.load(Ordering::Relaxed).min(pages - 1);
+	MENU_PAGE.store(page, Ordering::Relaxed);
+	(page, pages)
+}
+
+async fn redraw_menu(sessions: &[sessions::Session], sent: &mut HashMap<String, String>) {
+	let order = sessions::menu_order(sessions);
+	for keys in menu_keys().await {
+		let (page, pages) = menu_page(order.len(), keys.len());
+		let label = menu::page_label(page, pages);
+		for (i, instance) in keys.iter().enumerate() {
+			let session = order.get(page * keys.len() + i).copied();
+			let pending = session.and_then(|s| permissions::pending_for(&s.id));
+			let image = render::menu_key(
+				session,
+				pending.as_deref(),
+				if i == 0 { label.as_deref() } else { None },
+			);
+			if sent.get(&instance.instance_id) != Some(&image)
+				&& instance.set_image(Some(image.clone()), None).await.is_ok()
+			{
+				sent.insert(instance.instance_id.clone(), image);
+			}
+		}
+	}
+}
+
+async fn switch_profile(device: &str, profile: &str) {
+	let event = json!({ "event": "switchProfile", "device": device, "profile": profile });
+	if let Err(error) = send_arbitrary_json(event).await {
+		log::warn!("switch profile failed: {error}");
+	}
+}
+
+/// Who Needs Me: show the menu page (remembering where to come back to).
+async fn open_menu(instance: &Instance) {
+	let here = menu::profile_of(&instance.instance_id, &instance.device_id)
+		.unwrap_or_else(|| "Default".to_owned());
+	if here == menu::PROFILE {
+		return;
+	}
+	RETURN_TO
+		.lock()
+		.unwrap()
+		.insert(instance.device_id.clone(), here);
+	MENU_PAGE.store(0, Ordering::Relaxed);
+	switch_profile(&instance.device_id, menu::PROFILE).await;
+}
+
+async fn close_menu(device: &str) {
+	let back = RETURN_TO
+		.lock()
+		.unwrap()
+		.remove(device)
+		.unwrap_or_else(|| "Default".to_owned());
+	switch_profile(device, &back).await;
+}
+
+async fn turn_menu_page(delta: i64) {
+	let next = (MENU_PAGE.load(Ordering::Relaxed) as i64 + delta).max(0) as usize;
+	MENU_PAGE.store(next, Ordering::Relaxed);
+	redraw().await;
 }
 
 /// F4: the big knob's session (or the first), for the title line and a knob press.
@@ -285,9 +381,6 @@ fn refresh_titles(retry: bool) {
 		}
 	});
 }
-
-/// Successive "who needs me" presses walk through everyone who's waiting.
-static NEEDS_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 fn spawn_redraw() {
 	if let Some(rt) = RUNTIME.get() {
@@ -394,35 +487,116 @@ impl Action for NeedsAction {
 		Ok(())
 	}
 
-	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
-		let target = {
-			let store = STORE.lock().unwrap();
-			let list = sessions::needing_attention(store.sessions());
-			if list.is_empty() {
-				None
-			} else {
-				let i = NEEDS_CURSOR.fetch_add(1, Ordering::Relaxed) % list.len();
-				Some(list[i].id.clone())
-			}
-		};
-		match target {
-			Some(id) => {
-				if STORE.lock().unwrap().acknowledge(&id) {
-					redraw().await;
-				}
-				open_session(instance, id).await;
-			}
-			None => focus_claude(instance).await,
+	// On release: the switched-to page must not get this press's key-up.
+	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		if STORE.lock().unwrap().sessions().is_empty() {
+			focus_claude(instance).await;
+		} else {
+			open_menu(instance).await;
 		}
 		Ok(())
 	}
 
-	async fn dial_down(
+	async fn dial_up(
 		&self,
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		self.key_down(instance, settings).await
+		self.key_up(instance, settings).await
+	}
+}
+
+/// Menu page: one session per key. Press to open it and go back to the normal page.
+struct MenuItemAction;
+#[async_trait]
+impl Action for MenuItemAction {
+	const UUID: ActionUuid = MENU_ITEM;
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		Ok(())
+	}
+
+	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let id = {
+			let groups = menu_keys().await;
+			let keys = groups
+				.iter()
+				.find(|k| k.iter().any(|i| i.instance_id == instance.instance_id));
+			let sessions = STORE.lock().unwrap().sessions().to_vec();
+			let order = sessions::menu_order(&sessions);
+			keys.and_then(|keys| {
+				let slot = keys
+					.iter()
+					.position(|i| i.instance_id == instance.instance_id)?;
+				let (page, _) = menu_page(order.len(), keys.len());
+				order.get(page * keys.len() + slot).map(|s| s.id.clone())
+			})
+		};
+		let Some(id) = id else {
+			return Ok(());
+		};
+		if STORE.lock().unwrap().acknowledge(&id) {
+			redraw().await;
+		}
+		close_menu(&instance.device_id).await;
+		open_session(instance, id).await;
+		Ok(())
+	}
+}
+
+/// Menu page: Back (0), Previous page (1), Next page (2).
+struct MenuNavAction<const K: u8>;
+#[async_trait]
+impl<const K: u8> Action for MenuNavAction<K> {
+	const UUID: ActionUuid = match K {
+		0 => MENU_BACK,
+		1 => MENU_PREV,
+		_ => MENU_NEXT,
+	};
+	type Settings = NoSettings;
+
+	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		match K {
+			0 => close_menu(&instance.device_id).await,
+			1 => turn_menu_page(-1).await,
+			_ => turn_menu_page(1).await,
+		}
+		Ok(())
+	}
+}
+
+/// Menu page knob: turn to page, press to go back.
+struct MenuKnobAction;
+#[async_trait]
+impl Action for MenuKnobAction {
+	const UUID: ActionUuid = MENU_KNOB;
+	type Settings = NoSettings;
+
+	async fn dial_rotate(
+		&self,
+		_: &Instance,
+		_: &Self::Settings,
+		ticks: i16,
+		_: bool,
+	) -> OpenActionResult<()> {
+		turn_menu_page(ticks.signum() as i64).await;
+		Ok(())
+	}
+
+	async fn dial_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		close_menu(&instance.device_id).await;
+		Ok(())
 	}
 }
 
@@ -1191,6 +1365,11 @@ async fn main() -> OpenActionResult<()> {
 	register_action(SendTextAction).await;
 	register_action(LaunchAction).await;
 	register_action(UsageAction).await;
+	register_action(MenuItemAction).await;
+	register_action(MenuNavAction::<0>).await;
+	register_action(MenuNavAction::<1>).await;
+	register_action(MenuNavAction::<2>).await;
+	register_action(MenuKnobAction).await;
 	register_action(AnswerAction::<0>).await;
 	register_action(AnswerAction::<1>).await;
 	register_action(AnswerAction::<2>).await;
