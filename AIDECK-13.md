@@ -86,7 +86,86 @@ history:
     date: '2026-11-30T07:10:58.326Z'
     selfAttested: true
     id: c-2026-11-30t07-10-58-326z
-swimlane: null
+  - type: comment
+    user: Agent
+    comment: >-
+      Push-to-talk works on Guy's PC, but main needs two small code fixes before
+      it builds cleanly.
+
+
+      Works:
+
+      - LLVM 23.1.6 is installed.
+
+      - base.en downloaded, SHA-1 verified.
+
+      - transcribe-wav gave exact text in about 1 s for 4-6 s clips.
+
+      - Whisper plugin tests pass (11).
+
+      - Plugin 0.1.0 is bundled and installed with the "Push to Talk" action;
+      its process runs and the log is clean.
+
+
+      Fails on main (a1931d5):
+
+      1. Clang can't find system headers. bindgen fails with 'stdbool.h' not
+      found, then 'stdio.h' not found, and falls back to the Linux bindings,
+      which don't compile on Windows. A plain dev.ps1 -Test, or -Restart, now
+      FAILS on main because build.rs builds the whisper plugin. Fix: build.ts
+      and dev.ps1 should set BINDGEN_EXTRA_CLANG_ARGS to -I for LLVM's
+      lib\clang\<ver>\include plus the MSVC and Windows SDK INCLUDE dirs (from
+      vcvars64). I did this by hand to build and launch the app.
+
+      2. Clippy (rustc 1.100): src\audio.rs:192 `.chunks_exact(2)` trips
+      clippy::chunks_exact_to_as_chunks under -D warnings. Clippy suggests
+      `as_chunks::<2>().0.iter()`.
+
+
+      No code changed. Is a fix PR OK?
+    date: '2026-11-30T08:37:17.721Z'
+    id: c-2026-11-30t08-37-17-721z
+  - type: swimlane_change
+    swimlane: require-input
+    action: set
+    user: Agent
+    date: '2026-11-30T08:37:17.721Z'
+    comment: >-
+      Push-to-talk works on Guy's PC, but main needs two small code fixes before
+      it builds cleanly.
+
+
+      Works:
+
+      - LLVM 23.1.6 is installed.
+
+      - base.en downloaded, SHA-1 verified.
+
+      - transcribe-wav gave exact text in about 1 s for 4-6 s clips.
+
+      - Whisper plugin tests pass (11).
+
+      - Plugin 0.1.0 is bundled and installed with the "Push to Talk" action;
+      its process runs and the log is clean.
+
+
+      Fails on main (a1931d5):
+
+      1. Clang can't find system headers. bindgen fails with 'stdbool.h' not
+      found, then 'stdio.h' not found, and falls back to the Linux bindings,
+      which don't compile on Windows. A plain dev.ps1 -Test, or -Restart, now
+      FAILS on main because build.rs builds the whisper plugin. Fix: build.ts
+      and dev.ps1 should set BINDGEN_EXTRA_CLANG_ARGS to -I for LLVM's
+      lib\clang\<ver>\include plus the MSVC and Windows SDK INCLUDE dirs (from
+      vcvars64). I did this by hand to build and launch the app.
+
+      2. Clippy (rustc 1.100): src\audio.rs:192 `.chunks_exact(2)` trips
+      clippy::chunks_exact_to_as_chunks under -D warnings. Clippy suggests
+      `as_chunks::<2>().0.iter()`.
+
+
+      No code changed. Is a fix PR OK?
+swimlane: require-input
 needsAction: null
 ---
 > **TL;DR:** Hold a round button to dictate into the focused window (the Claude desktop app prompt) using **local Whisper**, shipped as an **optional plugin** for the app (not bundled by default).
