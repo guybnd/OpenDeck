@@ -37,6 +37,10 @@ const MODEL: &str = "com.guybnd.aideck.claude.model";
 const EFFORT: &str = "com.guybnd.aideck.claude.effort";
 const TITLE_LINE: &str = "com.guybnd.aideck.claude.titleline";
 const SEND_TEXT: &str = "com.guybnd.aideck.claude.sendtext";
+const LAUNCH: &str = "com.guybnd.aideck.claude.launch";
+
+/// F5: how long a new session view gets to load before we press Enter on its prompt.
+const NEW_SESSION_DELAY: Duration = Duration::from_millis(1500);
 
 /// F6: how long the desktop app gets to switch session and focus its composer before we type.
 const COMPOSER_DELAY: Duration = Duration::from_millis(400);
@@ -705,6 +709,91 @@ impl Action for SendTextAction {
 	}
 }
 
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct LaunchSettings {
+	/// Project folder for the new session; empty = the app's default.
+	folder: String,
+	/// Prompt filled into the new session.
+	prompt: String,
+	/// Press Enter once the session opens, so the prompt is sent.
+	send: bool,
+}
+
+/// F5: pinned launch key. Starts a new Code session in a folder, with a prompt.
+struct LaunchAction;
+impl LaunchAction {
+	async fn show(instance: &Instance, settings: &LaunchSettings) {
+		let project = if settings.folder.trim().is_empty() {
+			"Claude".to_owned()
+		} else {
+			sessions::project_name(settings.folder.trim())
+		};
+		let _ = instance
+			.set_image(Some(render::launch_key(&project, &settings.prompt)), None)
+			.await;
+	}
+}
+
+#[async_trait]
+impl Action for LaunchAction {
+	const UUID: ActionUuid = LAUNCH;
+	type Settings = LaunchSettings;
+
+	async fn will_appear(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		Self::show(instance, settings).await;
+		Ok(())
+	}
+
+	async fn did_receive_settings(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		Self::show(instance, settings).await;
+		Ok(())
+	}
+
+	async fn key_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		let url = desktop::new_session_url(&settings.folder, &settings.prompt);
+		if let Err(error) = open_url(url).await {
+			log::warn!("open_url failed: {error}");
+			let _ = instance.show_alert().await;
+			return Ok(());
+		}
+		let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+		if settings.send && !settings.prompt.trim().is_empty() {
+			tokio::time::sleep(NEW_SESSION_DELAY).await;
+			// Enter on an already-sent (empty) composer does nothing, so this is safe either way.
+			match tokio::task::spawn_blocking(|| system::type_text("", true)).await {
+				Ok(Ok(())) => {}
+				Ok(Err(error)) => {
+					log::warn!("launch send: {error:#}");
+					let _ = instance.show_alert().await;
+				}
+				Err(error) => log::error!("launch task failed: {error}"),
+			}
+		}
+		Ok(())
+	}
+
+	async fn dial_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		self.key_down(instance, settings).await
+	}
+}
+
 struct FocusAction;
 #[async_trait]
 impl Action for FocusAction {
@@ -913,6 +1002,7 @@ async fn main() -> OpenActionResult<()> {
 	register_action(ScrollAction).await;
 	register_action(TitleLineAction).await;
 	register_action(SendTextAction).await;
+	register_action(LaunchAction).await;
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;
