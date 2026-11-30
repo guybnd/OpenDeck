@@ -14,6 +14,20 @@ const MAX_SECONDS: usize = 300;
 /// first word isn't lost (NVIDIA Broadcast and other mics need a moment to wake up).
 pub const PREROLL_MS: usize = 500; // kept: 0.5-1 s
 
+/// Give the audio callback thread top priority, so a busy CPU (builds, games) can't make the
+/// device overrun and drop audio.
+fn boost_this_thread() {
+	#[cfg(windows)]
+	unsafe {
+		use windows::Win32::System::Threading::{
+			GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+		};
+		if let Err(error) = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) {
+			log::warn!("push-to-talk: can't raise the audio thread priority: {error}");
+		}
+	}
+}
+
 /// Add device samples to the buffer. While not recording, keep only the last `keep`..`2*keep`
 /// samples (the pre-roll); while recording, keep everything up to `cap`. Returns the peak of
 /// `data`.
@@ -287,9 +301,14 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 			let buf = buffer.clone();
 			let rec = recording.clone();
 			let mut scratch = Vec::<f32>::new();
+			let mut boosted = false;
 			device.build_input_stream::<$t, _, _>(
 				config,
 				move |data: &[$t], _| {
+					if !boosted {
+						boosted = true;
+						boost_this_thread();
+					}
 					scratch.clear();
 					scratch.extend(
 						data.iter()

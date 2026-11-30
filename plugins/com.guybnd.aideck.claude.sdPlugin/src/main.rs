@@ -492,11 +492,20 @@ async fn open_session_id(cli_id: String) -> bool {
 			found.local_id
 		}
 	};
+	// Raise the window first so the press feels instant: the claude:// link goes through
+	// OpenDeck and a second Claude process handing it over, which takes a moment, and only
+	// switches the app's view once it arrives.
+	let started = std::time::Instant::now();
+	let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+	let focused = started.elapsed();
 	if let Err(error) = open_url(desktop::continue_url(&local_id)).await {
 		log::warn!("open_url failed: {error}");
 	}
-	// The link only switches the app's view; still raise the window.
-	let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+	log::info!(
+		"open session: window up in {} ms, link sent at {} ms",
+		focused.as_millis(),
+		started.elapsed().as_millis()
+	);
 	true
 }
 

@@ -33,6 +33,9 @@ if ($rust -lt $minRust) {
 if ($Check) { exit 0 }
 
 if ($Test) {
+	# Builds and tests run below normal priority (child processes inherit it), so the running dev
+	# app, push-to-talk audio and games stay smooth while they compile.
+	try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { }
 	# Same bar as upstream's contribution checklist, plus cargo test. Runs every step and sums up.
 	# KnownUpstream: fails on upstream main too, reported but not blocking.
 	$steps = @(
