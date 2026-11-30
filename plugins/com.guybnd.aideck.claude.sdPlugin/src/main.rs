@@ -8,6 +8,7 @@ mod render;
 mod server;
 mod sessions;
 mod system;
+mod usage;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -38,6 +39,7 @@ const EFFORT: &str = "com.guybnd.aideck.claude.effort";
 const TITLE_LINE: &str = "com.guybnd.aideck.claude.titleline";
 const SEND_TEXT: &str = "com.guybnd.aideck.claude.sendtext";
 const LAUNCH: &str = "com.guybnd.aideck.claude.launch";
+const USAGE: &str = "com.guybnd.aideck.claude.usage";
 
 /// F5: how long a new session view gets to load before we press Enter on its prompt.
 const NEW_SESSION_DELAY: Duration = Duration::from_millis(1500);
@@ -794,6 +796,60 @@ impl Action for LaunchAction {
 	}
 }
 
+/// F9: draw every Usage key from the desktop app's local usage file.
+async fn redraw_usage() {
+	let instances = visible_instances(USAGE).await;
+	if instances.is_empty() {
+		return;
+	}
+	let usage = tokio::task::spawn_blocking(usage::read)
+		.await
+		.ok()
+		.flatten();
+	let now = usage::now_ms();
+	let image = render::usage_key(
+		usage.as_ref(),
+		&usage.map(|u| usage::age(now, u.at_ms)).unwrap_or_default(),
+		usage.is_none_or(|u| now.saturating_sub(u.at_ms) > usage::STALE_MS),
+	);
+	let mut sent = SENT.lock().await;
+	for instance in instances {
+		if sent.get(&instance.instance_id) != Some(&image)
+			&& instance.set_image(Some(image.clone()), None).await.is_ok()
+		{
+			sent.insert(instance.instance_id.clone(), image.clone());
+		}
+	}
+}
+
+/// F9: plan usage (5-hour and weekly %) from the app's local file. Press: re-read and open the app.
+struct UsageAction;
+#[async_trait]
+impl Action for UsageAction {
+	const UUID: ActionUuid = USAGE;
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw_usage().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		focus_claude(instance).await;
+		redraw_usage().await;
+		Ok(())
+	}
+}
+
 struct FocusAction;
 #[async_trait]
 impl Action for FocusAction {
@@ -985,6 +1041,7 @@ async fn main() -> OpenActionResult<()> {
 			refresh_titles(true);
 			refresh_hooks_installed();
 			redraw().await;
+			redraw_usage().await;
 		}
 	});
 
@@ -1003,6 +1060,7 @@ async fn main() -> OpenActionResult<()> {
 	register_action(TitleLineAction).await;
 	register_action(SendTextAction).await;
 	register_action(LaunchAction).await;
+	register_action(UsageAction).await;
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;
