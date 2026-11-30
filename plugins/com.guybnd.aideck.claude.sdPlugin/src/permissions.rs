@@ -170,7 +170,8 @@ pub fn releases(hook_event_name: &str) -> bool {
 		hook_event_name,
 		"PostToolUse"
 			| "PostToolUseFailure"
-			| "Stop" | "StopFailure"
+			| "Stop"
+			| "StopFailure"
 			| "UserPromptSubmit"
 			| "SessionEnd"
 	)
@@ -244,7 +245,8 @@ mod tests {
 		assert!(
 			summarize("Bash", Some(&json!({ "command": "x".repeat(100) })))
 				.chars()
-				.count() <= 40
+				.count()
+				<= 40
 		);
 	}
 
