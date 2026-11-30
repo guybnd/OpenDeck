@@ -87,10 +87,11 @@ async fn main() {
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
 			frontend::instances::trigger_virtual_press,
-			fork::knob::set_knob_slot, // fork
-			fork::feed::fork_feed, // fork: Mission Control
-			fork::feed::fork_feed_act, // fork
-			fork::feed::fork_usage, // fork
+			// fork: knob slots, Mission Control feed
+			fork::knob::set_knob_slot,
+			fork::feed::fork_feed,
+			fork::feed::fork_feed_act,
+			fork::feed::fork_usage,
 			frontend::profiles::get_profiles,
 			frontend::profiles::get_selected_profile,
 			frontend::profiles::set_selected_profile,
