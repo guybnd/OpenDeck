@@ -19,14 +19,14 @@ pub struct Model {
 pub const MODELS: &[Model] = &[
 	Model {
 		id: "base.en",
-		label: "Base, English (142 MB, fast)",
+		label: "Base, English (142 MB, fastest, less accurate)",
 		sha1: "137c40403d78fd54d454da0f9bd998f78703390c",
 		mb: 142,
 		language: "en",
 	},
 	Model {
 		id: "small.en",
-		label: "Small, English (466 MB, more accurate)",
+		label: "Small, English (466 MB, recommended)",
 		sha1: "db8a495a91d927739e50b3fc1cc4c6b8f6c2d022",
 		mb: 466,
 		language: "en",
@@ -47,10 +47,16 @@ pub const MODELS: &[Model] = &[
 	},
 ];
 
-pub const DEFAULT: &str = "base.en";
+/// Best accuracy for the wait on Guy's PC (i9-12900F, CPU): ~3 s per 5 s clip, fewest errors
+/// short of Large v3 Turbo (~12 s).
+pub const DEFAULT: &str = "small.en";
 
 pub fn find(id: &str) -> &'static Model {
-	MODELS.iter().find(|m| m.id == id).unwrap_or(&MODELS[0])
+	MODELS
+		.iter()
+		.find(|m| m.id == id)
+		.or_else(|| MODELS.iter().find(|m| m.id == DEFAULT))
+		.unwrap_or(&MODELS[0])
 }
 
 /// `%LOCALAPPDATA%\aideck\whisper` (or `~/.local/share/aideck/whisper`).

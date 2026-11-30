@@ -423,9 +423,9 @@ mod tests {
 	}
 
 	#[test]
-	fn settings_default_to_base_en() {
+	fn settings_default_to_small_en() {
 		let s: Settings = serde_json::from_str("{}").unwrap();
-		assert_eq!(s.model, "base.en");
+		assert_eq!(s.model, "small.en");
 		assert!(!s.enter);
 	}
 }
