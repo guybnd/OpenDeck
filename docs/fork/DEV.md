@@ -36,6 +36,7 @@ The one way agents (and Guy) restart the dev app. Run it from the checkout/workt
 - Stops every **dev** OpenDeck (an `opendeck.exe` under a cargo `target\debug|release` dir, from any checkout or worktree) and a stale deno/node dev server on the port. Only one OpenDeck can run at a time (single-instance), so a second dev app would just hand off and quit.
 - Leaves the **installed** app alone and refuses to start while it runs; add `-IncludeInstalled` to stop it too.
 - Never touches port 5173 (woke). `-Port 5200` runs on another port (temp config in `%TEMP%`).
+- Builds first (`cargo build` in src-tauri, below normal priority) while the current app keeps running, and only stops it once the build succeeds; a failed build leaves the running app alone. A running exe from the same checkout is renamed to `opendeck-old.exe` so the new one can be linked.
 - Launches `deno task tauri dev` in a hidden PowerShell, with output in `%LOCALAPPDATA%\opendeck\logs\dev-<port>.log`, so it keeps running after the caller returns and leaves no window behind. It also closes launcher windows left by older `-Restart` runs.
 - Closing the OpenDeck window hides it to the tray; it's still running. Quit from the tray icon, or just run `-Restart`.
 

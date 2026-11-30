@@ -110,7 +110,7 @@ if ($Restart) {
 	# under a cargo target dir (any checkout or worktree). The installed app needs -IncludeInstalled.
 	# Exact name: plugin processes (opendeck-akp03-win, opendeck-starterpack, aideck-claude, aideck-whisper) exit with their host.
 	$all = @(Get-Process -Name 'opendeck' -ErrorAction SilentlyContinue)
-	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck\.exe$' })
+	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck(-old)?\.exe$' })
 	$installed = @($all | Where-Object { $dev -notcontains $_ })
 	# Stale Vite dev server left on our port by an earlier run (deno/node only).
 	$portProcs = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
@@ -121,6 +121,25 @@ if ($Restart) {
 		Write-Host "Installed OpenDeck is running ($($installed.Path -join ', ')); the dev build would hand off to it and quit. Quit it or pass -IncludeInstalled." -ForegroundColor Red
 		exit 1
 	}
+	# Build first while the current app keeps running, so Guy is never left without one for a long
+	# (e.g. CUDA) build; tauri dev then finds everything built and just starts. A running exe from
+	# this checkout can't be overwritten, but Windows lets it be renamed out of the way.
+	$exe = Join-Path (Get-Location).Path 'src-tauri\target\debug\opendeck.exe'
+	if ($dev | Where-Object { $_.Path -eq $exe }) {
+		Remove-Item ($exe -replace 'opendeck\.exe$', 'opendeck-old.exe') -Force -ErrorAction SilentlyContinue
+		Rename-Item $exe 'opendeck-old.exe' -ErrorAction SilentlyContinue
+	}
+	Write-Host 'Building before the swap (the running app stays up)...'
+	$me = Get-Process -Id $PID
+	$priority = $me.PriorityClass
+	try { $me.PriorityClass = 'BelowNormal' } catch { }
+	Push-Location src-tauri
+	cargo build
+	$built = $LASTEXITCODE -eq 0
+	Pop-Location
+	try { $me.PriorityClass = $priority } catch { }
+	if (-not $built) { Write-Host 'Build failed; the running app was left alone.' -ForegroundColor Red; exit 1 }
+
 	foreach ($p in $dev) { Write-Host "Stopping dev OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	foreach ($p in $installed) { Write-Host "Stopping installed OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	foreach ($p in $portProcs) { Write-Host "Stopping dev server $($p.Name) $($p.Id) on port $Port"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
