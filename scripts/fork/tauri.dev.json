@@ -1,0 +1,6 @@
+{
+	"build": {
+		"beforeDevCommand": "deno task dev --port 5199 --strictPort",
+		"devUrl": "http://localhost:5199"
+	}
+}

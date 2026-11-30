@@ -69,4 +69,6 @@ if ($Test) {
 Get-Process | Where-Object Name -match '^opendeck' | Stop-Process -Force -ErrorAction SilentlyContinue
 
 deno install --frozen
-deno task tauri dev
+# Own port + strictPort: upstream's default 5173 clashes with other Vite apps, and
+# without strictPort the window would silently load whatever app holds 5173.
+deno task tauri dev --config (Join-Path $PSScriptRoot 'tauri.dev.json')
