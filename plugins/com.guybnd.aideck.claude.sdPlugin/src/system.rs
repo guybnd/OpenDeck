@@ -1,6 +1,35 @@
 //! OS glue: bring the Claude desktop app forward, speaker/mic volume. Windows only for now;
 //! other platforms log and do nothing.
 
+/// Claude desktop app keyboard shortcuts (documented in the desktop docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+	/// Esc: stop the current response.
+	Stop,
+	/// Ctrl+N: new session.
+	New,
+	/// Ctrl+Shift+M: permission mode menu.
+	Mode,
+	/// Ctrl+Shift+I: model menu.
+	Model,
+	/// Ctrl+Shift+E: effort menu.
+	Effort,
+}
+
+impl Shortcut {
+	/// (ctrl, shift, key) where key is a Windows virtual-key code.
+	#[cfg_attr(not(windows), allow(dead_code))]
+	pub fn chord(self) -> (bool, bool, u16) {
+		match self {
+			Shortcut::Stop => (false, false, 0x1B),
+			Shortcut::New => (true, false, b'N' as u16),
+			Shortcut::Mode => (true, true, b'M' as u16),
+			Shortcut::Model => (true, true, b'I' as u16),
+			Shortcut::Effort => (true, true, b'E' as u16),
+		}
+	}
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Endpoint {
 	Speakers,
@@ -28,7 +57,10 @@ mod imp {
 		AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
 		PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 	};
-	use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, VK_MENU, keybd_event};
+	use windows::Win32::UI::Input::KeyboardAndMouse::{
+		INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+		VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT, keybd_event,
+	};
 	use windows::Win32::UI::WindowsAndMessaging::{
 		BringWindowToTop, EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowRect,
 		GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
@@ -111,6 +143,45 @@ mod imp {
 		}
 	}
 
+	/// Bring the Claude app forward and press a shortcut in it.
+	pub fn send_shortcut(shortcut: super::Shortcut) -> anyhow::Result<()> {
+		focus_claude()?;
+		std::thread::sleep(std::time::Duration::from_millis(120));
+		let (ctrl, shift, vk) = shortcut.chord();
+		let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+			r#type: INPUT_KEYBOARD,
+			Anonymous: INPUT_0 {
+				ki: KEYBDINPUT {
+					wVk: vk,
+					wScan: 0,
+					dwFlags: if up {
+						KEYEVENTF_KEYUP
+					} else {
+						KEYBD_EVENT_FLAGS(0)
+					},
+					time: 0,
+					dwExtraInfo: 0,
+				},
+			},
+		};
+		let mut mods = Vec::new();
+		if ctrl {
+			mods.push(VK_CONTROL);
+		}
+		if shift {
+			mods.push(VK_SHIFT);
+		}
+		let mut inputs: Vec<INPUT> = mods.iter().map(|m| key(*m, false)).collect();
+		inputs.push(key(VIRTUAL_KEY(vk), false));
+		inputs.push(key(VIRTUAL_KEY(vk), true));
+		inputs.extend(mods.iter().rev().map(|m| key(*m, true)));
+		let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+		if sent as usize != inputs.len() {
+			anyhow::bail!("Windows blocked the key press");
+		}
+		Ok(())
+	}
+
 	fn endpoint(which: Endpoint) -> anyhow::Result<IAudioEndpointVolume> {
 		unsafe {
 			let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -159,6 +230,9 @@ mod imp {
 	pub fn focus_claude() -> anyhow::Result<()> {
 		anyhow::bail!("focusing the Claude app is only implemented on Windows")
 	}
+	pub fn send_shortcut(_: super::Shortcut) -> anyhow::Result<()> {
+		anyhow::bail!("shortcuts are only implemented on Windows")
+	}
 	pub fn change_volume(_: Endpoint, _: i16, _: f32) -> anyhow::Result<f32> {
 		anyhow::bail!("volume control is only implemented on Windows")
 	}
@@ -175,6 +249,13 @@ pub use imp::*;
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn shortcut_chords() {
+		assert_eq!(Shortcut::Stop.chord(), (false, false, 0x1B));
+		assert_eq!(Shortcut::Mode.chord(), (true, true, b'M' as u16));
+		assert_eq!(Shortcut::New.chord(), (true, false, b'N' as u16));
+	}
 
 	#[test]
 	fn volume_steps_clamp() {

@@ -29,6 +29,12 @@ const MIC: &str = "com.guybnd.aideck.claude.mic";
 const ALLOW: &str = "com.guybnd.aideck.claude.allow";
 const DENY: &str = "com.guybnd.aideck.claude.deny";
 const ALWAYS: &str = "com.guybnd.aideck.claude.always";
+const NEEDS: &str = "com.guybnd.aideck.claude.needs";
+const STOP: &str = "com.guybnd.aideck.claude.stop";
+const NEW: &str = "com.guybnd.aideck.claude.new";
+const MODE: &str = "com.guybnd.aideck.claude.mode";
+const MODEL: &str = "com.guybnd.aideck.claude.model";
+const EFFORT: &str = "com.guybnd.aideck.claude.effort";
 
 /// Volume change per knob tick.
 const VOLUME_STEP: f32 = 0.02;
@@ -135,7 +141,27 @@ async fn redraw() {
 		}
 	}
 	permissions::KEYS_VISIBLE.store(any, Ordering::Relaxed);
+
+	let waiting = sessions
+		.iter()
+		.filter(|s| s.state == sessions::State::Waiting)
+		.count();
+	let done = sessions
+		.iter()
+		.filter(|s| s.state == sessions::State::Done)
+		.count();
+	let image = render::needs_key(waiting, done);
+	for instance in visible_instances(NEEDS).await {
+		if sent.get(&instance.instance_id) != Some(&image)
+			&& instance.set_image(Some(image.clone()), None).await.is_ok()
+		{
+			sent.insert(instance.instance_id.clone(), image.clone());
+		}
+	}
 }
+
+/// Successive "who needs me" presses walk through everyone who's waiting.
+static NEEDS_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 fn spawn_redraw() {
 	if let Some(rt) = RUNTIME.get() {
@@ -174,6 +200,105 @@ async fn open_session(instance: &Instance, cli_id: String) {
 
 #[derive(Serialize, Deserialize, Default)]
 struct NoSettings {}
+
+/// F8: control keys. Brings the Claude app forward and presses its shortcut.
+struct ShortcutAction<const K: u8>;
+impl<const K: u8> ShortcutAction<K> {
+	fn shortcut() -> system::Shortcut {
+		match K {
+			0 => system::Shortcut::Stop,
+			1 => system::Shortcut::New,
+			2 => system::Shortcut::Mode,
+			3 => system::Shortcut::Model,
+			_ => system::Shortcut::Effort,
+		}
+	}
+}
+
+#[async_trait]
+impl<const K: u8> Action for ShortcutAction<K> {
+	const UUID: ActionUuid = match K {
+		0 => STOP,
+		1 => NEW,
+		2 => MODE,
+		3 => MODEL,
+		_ => EFFORT,
+	};
+	type Settings = NoSettings;
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		match tokio::task::spawn_blocking(|| system::send_shortcut(Self::shortcut())).await {
+			Ok(Ok(())) => {}
+			Ok(Err(error)) => {
+				log::warn!("shortcut: {error:#}");
+				let _ = instance.show_alert().await;
+			}
+			Err(error) => log::error!("shortcut task failed: {error}"),
+		}
+		Ok(())
+	}
+
+	async fn dial_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		self.key_down(instance, settings).await
+	}
+}
+
+/// F3: jump to the session that needs you (waiting first, then done); press again for the next.
+struct NeedsAction;
+#[async_trait]
+impl Action for NeedsAction {
+	const UUID: ActionUuid = NEEDS;
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let target = {
+			let store = STORE.lock().unwrap();
+			let list = sessions::needing_attention(store.sessions());
+			if list.is_empty() {
+				None
+			} else {
+				let i = NEEDS_CURSOR.fetch_add(1, Ordering::Relaxed) % list.len();
+				Some(list[i].id.clone())
+			}
+		};
+		match target {
+			Some(id) => {
+				if STORE.lock().unwrap().acknowledge(&id) {
+					redraw().await;
+				}
+				open_session(instance, id).await;
+			}
+			None => focus_claude(instance).await,
+		}
+		Ok(())
+	}
+
+	async fn dial_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		self.key_down(instance, settings).await
+	}
+}
 
 /// Allow (0) / Deny (1) / Always allow (2) for the oldest waiting permission prompt.
 struct DecisionAction<const K: u8>;
@@ -531,6 +656,12 @@ async fn main() -> OpenActionResult<()> {
 
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
 	register_action(SessionAction).await;
+	register_action(NeedsAction).await;
+	register_action(ShortcutAction::<0>).await;
+	register_action(ShortcutAction::<1>).await;
+	register_action(ShortcutAction::<2>).await;
+	register_action(ShortcutAction::<3>).await;
+	register_action(ShortcutAction::<4>).await;
 	register_action(DecisionAction::<0>).await;
 	register_action(DecisionAction::<1>).await;
 	register_action(DecisionAction::<2>).await;

@@ -128,6 +128,13 @@ impl Store {
 	}
 }
 
+/// Sessions that want you: waiting ones first, then finished ones, each oldest first.
+pub fn needing_attention(sessions: &[Session]) -> Vec<&Session> {
+	let waiting = sessions.iter().filter(|s| s.state == State::Waiting);
+	let done = sessions.iter().filter(|s| s.state == State::Done);
+	waiting.chain(done).collect()
+}
+
 fn next_state(current: State, event: &HookEvent) -> Option<State> {
 	match event.hook_event_name.as_str() {
 		"SessionStart" => Some(State::Idle),
@@ -229,6 +236,20 @@ mod tests {
 		s.apply(&ev("Stop", "a"), now);
 		let ids: Vec<_> = s.sessions().iter().map(|x| x.id.as_str()).collect();
 		assert_eq!(ids, ["a", "b", "c"]);
+	}
+
+	#[test]
+	fn attention_order_is_waiting_then_done() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("Stop", "done1"), now);
+		s.apply(&ev("UserPromptSubmit", "busy"), now);
+		s.apply(&notif("wait1", "permission_prompt"), now);
+		let ids: Vec<_> = needing_attention(s.sessions())
+			.iter()
+			.map(|x| x.id.as_str())
+			.collect();
+		assert_eq!(ids, ["wait1", "done1"]);
 	}
 
 	#[test]
