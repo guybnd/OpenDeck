@@ -43,6 +43,7 @@ Living doc. Update it when decisions change.
 - Session key press opens that exact session: hook `session_id` (CLI uuid) is matched to the desktop app's `local_<id>` via `cliSessionId` in `%LOCALAPPDATA%\Claude-Data\<pkg>\claude-code-sessions\**\local_*.json`, then `claude://code/continue?session=local_<id>` (undocumented route in the app's router). Fallback: focus the biggest visible `claude.exe` window (Win32).
 - Plugin version bumps are required for changes to reach installs (builtins only upgrade when newer). Older hook installs missing new events are upgraded on plugin start.
 - Sessions with no hook event for 12 h are dropped.
+- **F1 Allow / Deny / Always Allow keys (0.3):** the PermissionRequest hook (timeout 40 s) is held up to 30 s while one of these keys is on the deck; keys show the oldest waiting prompt (session + command). No keys on the deck = reply `{}` at once, Claude asks as usual. A held prompt is released if the session moves on (PostToolUse, Stop, UserPromptSubmit…). Always = allow + Claude's `permission_suggestions` as `updatedPermissions`. Hooks also cover StopFailure, SubagentStart/Stop; old installs are upgraded on start (incl. timeouts). SessionStart is still skipped (command hooks only).
 
 #### Push-to-talk (`plugins/com.guybnd.aideck.whisper.sdPlugin`, AIDECK-13)
 - **Push to Talk** action (key or knob press): hold = record default mic (cpal), release = local whisper.cpp (`whisper-rs`) transcribes, text is typed into the focused window (SendInput unicode). Optional "press Enter after".

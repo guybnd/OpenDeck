@@ -8,8 +8,8 @@ use crate::sessions::HookEvent;
 const MAX_BODY: u64 = 1024 * 1024;
 
 pub enum Reply {
-	/// Hook accepted. Body `{}` = no decision, Claude carries on.
-	Ok,
+	/// Hook accepted; body is the hook's JSON output (`{}` = no decision, Claude carries on).
+	Ok(String),
 	/// Debug view: JSON body.
 	Json(String),
 	NotFound,
@@ -21,16 +21,13 @@ pub fn route(
 	method: &str,
 	url: &str,
 	body: &[u8],
-	on_event: &dyn Fn(HookEvent),
+	on_event: &dyn Fn(HookEvent) -> String,
 	status: &dyn Fn() -> String,
 ) -> Reply {
 	let path = url.split('?').next().unwrap_or("");
 	match (method, path) {
 		("POST", crate::hooks::HOOK_PATH) => match serde_json::from_slice::<HookEvent>(body) {
-			Ok(event) => {
-				on_event(event);
-				Reply::Ok
-			}
+			Ok(event) => Reply::Ok(on_event(event)),
 			Err(error) => {
 				log::warn!("bad hook payload: {error}");
 				Reply::BadRequest
@@ -43,8 +40,8 @@ pub fn route(
 
 /// Serve forever on a background thread. Retries the bind if the port is busy.
 pub fn spawn(
-	on_event: impl Fn(HookEvent) + Send + 'static,
-	status: impl Fn() -> String + Send + 'static,
+	on_event: impl Fn(HookEvent) -> String + Send + Sync + 'static,
+	status: impl Fn() -> String + Send + Sync + 'static,
 ) {
 	std::thread::spawn(move || {
 		let addr = format!("127.0.0.1:{}", crate::hooks::PORT);
@@ -58,28 +55,35 @@ pub fn spawn(
 			}
 		};
 		log::info!("listening for Claude Code hooks on {addr}");
-		let json = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+		let handlers = std::sync::Arc::new((on_event, status));
 		for mut request in server.incoming_requests() {
-			let mut body = Vec::new();
-			let _ = request.as_reader().take(MAX_BODY).read_to_end(&mut body);
-			let reply = route(
-				request.method().as_str(),
-				request.url(),
-				&body,
-				&on_event,
-				&status,
-			);
-			let response = match reply {
-				Reply::Ok => tiny_http::Response::from_string("{}").with_header(json.clone()),
-				Reply::Json(s) => tiny_http::Response::from_string(s).with_header(json.clone()),
-				Reply::NotFound => {
-					tiny_http::Response::from_string("not found").with_status_code(404)
-				}
-				Reply::BadRequest => {
-					tiny_http::Response::from_string("bad request").with_status_code(400)
-				}
-			};
-			let _ = request.respond(response);
+			// One thread per request: a held PermissionRequest must not block other hooks.
+			let handlers = handlers.clone();
+			std::thread::spawn(move || {
+				let json =
+					tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+				let mut body = Vec::new();
+				let _ = request.as_reader().take(MAX_BODY).read_to_end(&mut body);
+				let reply = route(
+					request.method().as_str(),
+					request.url(),
+					&body,
+					&handlers.0,
+					&handlers.1,
+				);
+				let response = match reply {
+					Reply::Ok(s) | Reply::Json(s) => {
+						tiny_http::Response::from_string(s).with_header(json)
+					}
+					Reply::NotFound => {
+						tiny_http::Response::from_string("not found").with_status_code(404)
+					}
+					Reply::BadRequest => {
+						tiny_http::Response::from_string("bad request").with_status_code(400)
+					}
+				};
+				let _ = request.respond(response);
+			});
 		}
 	});
 }
@@ -92,12 +96,15 @@ mod tests {
 	#[test]
 	fn routes_hook_posts() {
 		let got = RefCell::new(Vec::new());
-		let on = |e: HookEvent| got.borrow_mut().push(e.hook_event_name);
+		let on = |e: HookEvent| {
+			got.borrow_mut().push(e.hook_event_name);
+			"{}".to_owned()
+		};
 		let st = || "[]".to_owned();
 		let body = br#"{"hook_event_name":"Stop","session_id":"s","cwd":"/x"}"#;
 		assert!(matches!(
 			route("POST", "/claude/hook", body, &on, &st),
-			Reply::Ok
+			Reply::Ok(_)
 		));
 		assert!(matches!(
 			route("POST", "/claude/hook", b"nope", &on, &st),
