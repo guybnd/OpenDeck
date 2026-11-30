@@ -1,7 +1,8 @@
-# fork: Windows build for the AI control deck fork.
-# Builds the installers and uploads them as a workflow artifact only.
+# fork: Windows dev build for the AI control deck fork.
+# Debug build, no installer. Uploads opendeck.exe + bundled plugins as a
+# workflow artifact only.
 # No release, no publishing, no secrets. Actions pinned to commit SHAs.
-name: "fork: windows build"
+name: "fork: windows dev build"
 
 on:
   push:
@@ -22,7 +23,7 @@ concurrency:
 jobs:
   build-windows:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       DENO_DIR: deno_cache
     steps:
@@ -56,15 +57,23 @@ jobs:
       - name: Install frontend dependencies
         run: deno install --frozen
 
-      - name: Build installers
-        run: deno task tauri build
+      - name: Build dev exe (debug, no installer)
+        run: deno task tauri build --debug --no-bundle
 
-      - name: Upload installers
+      - name: Check build output
+        shell: pwsh
+        run: |
+          foreach ($p in 'src-tauri/target/debug/opendeck.exe', 'src-tauri/target/debug/plugins') {
+            if (-not (Test-Path $p)) { throw "missing build output: $p" }
+          }
+          Get-ChildItem src-tauri/target/debug/plugins
+
+      - name: Upload dev build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: opendeck-windows-${{ github.sha }}
+          name: opendeck-windows-dev-${{ github.sha }}
           path: |
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/debug/opendeck.exe
+            src-tauri/target/debug/plugins/
           if-no-files-found: error
           retention-days: 14
