@@ -44,8 +44,8 @@ pub async fn show_ok(event: ContextEvent) -> Result<(), anyhow::Error> {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SwitchProfileEvent {
-	device: String,
-	profile: String,
+	pub device: String,  // fork: pub, read by fork::deck_menu
+	pub profile: String, // fork
 }
 
 pub async fn switch_profile(event: SwitchProfileEvent) -> Result<(), anyhow::Error> {

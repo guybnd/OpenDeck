@@ -151,6 +151,17 @@ pub fn needing_attention(sessions: &[Session]) -> Vec<&Session> {
 	waiting.chain(done).collect()
 }
 
+/// Menu order: everyone who needs you first, then the rest (working, then idle).
+pub fn menu_order(sessions: &[Session]) -> Vec<&Session> {
+	let rest = [State::Working, State::Idle]
+		.into_iter()
+		.flat_map(|st| sessions.iter().filter(move |s| s.state == st));
+	needing_attention(sessions)
+		.into_iter()
+		.chain(rest)
+		.collect()
+}
+
 fn next_state(current: State, event: &HookEvent) -> Option<State> {
 	match event.hook_event_name.as_str() {
 		"SessionStart" => Some(State::Idle),
@@ -266,6 +277,21 @@ mod tests {
 			.map(|x| x.id.as_str())
 			.collect();
 		assert_eq!(ids, ["wait1", "done1"]);
+	}
+
+	#[test]
+	fn menu_order_puts_needs_first() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("SessionStart", "idle"), now);
+		s.apply(&ev("UserPromptSubmit", "busy"), now);
+		s.apply(&ev("Stop", "done"), now);
+		s.apply(&notif("wait", "permission_prompt"), now);
+		let ids: Vec<_> = menu_order(s.sessions())
+			.iter()
+			.map(|x| x.id.as_str())
+			.collect();
+		assert_eq!(ids, ["wait", "done", "busy", "idle"]);
 	}
 
 	#[test]

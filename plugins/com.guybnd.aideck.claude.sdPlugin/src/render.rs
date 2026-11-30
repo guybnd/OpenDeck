@@ -85,7 +85,25 @@ fn key_with(
 	sub_colour: &str,
 	selected: bool,
 ) -> String {
+	key_full(background, lines, sub, sub_colour, selected, None)
+}
+
+/// `corner`: small text top-right (menu page "1/2").
+fn key_full(
+	background: &str,
+	lines: &[String],
+	sub: &str,
+	sub_colour: &str,
+	selected: bool,
+	corner: Option<&str>,
+) -> String {
 	let mut text = String::new();
+	if let Some(corner) = corner {
+		text.push_str(&format!(
+			r##"<text x="132" y="24" font-size="18" fill="{sub_colour}" text-anchor="end" font-family="Segoe UI, sans-serif">{}</text>"##,
+			escape(corner)
+		));
+	}
 	if selected {
 		text.push_str(r##"<rect x="4" y="4" width="136" height="136" rx="16" fill="none" stroke="#ffffff" stroke-width="8"/>"##);
 	}
@@ -130,6 +148,36 @@ pub fn session_key(session: &Session, pending_tool: Option<&str>, selected: bool
 		text_colour,
 		selected,
 	)
+}
+
+/// "Needs you" menu key: one session (or an empty slot), with the page in the corner.
+pub fn menu_key(
+	session: Option<&Session>,
+	pending_tool: Option<&str>,
+	page: Option<&str>,
+) -> String {
+	match session {
+		Some(s) => {
+			let text_colour = if s.state == State::Waiting {
+				"#1c1917"
+			} else {
+				"#e5e7eb"
+			};
+			let sub = match pending_tool {
+				Some(tool) => format!("allow {}?", shorten(tool, 6)),
+				None => label(s.state).to_owned(),
+			};
+			key_full(
+				colour(s.state),
+				&wrap(&s.name()),
+				&sub,
+				text_colour,
+				false,
+				page,
+			)
+		}
+		None => key_full("#111113", &[], "", "#71717a", false, page),
+	}
 }
 
 /// Break text into key lines of at most `width` chars, at word boundaries where possible.
@@ -479,5 +527,22 @@ mod tests {
 		assert!(svg.contains("Yes,") && svg.contains("answer 1"));
 		assert!(decode(&answer_key(2, None)).contains("no question"));
 		assert!(!decode(&answer_key(2, Some(None))).contains("answer"));
+	}
+
+	#[test]
+	fn menu_keys_show_page() {
+		let mut store = crate::sessions::Store::default();
+		store.apply(
+			&crate::sessions::HookEvent {
+				hook_event_name: "Stop".into(),
+				session_id: "a".into(),
+				cwd: "/x/aideck".into(),
+				..Default::default()
+			},
+			Instant::now(),
+		);
+		let svg = decode(&menu_key(store.sessions().first(), None, Some("1/2")));
+		assert!(svg.contains("aideck") && svg.contains("done") && svg.contains("1/2"));
+		assert!(!decode(&menu_key(None, None, None)).contains("1/2"));
 	}
 }
