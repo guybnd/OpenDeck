@@ -20,7 +20,7 @@ pub fn label(state: State) -> &'static str {
 	}
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
 	text.replace('&', "&amp;")
 		.replace('<', "&lt;")
 		.replace('>', "&gt;")
@@ -28,7 +28,7 @@ fn escape(text: &str) -> String {
 }
 
 /// Split a project name into at most two lines that fit a key.
-fn wrap(name: &str) -> Vec<String> {
+pub(crate) fn wrap(name: &str) -> Vec<String> {
 	const MAX: usize = 9;
 	let chars: Vec<char> = name.chars().collect();
 	if chars.len() <= MAX {
@@ -48,7 +48,7 @@ fn wrap(name: &str) -> Vec<String> {
 	vec![first.trim_end_matches([' ']).to_owned(), second]
 }
 
-fn data_url(svg: &str) -> String {
+pub(crate) fn data_url(svg: &str) -> String {
 	let mut out = String::from("data:image/svg+xml,");
 	for b in svg.bytes() {
 		match b {
@@ -122,7 +122,7 @@ fn key_full(
 	data_url(&svg)
 }
 
-fn shorten(text: &str, max: usize) -> String {
+pub(crate) fn shorten(text: &str, max: usize) -> String {
 	if text.chars().count() > max {
 		text.chars().take(max - 1).collect::<String>() + "…"
 	} else {
@@ -424,6 +424,7 @@ mod tests {
 			cwd: "E:\\Git\\a<b>&c".into(),
 			state: State::Waiting,
 			title: None,
+			activity: None,
 			last_event: Instant::now(),
 		};
 		let svg = decode(&session_key(&s, None, false));

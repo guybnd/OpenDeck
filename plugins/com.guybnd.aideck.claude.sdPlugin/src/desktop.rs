@@ -130,9 +130,117 @@ pub fn new_session_url(folder: &str, prompt: &str) -> String {
 	}
 }
 
+/// Deck UX v2 Launchpad: project folders from the app's session files, newest first.
+pub const MAX_PROJECTS: usize = 18;
+
+/// Collect (cwd, last modified) from `local_*.json` under `dir`.
+pub fn collect_projects(dir: &Path, depth: usize, out: &mut Vec<(String, std::time::SystemTime)>) {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path.is_dir() {
+			if depth > 0 {
+				collect_projects(&path, depth - 1, out);
+			}
+			continue;
+		}
+		let is_session = path
+			.file_stem()
+			.and_then(|s| s.to_str())
+			.is_some_and(|s| s.starts_with("local_"))
+			&& path.extension().is_some_and(|e| e == "json");
+		if !is_session {
+			continue;
+		}
+		let Ok(text) = std::fs::read_to_string(&path) else {
+			continue;
+		};
+		let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+			continue;
+		};
+		let Some(cwd) = value
+			.get("cwd")
+			.and_then(|v| v.as_str())
+			.map(str::trim)
+			.filter(|c| !c.is_empty())
+		else {
+			continue;
+		};
+		let modified = entry
+			.metadata()
+			.and_then(|m| m.modified())
+			.unwrap_or(std::time::UNIX_EPOCH);
+		out.push((cwd.to_owned(), modified));
+	}
+}
+
+/// Newest first, one entry per folder (case- and slash-insensitive), at most `limit`.
+pub fn rank_projects(mut found: Vec<(String, std::time::SystemTime)>, limit: usize) -> Vec<String> {
+	found.sort_by_key(|f| std::cmp::Reverse(f.1));
+	let key = |p: &str| {
+		p.trim_end_matches(['/', '\\'])
+			.replace('\\', "/")
+			.to_lowercase()
+	};
+	let mut seen = std::collections::HashSet::new();
+	found
+		.into_iter()
+		.filter(|(p, _)| seen.insert(key(p)))
+		.map(|(p, _)| p)
+		.take(limit)
+		.collect()
+}
+
+pub fn recent_projects() -> Vec<String> {
+	let mut found = Vec::new();
+	for root in roots() {
+		collect_projects(&root, MAX_DEPTH, &mut found);
+	}
+	rank_projects(found, MAX_PROJECTS)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn ranks_projects_newest_first_without_duplicates() {
+		use std::time::{Duration, UNIX_EPOCH};
+		let t = |s| UNIX_EPOCH + Duration::from_secs(s);
+		let ranked = rank_projects(
+			vec![
+				("E:\\Git\\old".into(), t(1)),
+				("E:\\Git\\aideck".into(), t(5)),
+				("e:/git/aideck/".into(), t(3)),
+				("E:\\Git\\woke".into(), t(4)),
+			],
+			10,
+		);
+		assert_eq!(ranked, ["E:\\Git\\aideck", "E:\\Git\\woke", "E:\\Git\\old"]);
+		assert_eq!(
+			rank_projects(vec![("a".into(), t(1)), ("b".into(), t(2))], 1),
+			["b"]
+		);
+	}
+
+	#[test]
+	fn collects_cwd_from_session_files() {
+		let root =
+			std::env::temp_dir().join(format!("aideck-projects-test-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&root);
+		let dir = root.join("acct").join("org");
+		std::fs::create_dir_all(&dir).unwrap();
+		std::fs::write(dir.join("local_a.json"), r#"{"cwd":"E:\\Git\\aideck"}"#).unwrap();
+		std::fs::write(dir.join("local_b.json"), r#"{"cwd":" "}"#).unwrap();
+		std::fs::write(dir.join("notes.json"), r#"{"cwd":"x"}"#).unwrap();
+		let mut found = Vec::new();
+		collect_projects(&root, MAX_DEPTH, &mut found);
+		let paths: Vec<_> = found.into_iter().map(|(p, _)| p).collect();
+		assert_eq!(paths, ["E:\\Git\\aideck"]);
+		let _ = std::fs::remove_dir_all(&root);
+	}
 
 	#[test]
 	fn finds_session_file_by_cli_id() {

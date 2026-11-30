@@ -9,10 +9,10 @@ pub const PLUGIN: &str = "com.guybnd.aideck.claude.sdPlugin";
 pub const PROFILE: &str = "AI Dock Menu";
 
 const ITEM: &str = "com.guybnd.aideck.claude.menuitem";
-const BACK: &str = "com.guybnd.aideck.claude.menuback";
-const PREV: &str = "com.guybnd.aideck.claude.menuprev";
-const NEXT: &str = "com.guybnd.aideck.claude.menunext";
-const KNOB: &str = "com.guybnd.aideck.claude.menuknob";
+pub(crate) const BACK: &str = "com.guybnd.aideck.claude.menuback";
+pub(crate) const PREV: &str = "com.guybnd.aideck.claude.menuprev";
+pub(crate) const NEXT: &str = "com.guybnd.aideck.claude.menunext";
+pub(crate) const KNOB: &str = "com.guybnd.aideck.claude.menuknob";
 
 /// Action for key `position`: the bottom row is Back, Previous page, Next page (on the Mirabox N3
 /// that's the three round buttons); every other key shows a session. One-row decks get a Back key
@@ -34,35 +34,54 @@ pub fn key_action(position: u8, rows: u8, columns: u8) -> &'static str {
 
 /// Called before a plugin's profile switch is passed to the UI.
 pub async fn prepare(device: &str, profile: &str) {
-	if profile != PROFILE {
-		return;
-	}
-	if let Err(error) = ensure(device).await {
-		log::warn!("AI Dock menu profile: {error:#}");
+	let result = match profile {
+		PROFILE => ensure(device).await,
+		super::deck_home::HOME | super::deck_home::LAUNCHPAD => super::deck_home::ensure(device, profile).await.map(|_| ()),
+		_ => return,
+	};
+	if let Err(error) = result {
+		log::warn!("{profile} profile: {error:#}");
 	}
 }
 
 async fn ensure(device_id: &str) -> anyhow::Result<()> {
+	fill(device_id, PROFILE, &|p, rows, columns| Some(key_action(p, rows, columns)), &|_, _| Some(KNOB)).await.map(|_| ())
+}
+
+/// Fill an empty profile: `key(position, rows, columns)` and `slider(index, count)` name the
+/// action for each slot (None = leave empty). An action that isn't installed (e.g. the optional
+/// push-to-talk plugin) leaves its slot empty. A profile with anything set is left alone.
+/// Returns true if this call filled it.
+pub(crate) async fn fill(
+	device_id: &str,
+	profile_id: &str,
+	key: &(dyn Fn(u8, u8, u8) -> Option<&'static str> + Sync),
+	slider: &(dyn Fn(u8, usize) -> Option<&'static str> + Sync),
+) -> anyhow::Result<bool> {
 	let device = DEVICES.get(device_id).ok_or_else(|| anyhow::anyhow!("device {device_id} not found"))?.clone();
 	let actions: Vec<crate::shared::Action> = CATEGORIES.read().await.values().flat_map(|c| c.actions.iter().cloned()).collect();
-	let find = |uuid: &str| actions.iter().find(|a| a.uuid == uuid).cloned().ok_or_else(|| anyhow::anyhow!("action {uuid} not registered"));
+	let find = |uuid: &str| actions.iter().find(|a| a.uuid == uuid).cloned();
+	// Our own plugin's actions must be loaded, or we'd build a half-empty page.
+	if (0..device.rows as u16 * device.columns as u16).filter_map(|p| key(p as u8, device.rows, device.columns)).any(|uuid| uuid.starts_with("com.guybnd.aideck.claude.") && find(uuid).is_none()) {
+		anyhow::bail!("AI Dock actions not registered yet");
+	}
 
 	let mut locks = acquire_locks_mut().await;
-	let store = locks.profile_stores.get_profile_store_mut(&device, PROFILE).await?;
+	let store = locks.profile_stores.get_profile_store_mut(&device, profile_id).await?;
 	let profile = &mut store.value;
 	if profile.keys.iter().chain(profile.sliders.iter()).any(Option::is_some) {
-		return Ok(());
+		return Ok(false);
 	}
-	let instance = |mut action: crate::shared::Action, controller: &str, position: u8| -> anyhow::Result<ActionInstance> {
+	let instance = |mut action: crate::shared::Action, controller: &str, position: u8| -> ActionInstance {
 		if controller == "Encoder" {
 			let _ = crate::shared::initialise_encoder_layout(&mut action, None);
 		}
-		Ok(ActionInstance {
+		ActionInstance {
 			states: action.states.clone(),
 			action,
 			context: ActionContext {
 				device: device.id.clone(),
-				profile: PROFILE.to_owned(),
+				profile: profile_id.to_owned(),
 				controller: controller.to_owned(),
 				position,
 				index: 0,
@@ -70,19 +89,25 @@ async fn ensure(device_id: &str) -> anyhow::Result<()> {
 			current_state: 0,
 			settings: serde_json::Value::Object(serde_json::Map::new()),
 			children: None,
-		})
+		}
 	};
 	let key_count = device.rows as usize * device.columns as usize;
 	for (position, slot) in profile.keys.iter_mut().enumerate().take(key_count) {
-		let action = find(key_action(position as u8, device.rows, device.columns))?;
-		*slot = Some(instance(action, "Keypad", position as u8)?);
+		match key(position as u8, device.rows, device.columns).map(|uuid| (uuid, find(uuid))) {
+			Some((_, Some(action))) => *slot = Some(instance(action, "Keypad", position as u8)),
+			Some((uuid, None)) => log::info!("{profile_id}: {uuid} not installed, key {position} left empty"),
+			None => {}
+		}
 	}
+	let count = profile.sliders.len();
 	for (position, slot) in profile.sliders.iter_mut().enumerate() {
-		*slot = Some(instance(find(KNOB)?, "Encoder", position as u8)?);
+		if let Some(action) = slider(position as u8, count).and_then(find) {
+			*slot = Some(instance(action, "Encoder", position as u8));
+		}
 	}
 	store.save()?;
-	log::info!("built the AI Dock menu profile for {device_id}");
-	Ok(())
+	log::info!("built the {profile_id} profile for {device_id}");
+	Ok(true)
 }
 
 #[cfg(test)]

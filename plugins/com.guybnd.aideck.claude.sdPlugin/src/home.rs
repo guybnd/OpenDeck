@@ -1,0 +1,452 @@
+//! Deck UX v2, layout "Context": the "AI Dock" home page. Top row = the most urgent sessions,
+//! second row = the three things you'd do next for the selected one, round buttons Home / Talk /
+//! Next. When Claude needs a decision (a permission prompt, a `deck_ask` question) the page turns
+//! into a takeover: the top row reads as one wide strip, the action row holds the answers.
+//! Pure logic here; drawing is in `render_home.rs`, wiring in `main.rs`.
+
+use std::time::{Duration, Instant};
+
+use crate::sessions::{Session, State, menu_order};
+
+/// Profile OpenDeck builds for this layout (src-tauri/src/fork/deck_home.rs).
+pub const PROFILE: &str = "AI Dock";
+/// Recent projects page.
+pub const LAUNCHPAD: &str = "AI Dock Launchpad";
+
+/// After you pick a session (knob, Next, a tile), the selection stays put this long. After that
+/// it follows whoever is most urgent, so the deck comes to you.
+pub const STICKY: Duration = Duration::from_secs(60);
+
+/// Order on the home page: needs you, done, working, idle.
+pub fn order(sessions: &[Session]) -> Vec<&Session> {
+	menu_order(sessions)
+}
+
+/// Which session is selected: your pick while it's fresh and still exists, else the most urgent.
+pub fn effective_selection<'a>(
+	sessions: &'a [Session],
+	picked: Option<(&str, Instant)>,
+	now: Instant,
+) -> Option<&'a Session> {
+	let ordered = order(sessions);
+	let fresh = picked.filter(|(_, at)| now.saturating_duration_since(*at) < STICKY);
+	fresh
+		.and_then(|(id, _)| ordered.iter().copied().find(|s| s.id == id))
+		.or_else(|| ordered.first().copied())
+}
+
+/// First index shown on `slots` keys so that `selected` (index in [`order`]) is visible.
+pub fn window_start(selected: Option<usize>, slots: usize, total: usize) -> usize {
+	if slots == 0 || total <= slots {
+		return 0;
+	}
+	match selected {
+		Some(i) if i >= slots => (i + 1 - slots).min(total - slots),
+		_ => 0,
+	}
+}
+
+/// Next ▸: the next session that needs you after `current` (wrapping), else the next one at all.
+pub fn next_after(sessions: &[Session], current: Option<&str>) -> Option<String> {
+	let ordered = order(sessions);
+	if ordered.is_empty() {
+		return None;
+	}
+	let needy: Vec<&Session> = ordered
+		.iter()
+		.copied()
+		.filter(|s| matches!(s.state, State::Waiting | State::Done))
+		.collect();
+	let pool = if needy.is_empty() { &ordered } else { &needy };
+	let at = current.and_then(|id| pool.iter().position(|s| s.id == id));
+	let next = match at {
+		Some(i) => (i + 1) % pool.len(),
+		None => 0,
+	};
+	Some(pool[next].id.clone())
+}
+
+/// How risky a permission prompt is, for its colour on the strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Risk {
+	/// Reads files or the web.
+	Read,
+	/// Changes files.
+	Edit,
+	/// Runs a command.
+	Shell,
+	/// A command that deletes, force-pushes, resets or similar.
+	Destructive,
+	/// Anything else (MCP tools, …).
+	Tool,
+}
+
+pub fn risk(tool: &str, detail: &str) -> Risk {
+	match tool {
+		"Read" | "Glob" | "Grep" | "WebFetch" | "WebSearch" | "LS" | "NotebookRead" => Risk::Read,
+		"Edit" | "Write" | "MultiEdit" | "NotebookEdit" => Risk::Edit,
+		"Bash" | "PowerShell" => {
+			let cmd = detail.to_lowercase();
+			const DANGER: [&str; 14] = [
+				"rm -r",
+				"rm -f",
+				"rmdir",
+				"remove-item",
+				"del ",
+				"git push --force",
+				"git push -f",
+				"--force-with-lease",
+				"git reset --hard",
+				"git clean",
+				"drop table",
+				"format ",
+				"shutdown",
+				"stop-computer",
+			];
+			if DANGER.iter().any(|d| cmd.contains(d)) {
+				Risk::Destructive
+			} else {
+				Risk::Shell
+			}
+		}
+		_ => Risk::Tool,
+	}
+}
+
+pub fn risk_label(risk: Risk) -> &'static str {
+	match risk {
+		Risk::Read => "read",
+		Risk::Edit => "edit",
+		Risk::Shell => "shell",
+		Risk::Destructive => "destructive",
+		Risk::Tool => "tool",
+	}
+}
+
+/// What the whole page is showing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Takeover {
+	/// Normal: session tiles + context actions.
+	None,
+	/// A permission prompt is held for the deck (the oldest one).
+	Approval {
+		session: String,
+		tool: String,
+		detail: String,
+		risk: Risk,
+		queued: usize,
+	},
+	/// Claude asked through `deck_ask`.
+	Question { text: String, options: Vec<String> },
+	/// Claude said something through `deck_notify`.
+	Message(String),
+}
+
+/// One key on the action row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+	/// Open the selected session in the app.
+	Open,
+	/// Open it and mark it seen.
+	Review,
+	/// Mark it seen without opening.
+	Ack,
+	/// Select the next session that needs you.
+	Next,
+	/// Esc in the selected session.
+	Stop,
+	/// Type "Yes, go ahead" into it and send.
+	GoAhead,
+	/// Recent projects page.
+	Launchpad,
+	/// Bring the Claude app forward.
+	OpenApp,
+	Allow,
+	Always,
+	Deny,
+	/// Answer option n of Claude's question.
+	Answer(usize, String),
+	/// Clear Claude's message.
+	Dismiss,
+	/// Nothing on this key.
+	Blank,
+}
+
+/// The quick reply behind [`Act::GoAhead`].
+pub const GO_AHEAD: &str = "Yes, go ahead.";
+
+/// The action row for this moment.
+pub fn actions(takeover: &Takeover, selected: Option<&Session>) -> [Act; 3] {
+	match takeover {
+		Takeover::Approval { .. } => [Act::Allow, Act::Always, Act::Deny],
+		Takeover::Question { options, .. } => {
+			let opt = |i: usize| {
+				options
+					.get(i)
+					.map(|o| Act::Answer(i, o.clone()))
+					.unwrap_or(Act::Blank)
+			};
+			[opt(0), opt(1), opt(2)]
+		}
+		Takeover::Message(_) => [Act::Dismiss, Act::Open, Act::Next],
+		Takeover::None => match selected.map(|s| s.state) {
+			None => [Act::Launchpad, Act::OpenApp, Act::Blank],
+			Some(State::Waiting) => [Act::Open, Act::GoAhead, Act::Stop],
+			Some(State::Working) => [Act::Stop, Act::Open, Act::Launchpad],
+			Some(State::Done) => [Act::Review, Act::Ack, Act::Next],
+			Some(State::Idle) => [Act::Open, Act::Launchpad, Act::Next],
+		},
+	}
+}
+
+/// Two-letter project mark for a tile: initials of the words, else the first two letters.
+pub fn monogram(name: &str) -> String {
+	let words: Vec<&str> = name
+		.split(|c: char| !c.is_alphanumeric())
+		.filter(|w| !w.is_empty())
+		.collect();
+	let mark: String = if words.len() >= 2 {
+		words
+			.iter()
+			.take(2)
+			.filter_map(|w| w.chars().next())
+			.collect()
+	} else {
+		words
+			.first()
+			.map(|w| w.chars().take(2).collect())
+			.unwrap_or_default()
+	};
+	if mark.is_empty() {
+		"CC".to_owned()
+	} else {
+		mark.to_uppercase()
+	}
+}
+
+/// "Needs you" chime: only when a session newly starts waiting, at most once per `gap`.
+pub fn should_chime(
+	before: Option<State>,
+	after: Option<State>,
+	last: Option<Instant>,
+	now: Instant,
+	gap: Duration,
+) -> bool {
+	after == Some(State::Waiting)
+		&& before != Some(State::Waiting)
+		&& last.is_none_or(|l| now.saturating_duration_since(l) >= gap)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::sessions::{HookEvent, Store};
+
+	fn store(events: &[(&str, &str)]) -> Store {
+		let mut s = Store::default();
+		let now = Instant::now();
+		for (name, id) in events {
+			s.apply(
+				&HookEvent {
+					hook_event_name: (*name).into(),
+					session_id: (*id).into(),
+					cwd: format!("E:\\Git\\{id}"),
+					notification_type: (*name == "Notification")
+						.then(|| "permission_prompt".into()),
+					..Default::default()
+				},
+				now,
+			);
+		}
+		s
+	}
+
+	fn ids(v: &[&Session]) -> Vec<String> {
+		v.iter().map(|s| s.id.clone()).collect()
+	}
+
+	#[test]
+	fn order_is_urgency() {
+		let s = store(&[
+			("SessionStart", "idle"),
+			("UserPromptSubmit", "busy"),
+			("Stop", "done"),
+			("Notification", "wait"),
+		]);
+		assert_eq!(ids(&order(s.sessions())), ["wait", "done", "busy", "idle"]);
+	}
+
+	#[test]
+	fn selection_follows_urgency_unless_picked_recently() {
+		let s = store(&[("UserPromptSubmit", "busy"), ("Notification", "wait")]);
+		let now = Instant::now();
+		assert_eq!(
+			effective_selection(s.sessions(), None, now).unwrap().id,
+			"wait"
+		);
+		assert_eq!(
+			effective_selection(s.sessions(), Some(("busy", now)), now)
+				.unwrap()
+				.id,
+			"busy"
+		);
+		assert_eq!(
+			effective_selection(s.sessions(), Some(("busy", now)), now + STICKY)
+				.unwrap()
+				.id,
+			"wait",
+			"a stale pick lets go"
+		);
+		assert_eq!(
+			effective_selection(s.sessions(), Some(("gone", now)), now)
+				.unwrap()
+				.id,
+			"wait"
+		);
+		assert!(effective_selection(&[], None, now).is_none());
+	}
+
+	#[test]
+	fn window_keeps_selection_visible() {
+		assert_eq!(window_start(Some(0), 3, 5), 0);
+		assert_eq!(window_start(Some(2), 3, 5), 0);
+		assert_eq!(window_start(Some(3), 3, 5), 1);
+		assert_eq!(window_start(Some(4), 3, 5), 2);
+		assert_eq!(window_start(Some(4), 3, 3), 0);
+		assert_eq!(window_start(None, 3, 9), 0);
+		assert_eq!(window_start(Some(5), 0, 9), 0);
+	}
+
+	#[test]
+	fn next_cycles_needy_first() {
+		let s = store(&[
+			("UserPromptSubmit", "busy"),
+			("Stop", "done"),
+			("Notification", "wait"),
+		]);
+		assert_eq!(next_after(s.sessions(), None).as_deref(), Some("wait"));
+		assert_eq!(
+			next_after(s.sessions(), Some("wait")).as_deref(),
+			Some("done")
+		);
+		assert_eq!(
+			next_after(s.sessions(), Some("done")).as_deref(),
+			Some("wait")
+		);
+		assert_eq!(
+			next_after(s.sessions(), Some("busy")).as_deref(),
+			Some("wait")
+		);
+		let calm = store(&[("UserPromptSubmit", "a"), ("UserPromptSubmit", "b")]);
+		assert_eq!(next_after(calm.sessions(), Some("a")).as_deref(), Some("b"));
+		assert_eq!(next_after(calm.sessions(), Some("b")).as_deref(), Some("a"));
+		assert_eq!(next_after(&[], None), None);
+	}
+
+	#[test]
+	fn risk_levels() {
+		assert_eq!(risk("Read", "x.rs"), Risk::Read);
+		assert_eq!(risk("Edit", "x.rs"), Risk::Edit);
+		assert_eq!(risk("Bash", "npm test"), Risk::Shell);
+		assert_eq!(risk("Bash", "rm -rf target"), Risk::Destructive);
+		assert_eq!(
+			risk("PowerShell", "Remove-Item -Recurse x"),
+			Risk::Destructive
+		);
+		assert_eq!(risk("Bash", "git push --force origin x"), Risk::Destructive);
+		assert_eq!(risk("Bash", "git push -u origin x"), Risk::Shell);
+		assert_eq!(risk("mcp__x__y", ""), Risk::Tool);
+	}
+
+	#[test]
+	fn action_rows() {
+		let s = store(&[
+			("SessionStart", "idle"),
+			("UserPromptSubmit", "busy"),
+			("Stop", "done"),
+			("Notification", "wait"),
+		]);
+		let by = |id: &str| s.sessions().iter().find(|x| x.id == id);
+		let none = Takeover::None;
+		assert_eq!(
+			actions(&none, None),
+			[Act::Launchpad, Act::OpenApp, Act::Blank]
+		);
+		assert_eq!(
+			actions(&none, by("wait")),
+			[Act::Open, Act::GoAhead, Act::Stop]
+		);
+		assert_eq!(
+			actions(&none, by("busy")),
+			[Act::Stop, Act::Open, Act::Launchpad]
+		);
+		assert_eq!(
+			actions(&none, by("done")),
+			[Act::Review, Act::Ack, Act::Next]
+		);
+		assert_eq!(
+			actions(&none, by("idle")),
+			[Act::Open, Act::Launchpad, Act::Next]
+		);
+		let approval = Takeover::Approval {
+			session: "w".into(),
+			tool: "Bash".into(),
+			detail: "npm test".into(),
+			risk: Risk::Shell,
+			queued: 1,
+		};
+		assert_eq!(
+			actions(&approval, by("busy")),
+			[Act::Allow, Act::Always, Act::Deny]
+		);
+		let q = Takeover::Question {
+			text: "A or B?".into(),
+			options: vec!["A".into(), "B".into()],
+		};
+		assert_eq!(
+			actions(&q, None),
+			[
+				Act::Answer(0, "A".into()),
+				Act::Answer(1, "B".into()),
+				Act::Blank
+			]
+		);
+	}
+
+	#[test]
+	fn monograms() {
+		assert_eq!(monogram("aideck"), "AI");
+		assert_eq!(monogram("woke-poe-trade"), "WP");
+		assert_eq!(monogram("Fix Safari export"), "FS");
+		assert_eq!(monogram(""), "CC");
+		assert_eq!(monogram("x"), "X");
+	}
+
+	#[test]
+	fn chime_only_on_new_waiting_and_rate_limited() {
+		let now = Instant::now();
+		let gap = Duration::from_secs(3);
+		let w = Some(State::Waiting);
+		assert!(should_chime(Some(State::Working), w, None, now, gap));
+		assert!(
+			should_chime(None, w, None, now, gap),
+			"new session asking at once"
+		);
+		assert!(!should_chime(w, w, None, now, gap), "already waiting");
+		assert!(!should_chime(
+			Some(State::Working),
+			Some(State::Done),
+			None,
+			now,
+			gap
+		));
+		assert!(!should_chime(Some(State::Working), w, Some(now), now, gap));
+		assert!(should_chime(
+			Some(State::Working),
+			w,
+			Some(now),
+			now + gap,
+			gap
+		));
+	}
+}

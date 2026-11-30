@@ -3,13 +3,17 @@
 
 mod deck;
 mod desktop;
+mod home;
 mod hooks;
 mod mcp;
 mod menu;
 mod permissions;
 mod render;
+mod render_home;
 mod server;
 mod sessions;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod sound;
 mod system;
 mod usage;
 
@@ -51,6 +55,15 @@ const MENU_BACK: &str = "com.guybnd.aideck.claude.menuback";
 const MENU_PREV: &str = "com.guybnd.aideck.claude.menuprev";
 const MENU_NEXT: &str = "com.guybnd.aideck.claude.menunext";
 const MENU_KNOB: &str = "com.guybnd.aideck.claude.menuknob";
+// Deck UX v2 (home page "AI Dock", layout Context).
+const HOME_SLOT: &str = "com.guybnd.aideck.claude.homeslot";
+const HOME_ACT_1: &str = "com.guybnd.aideck.claude.homeaction1";
+const HOME_ACT_2: &str = "com.guybnd.aideck.claude.homeaction2";
+const HOME_ACT_3: &str = "com.guybnd.aideck.claude.homeaction3";
+const HOME_BUTTON: &str = "com.guybnd.aideck.claude.home";
+const NEXT_BUTTON: &str = "com.guybnd.aideck.claude.next";
+const STEER: &str = "com.guybnd.aideck.claude.steer";
+const LAUNCH_ITEM: &str = "com.guybnd.aideck.claude.launchitem";
 
 /// Menu page: profile to return to, per device.
 static RETURN_TO: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
@@ -71,6 +84,21 @@ static OFFSET: AtomicUsize = AtomicUsize::new(0);
 static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
 /// F4: session picked with the big knob (its id).
 static SELECTED: Mutex<Option<String>> = Mutex::new(None);
+/// When it was picked (the home page lets go of old picks, see `home::STICKY`).
+static SELECTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// Home page: what each slot / action key showed when last drawn, so a press does what you saw.
+static HOME_SLOTS: LazyLock<Mutex<HashMap<String, Option<String>>>> =
+	LazyLock::new(Default::default);
+static HOME_ACTS: Mutex<Option<[home::Act; 3]>> = Mutex::new(None);
+/// Home keys are on screen (enables takeovers, breathing).
+static HOME_VISIBLE: AtomicBool = AtomicBool::new(false);
+/// Breathing phase for "needs you" (true = dim).
+static BREATH: AtomicBool = AtomicBool::new(false);
+static LAST_CHIME: Mutex<Option<Instant>> = Mutex::new(None);
+/// Steer knob: a Claude menu it opened stays "open" until this time.
+static STEER_MENU_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+/// Launchpad: recent project folders, newest first.
+static PROJECTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Sessions we already looked up in the desktop app's files.
 static TITLES_TRIED: LazyLock<Mutex<std::collections::HashSet<String>>> =
 	LazyLock::new(Default::default);
@@ -183,7 +211,11 @@ async fn redraw() {
 			}
 		}
 	}
-	permissions::KEYS_VISIBLE.store(any, Ordering::Relaxed);
+	let home_visible = !visible_instances(HOME_ACT_1).await.is_empty()
+		|| !visible_instances(HOME_ACT_2).await.is_empty()
+		|| !visible_instances(HOME_ACT_3).await.is_empty();
+	HOME_VISIBLE.store(home_visible, Ordering::Relaxed);
+	permissions::KEYS_VISIBLE.store(any || home_visible, Ordering::Relaxed);
 
 	let waiting = sessions
 		.iter()
@@ -219,9 +251,11 @@ async fn redraw() {
 			}
 		}
 	}
-	deck::ANSWER_KEYS_VISIBLE.store(any, Ordering::Relaxed);
+	deck::ANSWER_KEYS_VISIBLE.store(any || home_visible, Ordering::Relaxed);
 	redraw_title_line(&sessions, &mut sent).await;
 	redraw_menu(&sessions, &mut sent).await;
+	redraw_home(&sessions, &mut sent).await;
+	redraw_launchpad(&mut sent).await;
 }
 
 /// Menu item keys per device, in reading order.
@@ -281,17 +315,25 @@ async fn switch_profile(device: &str, profile: &str) {
 
 /// Who Needs Me: show the menu page (remembering where to come back to).
 async fn open_menu(instance: &Instance) {
+	open_overlay(instance, menu::PROFILE).await;
+}
+
+/// Switch to a page we come back from (menu, launchpad), remembering where we were.
+async fn open_overlay(instance: &Instance, profile: &str) {
 	let here = menu::profile_of(&instance.instance_id, &instance.device_id)
 		.unwrap_or_else(|| "Default".to_owned());
-	if here == menu::PROFILE {
+	if here == profile {
 		return;
 	}
-	RETURN_TO
-		.lock()
-		.unwrap()
-		.insert(instance.device_id.clone(), here);
+	// From one overlay to another: still come back to where we started.
+	if here != menu::PROFILE && here != home::LAUNCHPAD {
+		RETURN_TO
+			.lock()
+			.unwrap()
+			.insert(instance.device_id.clone(), here);
+	}
 	MENU_PAGE.store(0, Ordering::Relaxed);
-	switch_profile(&instance.device_id, menu::PROFILE).await;
+	switch_profile(&instance.device_id, profile).await;
 }
 
 async fn close_menu(device: &str) {
@@ -1215,6 +1257,535 @@ impl<const M: bool> Action for AudioAction<M> {
 	}
 }
 
+// ---------------------------------------------------------------------------------------------
+// Deck UX v2: the "AI Dock" home page (layout Context) and the Launchpad.
+
+/// Instances of `uuid` per device, in reading order.
+async fn keys_by_device(uuid: &'static str) -> Vec<Vec<Arc<Instance>>> {
+	let mut by_device: HashMap<String, Vec<Arc<Instance>>> = HashMap::new();
+	for instance in visible_instances(uuid).await {
+		if instance.is_in_multi_action {
+			continue;
+		}
+		by_device
+			.entry(instance.device_id.clone())
+			.or_default()
+			.push(instance);
+	}
+	by_device
+		.into_values()
+		.map(|mut keys| {
+			keys.sort_by_key(|i| i.coordinates.map(|c| (c.row, c.column)));
+			keys
+		})
+		.collect()
+}
+
+fn picked() -> Option<(String, Instant)> {
+	let id = SELECTED.lock().unwrap().clone()?;
+	let at = SELECTED_AT.lock().unwrap().unwrap_or_else(Instant::now);
+	Some((id, at))
+}
+
+fn pick(id: Option<String>) {
+	*SELECTED.lock().unwrap() = id;
+	*SELECTED_AT.lock().unwrap() = Some(Instant::now());
+}
+
+/// The home page's selected session (your recent pick, else the most urgent).
+fn home_selected(sessions: &[sessions::Session]) -> Option<sessions::Session> {
+	let p = picked();
+	home::effective_selection(
+		sessions,
+		p.as_ref().map(|(id, at)| (id.as_str(), *at)),
+		Instant::now(),
+	)
+	.cloned()
+}
+
+/// What takes over the page right now: a held permission prompt, else Claude's question or message.
+fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<String>) {
+	if let Some((session, tool, detail, queued)) = permissions::oldest_detail() {
+		let name = sessions.iter().find(|s| s.id == session).map(|s| s.name());
+		let risk = home::risk(&tool, &detail);
+		return (
+			home::Takeover::Approval {
+				session,
+				tool,
+				detail,
+				risk,
+				queued,
+			},
+			name,
+		);
+	}
+	match deck::shown(Instant::now()) {
+		Some(deck::Shown::Question { text, options }) => {
+			(home::Takeover::Question { text, options }, None)
+		}
+		Some(deck::Shown::Message(text)) => (home::Takeover::Message(text), None),
+		None => (home::Takeover::None, None),
+	}
+}
+
+async fn put(instance: &Instance, image: String, sent: &mut HashMap<String, String>) {
+	if sent.get(&instance.instance_id) != Some(&image)
+		&& instance.set_image(Some(image.clone()), None).await.is_ok()
+	{
+		sent.insert(instance.instance_id.clone(), image);
+	}
+}
+
+async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, String>) {
+	if !HOME_VISIBLE.load(Ordering::Relaxed) && visible_instances(HOME_SLOT).await.is_empty() {
+		return;
+	}
+	let dim = BREATH.load(Ordering::Relaxed);
+	let (takeover, takeover_name) = current_takeover(sessions);
+	let selected = home_selected(sessions);
+	let hooks = HOOKS_INSTALLED.load(Ordering::Relaxed);
+	let order = home::order(sessions);
+	let mut slot_map = HashMap::new();
+	for keys in keys_by_device(HOME_SLOT).await {
+		if takeover != home::Takeover::None {
+			let images = render_home::strip(&takeover, takeover_name.as_deref(), keys.len(), dim);
+			for (instance, image) in keys.iter().zip(images) {
+				slot_map.insert(instance.instance_id.clone(), None);
+				put(instance, image, sent).await;
+			}
+			continue;
+		}
+		let at = selected
+			.as_ref()
+			.and_then(|sel| order.iter().position(|s| s.id == sel.id));
+		let start = home::window_start(at, keys.len(), order.len());
+		for (i, instance) in keys.iter().enumerate() {
+			let session = order.get(start + i).copied();
+			let image = match session {
+				Some(s) => render_home::session_tile(
+					s,
+					permissions::pending_for(&s.id).as_deref(),
+					selected.as_ref().is_some_and(|x| x.id == s.id),
+					dim,
+				),
+				None => render_home::empty_tile(hooks || i > 0),
+			};
+			slot_map.insert(instance.instance_id.clone(), session.map(|s| s.id.clone()));
+			put(instance, image, sent).await;
+		}
+	}
+	*HOME_SLOTS.lock().unwrap() = slot_map;
+	let acts = home::actions(&takeover, selected.as_ref());
+	for (k, uuid) in [HOME_ACT_1, HOME_ACT_2, HOME_ACT_3].into_iter().enumerate() {
+		let image = render_home::action_key(&acts[k]);
+		for instance in visible_instances(uuid).await {
+			put(&instance, image.clone(), sent).await;
+		}
+	}
+	*HOME_ACTS.lock().unwrap() = Some(acts);
+}
+
+/// "Needs you" breathing: flip the phase while something waits on the home page.
+async fn breathe() {
+	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	let waiting = sessions.iter().any(|s| s.state == sessions::State::Waiting)
+		|| current_takeover(&sessions).0 != home::Takeover::None;
+	let was_dim = BREATH.load(Ordering::Relaxed);
+	if HOME_VISIBLE.load(Ordering::Relaxed) && waiting {
+		BREATH.store(!was_dim, Ordering::Relaxed);
+		redraw().await;
+	} else if was_dim {
+		BREATH.store(false, Ordering::Relaxed);
+		redraw().await;
+	}
+}
+
+async fn redraw_launchpad(sent: &mut HashMap<String, String>) {
+	let groups = keys_by_device(LAUNCH_ITEM).await;
+	if groups.is_empty() {
+		return;
+	}
+	let projects = PROJECTS.lock().unwrap().clone();
+	for keys in groups {
+		let (page, pages) = menu_page(projects.len(), keys.len());
+		let label = menu::page_label(page, pages);
+		for (i, instance) in keys.iter().enumerate() {
+			let image = match projects.get(page * keys.len() + i) {
+				Some(folder) => {
+					render_home::launch_tile(folder, if i == 0 { label.as_deref() } else { None })
+				}
+				None => render_home::launch_empty(i == 0 && projects.is_empty()),
+			};
+			put(instance, image, sent).await;
+		}
+	}
+}
+
+/// Open the recent-projects page.
+async fn open_launchpad(instance: &Instance) {
+	let mut projects = tokio::task::spawn_blocking(desktop::recent_projects)
+		.await
+		.unwrap_or_default();
+	// Folders of live sessions count too (newest app files may lag).
+	for s in STORE.lock().unwrap().sessions().iter().rev() {
+		if !s.cwd.is_empty() && !projects.iter().any(|p| p.eq_ignore_ascii_case(&s.cwd)) {
+			projects.insert(0, s.cwd.clone());
+		}
+	}
+	projects.truncate(desktop::MAX_PROJECTS);
+	*PROJECTS.lock().unwrap() = projects;
+	open_overlay(instance, home::LAUNCHPAD).await;
+}
+
+/// Open the selected session, then press a shortcut in it.
+async fn in_selected(instance: &Instance, shortcut: system::Shortcut) {
+	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	if let Some(s) = home_selected(&sessions) {
+		open_session(instance, s.id).await;
+		tokio::time::sleep(COMPOSER_DELAY).await;
+	}
+	match tokio::task::spawn_blocking(move || system::send_shortcut(shortcut)).await {
+		Ok(Ok(())) => {}
+		Ok(Err(error)) => {
+			log::warn!("shortcut: {error:#}");
+			let _ = instance.show_alert().await;
+		}
+		Err(error) => log::error!("shortcut task failed: {error}"),
+	}
+}
+
+async fn run_act(instance: &Instance, act: home::Act) {
+	use home::Act;
+	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	let selected = home_selected(&sessions);
+	let ok = |b: bool| async move {
+		if b {
+			let _ = instance.show_ok().await;
+		} else {
+			let _ = instance.show_alert().await;
+		}
+	};
+	match act {
+		Act::Open => match selected {
+			Some(s) => open_session(instance, s.id).await,
+			None => focus_claude(instance).await,
+		},
+		Act::Review => {
+			if let Some(s) = selected {
+				STORE.lock().unwrap().acknowledge(&s.id);
+				redraw().await;
+				open_session(instance, s.id).await;
+			}
+		}
+		Act::Ack => {
+			if let Some(s) = selected {
+				STORE.lock().unwrap().acknowledge(&s.id);
+				pick(home::next_after(&sessions, Some(&s.id)).filter(|n| n != &s.id));
+				redraw().await;
+			}
+		}
+		Act::Next => {
+			pick(home::next_after(
+				&sessions,
+				selected.as_ref().map(|s| s.id.as_str()),
+			));
+			redraw().await;
+		}
+		Act::Stop => in_selected(instance, system::Shortcut::Stop).await,
+		Act::GoAhead => {
+			match selected {
+				Some(s) => open_session(instance, s.id).await,
+				None => focus_claude(instance).await,
+			}
+			tokio::time::sleep(COMPOSER_DELAY).await;
+			if let Err(error) =
+				tokio::task::spawn_blocking(|| system::type_text(home::GO_AHEAD, true))
+					.await
+					.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+			{
+				log::warn!("go ahead: {error:#}");
+				let _ = instance.show_alert().await;
+			}
+		}
+		Act::Launchpad => open_launchpad(instance).await,
+		Act::OpenApp => focus_claude(instance).await,
+		Act::Allow => ok(permissions::decide_oldest(permissions::Decision::Allow)).await,
+		Act::Always => ok(permissions::decide_oldest(permissions::Decision::Always)).await,
+		Act::Deny => ok(permissions::decide_oldest(permissions::Decision::Deny)).await,
+		Act::Answer(i, _) => ok(deck::answer(i)).await,
+		Act::Dismiss => {
+			deck::dismiss();
+		}
+		Act::Blank => {}
+	}
+}
+
+/// Home page top row: the most urgent sessions (or a takeover strip). Press = pick and open it.
+struct HomeSlotAction;
+#[async_trait]
+impl Action for HomeSlotAction {
+	const UUID: ActionUuid = HOME_SLOT;
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		redraw().await;
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let shown = HOME_SLOTS
+			.lock()
+			.unwrap()
+			.get(&instance.instance_id)
+			.cloned();
+		match shown {
+			// A tile: pick it and open it.
+			Some(Some(id)) => {
+				pick(Some(id.clone()));
+				if STORE.lock().unwrap().acknowledge(&id) {
+					redraw().await;
+				}
+				redraw().await;
+				open_session(instance, id).await;
+			}
+			// The strip: a message clears; a prompt or question opens its session.
+			Some(None) => {
+				if deck::dismiss() {
+					return Ok(());
+				}
+				let sessions = STORE.lock().unwrap().sessions().to_vec();
+				match current_takeover(&sessions).0 {
+					home::Takeover::Approval { session, .. } => {
+						open_session(instance, session).await
+					}
+					_ => focus_claude(instance).await,
+				}
+			}
+			None => {
+				if !HOOKS_INSTALLED.load(Ordering::Relaxed) {
+					let _ = instance.show_alert().await;
+				}
+			}
+		}
+		Ok(())
+	}
+}
+
+/// Home page action row, key K: the right thing to do next for the selected session.
+struct HomeActAction<const K: u8>;
+#[async_trait]
+impl<const K: u8> Action for HomeActAction<K> {
+	const UUID: ActionUuid = match K {
+		0 => HOME_ACT_1,
+		1 => HOME_ACT_2,
+		_ => HOME_ACT_3,
+	};
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		redraw().await;
+		Ok(())
+	}
+
+	// On release, like Who Needs Me: a page switch mustn't hand this press's key-up to a new key.
+	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let act = HOME_ACTS
+			.lock()
+			.unwrap()
+			.as_ref()
+			.map(|a| a[K as usize].clone());
+		if let Some(act) = act {
+			run_act(instance, act).await;
+		}
+		Ok(())
+	}
+}
+
+/// Round button Home: back to the "AI Dock" page; on it, let go of your pick and clear messages.
+struct HomeButtonAction;
+#[async_trait]
+impl Action for HomeButtonAction {
+	const UUID: ActionUuid = HOME_BUTTON;
+	type Settings = NoSettings;
+
+	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let here = menu::profile_of(&instance.instance_id, &instance.device_id);
+		if here.as_deref() == Some(home::PROFILE) {
+			*SELECTED.lock().unwrap() = None;
+			deck::dismiss();
+			redraw().await;
+		} else {
+			RETURN_TO.lock().unwrap().remove(&instance.device_id);
+			switch_profile(&instance.device_id, home::PROFILE).await;
+		}
+		Ok(())
+	}
+
+	async fn dial_up(&self, instance: &Instance, s: &Self::Settings) -> OpenActionResult<()> {
+		self.key_up(instance, s).await
+	}
+}
+
+/// Round button Next: select the next session that needs you.
+struct NextButtonAction;
+#[async_trait]
+impl Action for NextButtonAction {
+	const UUID: ActionUuid = NEXT_BUTTON;
+	type Settings = NoSettings;
+
+	async fn key_down(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		let current = home_selected(&sessions).map(|s| s.id);
+		pick(home::next_after(&sessions, current.as_deref()));
+		redraw().await;
+		Ok(())
+	}
+
+	async fn dial_down(&self, instance: &Instance, s: &Self::Settings) -> OpenActionResult<()> {
+		self.key_down(instance, s).await
+	}
+}
+
+/// How long a menu the steer knob opened counts as open.
+const STEER_MENU: Duration = Duration::from_secs(6);
+
+/// Steer knob: turn opens the selected session's permission-mode menu, further turns move
+/// through it; press picks (menu open) or stops Claude (no menu).
+struct SteerAction;
+#[async_trait]
+impl Action for SteerAction {
+	const UUID: ActionUuid = STEER;
+	type Settings = NoSettings;
+
+	async fn dial_rotate(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+		ticks: i16,
+		_: bool,
+	) -> OpenActionResult<()> {
+		let open = STEER_MENU_UNTIL
+			.lock()
+			.unwrap()
+			.is_some_and(|t| Instant::now() < t);
+		*STEER_MENU_UNTIL.lock().unwrap() = Some(Instant::now() + STEER_MENU);
+		if !open {
+			in_selected(instance, system::Shortcut::Mode).await;
+			return Ok(());
+		}
+		let key = if ticks > 0 {
+			system::Shortcut::Down
+		} else {
+			system::Shortcut::Up
+		};
+		for _ in 0..ticks.unsigned_abs().min(5) {
+			if let Ok(Err(error)) =
+				tokio::task::spawn_blocking(move || system::send_shortcut(key)).await
+			{
+				log::warn!("steer: {error:#}");
+				break;
+			}
+		}
+		Ok(())
+	}
+
+	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let open = STEER_MENU_UNTIL
+			.lock()
+			.unwrap()
+			.take()
+			.is_some_and(|t| Instant::now() < t);
+		if open {
+			let _ = tokio::task::spawn_blocking(|| system::send_shortcut(system::Shortcut::Enter))
+				.await;
+		} else {
+			in_selected(instance, system::Shortcut::Stop).await;
+		}
+		Ok(())
+	}
+}
+
+/// Launchpad: one recent project per key. Press = new session there, back to home.
+struct LaunchItemAction;
+#[async_trait]
+impl Action for LaunchItemAction {
+	const UUID: ActionUuid = LAUNCH_ITEM;
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		if PROJECTS.lock().unwrap().is_empty() {
+			let projects = tokio::task::spawn_blocking(desktop::recent_projects)
+				.await
+				.unwrap_or_default();
+			*PROJECTS.lock().unwrap() = projects;
+		}
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		Ok(())
+	}
+
+	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let folder = {
+			let groups = keys_by_device(LAUNCH_ITEM).await;
+			let projects = PROJECTS.lock().unwrap().clone();
+			groups.iter().find_map(|keys| {
+				let slot = keys
+					.iter()
+					.position(|i| i.instance_id == instance.instance_id)?;
+				let (page, _) = menu_page(projects.len(), keys.len());
+				projects.get(page * keys.len() + slot).cloned()
+			})
+		};
+		let Some(folder) = folder else {
+			return Ok(());
+		};
+		close_menu(&instance.device_id).await;
+		if let Err(error) = open_url(desktop::new_session_url(&folder, "")).await {
+			log::warn!("open_url failed: {error}");
+		}
+		let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+		Ok(())
+	}
+}
+
+/// Hook event arrived: chime if a session just started needing you.
+fn maybe_chime(before: Option<sessions::State>, after: Option<sessions::State>) {
+	let now = Instant::now();
+	let mut last = LAST_CHIME.lock().unwrap();
+	if home::should_chime(before, after, *last, now, Duration::from_secs(3)) {
+		*last = Some(now);
+		std::thread::spawn(system::chime);
+	}
+}
+
 /// `aideck-claude.exe install-hooks | uninstall-hooks | hooks-status`: same installer as the
 /// Session key's buttons, for scripts and debugging. Returns None when not a CLI call.
 fn cli(args: &[String]) -> Option<i32> {
@@ -1318,7 +1889,13 @@ async fn main() -> OpenActionResult<()> {
 			if permissions::releases(&event.hook_event_name) {
 				permissions::release_session(&event.session_id);
 			}
-			let changed = STORE.lock().unwrap().apply(&event, Instant::now());
+			let (changed, before, after) = {
+				let mut store = STORE.lock().unwrap();
+				let before = store.state_of(&event.session_id);
+				let changed = store.apply(&event, Instant::now());
+				(changed, before, store.state_of(&event.session_id))
+			};
+			maybe_chime(before, after);
 			if changed {
 				refresh_titles(false);
 				spawn_redraw();
@@ -1348,6 +1925,14 @@ async fn main() -> OpenActionResult<()> {
 		}
 	});
 
+	tokio::spawn(async {
+		let mut tick = tokio::time::interval(Duration::from_millis(700));
+		loop {
+			tick.tick().await;
+			breathe().await;
+		}
+	});
+
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
 	let _ = deck::ON_CHANGE.set(spawn_redraw);
 	register_action(SessionAction).await;
@@ -1373,6 +1958,14 @@ async fn main() -> OpenActionResult<()> {
 	register_action(AnswerAction::<0>).await;
 	register_action(AnswerAction::<1>).await;
 	register_action(AnswerAction::<2>).await;
+	register_action(HomeSlotAction).await;
+	register_action(HomeActAction::<0>).await;
+	register_action(HomeActAction::<1>).await;
+	register_action(HomeActAction::<2>).await;
+	register_action(HomeButtonAction).await;
+	register_action(NextButtonAction).await;
+	register_action(SteerAction).await;
+	register_action(LaunchItemAction).await;
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;
