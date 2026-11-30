@@ -1,7 +1,7 @@
 ---
 id: AIDECK-16
 title: 'F9: Usage key (Claude usage / limit headroom)'
-status: In Progress
+status: Done
 priority: Low
 effort: None
 assignee: unassigned
@@ -32,6 +32,20 @@ history:
     to: In Progress
     user: Agent
     date: '2026-11-30T07:49:14.917Z'
+  - type: comment
+    user: Agent
+    comment: >-
+      Merged in https://github.com/guybnd/OpenDeck/pull/16 (cfc1ff6). Plugin
+      0.8.0 tested on Guy's PC (42 plugin tests); read from his real usage file
+      it would show week 32%, 5h missing, 8d old (greyed as stale).
+    date: '2026-11-30T08:01:16.086Z'
+    completionComment: true
+    id: c-2026-11-30t08-01-16-086z
+  - type: status_change
+    from: In Progress
+    to: Done
+    user: Agent
+    date: '2026-11-30T08:01:16.086Z'
 parentId: AIDECK-7
 needsAction: null
 ---
