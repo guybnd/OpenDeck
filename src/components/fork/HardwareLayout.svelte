@@ -106,8 +106,10 @@
 		position: absolute;
 		left: 50%;
 		transform: translateX(-50%);
-		width: 150px;
+		/* Small knobs sit 112px apart: stay narrower than that. */
+		width: 104px;
 		text-align: center;
+		overflow-wrap: anywhere;
 		font-size: 11px;
 		line-height: 1.25;
 		color: rgb(163 163 163);

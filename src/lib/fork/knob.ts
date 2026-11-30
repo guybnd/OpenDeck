@@ -48,5 +48,6 @@ export function describeControl(instance: ActionInstance | null | undefined): st
 		}).filter((x): x is string => x != null);
 	}
 	const hint = KNOB_HINTS[instance.action.uuid];
-	return hint ? [instance.action.name, hint] : [instance.action.name];
+	// One line per gesture so captions of neighbouring small knobs stay narrow.
+	return hint ? [instance.action.name, ...hint.split(" · ")] : [instance.action.name];
 }
