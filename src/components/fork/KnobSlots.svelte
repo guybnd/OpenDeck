@@ -109,7 +109,7 @@
 			<div class="grid grid-cols-3 gap-3">
 				{#each KNOB_SLOTS as slot (slot.id)}
 					{@const child = slotChild(instance, slot.id)}
-					<!-- svelte-ignore a11y-no-static-element-interactions a11y-click-events-have-key-events -->
+					<!-- svelte-ignore a11y-no-noninteractive-element-interactions a11y-click-events-have-key-events -->
 					<div
 						class="flex flex-row items-center gap-2 min-w-0 p-2 rounded-lg border-2 transition-colors cursor-pointer"
 						class:border-dashed={!child}
