@@ -11,7 +11,8 @@ export default defineConfig({
 	clearScreen: false,
 	server: {
 		watch: {
-			ignored: ["**/src-tauri/**", "**/target/**"],
+			// fork: Event Horizon writes .flux-store/*.tmp files that crash the watcher.
+			ignored: ["**/src-tauri/**", "**/target/**", "**/.flux/**", "**/.flux-store/**"],
 		},
 		fs: {
 			allow: ["./translations"],
