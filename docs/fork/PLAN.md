@@ -1,0 +1,47 @@
+# Fork plan: AI control deck
+
+Living doc. Update it when decisions change.
+
+## Decisions so far (2026-11-30)
+
+- Base: **OpenDeck fork** (wanted the visual editor + existing features). Considered and rejected: standalone Rust app (no editor), Bitfocus Companion (browser UI, broadcast-oriented, no Stream Deck SDK plugins), Macro Deck (phone-first), StreamController (Linux-first), GSDH/JIB (SimHub plugins).
+- Public fork is fine. Personal config (session names, paths, layouts) stays in local config, never in the repo.
+- Windows first.
+
+## Open questions for Guy
+
+1. Which terminal runs Claude Code: Windows Terminal, VS Code, other? (Decides how "jump to session" focuses a window.)
+2. Push-to-talk engine: Windows dictation (simple, cloud) or local Whisper (private, ~few hundred MB model)?
+3. Confirm v1 scope below.
+
+## Roadmap
+
+### Phase 0: build & baseline
+- Get a Windows build of this fork building in GitHub Actions (start from `.github/workflows/publish.yml`), artifacts only, no auto-release to the public.
+- Confirm it runs on Guy's PC and sees the N3 with the akp03 plugin installed manually.
+
+### Phase 1: bundle + lock down
+- Vendor `opendeck-akp03` (pinned tag v0.11.0) as a bundled device module, installed on first run. Check licence first.
+- Default `updatecheck` off; hide or gate the remote plugin catalogue and plugin-update checks in `PluginManager.svelte` behind an explicit setting.
+- Pin deps; commit lockfiles; CI builds from source.
+
+### Phase 2: Claude integration (v1)
+- Bundled plugin (working name: "AI Deck"), Rust or TS, OpenAction / Stream Deck SDK compatible.
+- **Session keys:** Claude Code hooks (`SessionStart`, `Notification`, `Stop`, `UserPromptSubmit`, …) post to a local endpoint; each live session gets a key: blue = working, amber = waiting for you, green = done. Press = focus that terminal.
+- **Push-to-talk:** hold a round button to dictate into the focused window.
+- **Knobs:** big knob scrolls sessions; small knobs default to volume and mic.
+- Hook installer: adds/removes hooks in `%USERPROFILE%\.claude\settings.json` safely (backup first).
+
+### Phase 3: later
+- Approve/deny permission prompts from the deck.
+- Pinned claude.ai chat shortcuts, usage/limit display.
+- Other AI apps (Codex, etc.), Linux/CachyOS support, other deck models.
+
+## Prior art to borrow from (don't copy blindly; check licences)
+
+- `alejandrosnz/claude-deck`: OpenDeck/Stream Deck plugin, Claude Code usage stats; runs on OpenDeck.
+- `JulienCr/streamdeck-claude`: live Claude Code session state on keys, Windows-native supported (Elgato app).
+- `paultyng/agentsd`: Claude Code HTTP hooks → local server :9200 → session manager → keys; approve/deny. macOS only.
+- `whyjp/claude-dj`: hooks → bridge server → physical/browser deck; blocking permission flow.
+- VibeDeck (commercial): amber = waiting, green = done, tap to jump to terminal.
+- Hardware: `4ndv/mirajazz` (Rust lib), `4ndv/opendeck-akp03` (OpenDeck device plugin), Bitfocus Companion's Mirabox surface (N3 mapping reference).
