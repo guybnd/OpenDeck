@@ -36,6 +36,12 @@ fn main() {
 			if !status.success() {
 				panic!("Failed to build plugin {}: status code {}", entry.file_name().to_string_lossy(), status.code().unwrap());
 			}
+			// fork: a plugin whose build.ts skipped itself (push-to-talk without CMake, or
+			// AIDECK_SKIP_WHISPER for release installers) removes its out dir: don't bundle it.
+			if !out_dir.exists() {
+				let _ = fs::remove_dir_all(&final_dir);
+				continue;
+			}
 			plugin_sync::sync_dir(&out_dir, &final_dir)?;
 		}
 

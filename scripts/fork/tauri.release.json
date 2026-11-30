@@ -1,0 +1,14 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "AI Dock",
+	"bundle": {
+		"targets": ["nsis"],
+		"publisher": "guybnd (AI Dock, a fork of OpenDeck by Aman Khanna)",
+		"shortDescription": "Control AI tools from a stream controller",
+		"windows": {
+			"nsis": {
+				"installMode": "currentUser"
+			}
+		}
+	}
+}
