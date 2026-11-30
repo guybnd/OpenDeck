@@ -100,6 +100,8 @@ static LAST_CHIME: Mutex<Option<Instant>> = Mutex::new(None);
 static STEER_MENU_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Launchpad: recent project folders, newest first.
 static PROJECTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Hook session id -> the desktop app's `local_<id>`, once found.
+static LOCAL_IDS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 /// Sessions we already looked up in the desktop app's files.
 static TITLES_TRIED: LazyLock<Mutex<std::collections::HashSet<String>>> =
 	LazyLock::new(Default::default);
@@ -425,9 +427,25 @@ fn refresh_titles(retry: bool) {
 	});
 }
 
+/// A redraw is already queued (see [`spawn_redraw`]).
+static REDRAW_QUEUED: AtomicBool = AtomicBool::new(false);
+/// Background redraws (hook events, ticks) are coalesced: every `set_image` takes OpenDeck's
+/// profile lock and re-renders a key, so a burst of tool calls must not queue a burst of
+/// redraws in front of your key presses.
+const REDRAW_COALESCE: Duration = Duration::from_millis(150);
+
 fn spawn_redraw() {
+	if REDRAW_QUEUED.swap(true, Ordering::AcqRel) {
+		return;
+	}
 	if let Some(rt) = RUNTIME.get() {
-		rt.spawn(redraw());
+		rt.spawn(async {
+			tokio::time::sleep(REDRAW_COALESCE).await;
+			REDRAW_QUEUED.store(false, Ordering::Release);
+			redraw().await;
+		});
+	} else {
+		REDRAW_QUEUED.store(false, Ordering::Release);
 	}
 }
 
@@ -451,14 +469,27 @@ async fn open_session(instance: &Instance, cli_id: String) {
 
 /// Open a session by hook id. Returns false if the app doesn't know it (nothing done).
 async fn open_session_id(cli_id: String) -> bool {
-	let local = tokio::task::spawn_blocking(move || desktop::desktop_session(&cli_id))
-		.await
-		.ok()
-		.flatten();
-	let Some(local) = local else {
-		return false;
+	// The app's files are searched once per session; after that the id is remembered.
+	let cached = LOCAL_IDS.lock().unwrap().get(&cli_id).cloned();
+	let local_id = match cached {
+		Some(id) => id,
+		None => {
+			let key = cli_id.clone();
+			let found = tokio::task::spawn_blocking(move || desktop::desktop_session(&key))
+				.await
+				.ok()
+				.flatten();
+			let Some(found) = found else {
+				return false;
+			};
+			LOCAL_IDS
+				.lock()
+				.unwrap()
+				.insert(cli_id, found.local_id.clone());
+			found.local_id
+		}
 	};
-	if let Err(error) = open_url(desktop::continue_url(&local.local_id)).await {
+	if let Err(error) = open_url(desktop::continue_url(&local_id)).await {
 		log::warn!("open_url failed: {error}");
 	}
 	// The link only switches the app's view; still raise the window.
@@ -645,11 +676,12 @@ impl Action for MenuItemAction {
 		let Some(id) = id else {
 			return Ok(());
 		};
-		if STORE.lock().unwrap().acknowledge(&id) {
-			redraw().await;
-		}
+		let seen = STORE.lock().unwrap().acknowledge(&id);
 		close_menu(&instance.device_id).await;
 		open_session(instance, id).await;
+		if seen {
+			spawn_redraw();
+		}
 		Ok(())
 	}
 }
@@ -780,10 +812,11 @@ impl Action for SessionAction {
 				.map(|x| x.id.clone())
 		});
 		if let Some(id) = id {
-			if STORE.lock().unwrap().acknowledge(&id) {
-				redraw().await;
-			}
+			let seen = STORE.lock().unwrap().acknowledge(&id);
 			open_session(instance, id).await;
+			if seen {
+				spawn_redraw();
+			}
 		} else if !HOOKS_INSTALLED.load(Ordering::Relaxed) {
 			let _ = instance.show_alert().await;
 		}
@@ -887,10 +920,11 @@ impl Action for ScrollAction {
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		match selected_session(&sessions) {
 			Some(s) => {
-				if STORE.lock().unwrap().acknowledge(&s.id) {
-					redraw().await;
-				}
+				let seen = STORE.lock().unwrap().acknowledge(&s.id);
 				open_session(instance, s.id).await;
+				if seen {
+					spawn_redraw();
+				}
 			}
 			None => focus_claude(instance).await,
 		}
@@ -1432,7 +1466,7 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 	let mut slot_map = HashMap::new();
 	for keys in keys_by_device(HOME_SLOT).await {
 		if takeover != home::Takeover::None {
-			let images = render_home::strip(&takeover, takeover_name.as_deref(), keys.len(), dim);
+			let images = render_home::strip(&takeover, takeover_name.as_deref(), keys.len(), false);
 			for (instance, image) in keys.iter().zip(images) {
 				slot_map.insert(instance.instance_id.clone(), None);
 				put(instance, image, sent).await;
@@ -1472,8 +1506,9 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 /// "Needs you" breathing: flip the phase while something waits on the home page.
 async fn breathe() {
 	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	// Only needs-you tiles breathe; a takeover strip stays still.
 	let waiting = sessions.iter().any(|s| s.state == sessions::State::Waiting)
-		|| current_takeover(&sessions).0 != home::Takeover::None;
+		&& current_takeover(&sessions).0 == home::Takeover::None;
 	let was_dim = BREATH.load(Ordering::Relaxed);
 	if HOME_VISIBLE.load(Ordering::Relaxed) && waiting {
 		BREATH.store(!was_dim, Ordering::Relaxed);
@@ -1557,8 +1592,8 @@ async fn run_act(instance: &Instance, act: home::Act) {
 		Act::Review => {
 			if let Some(s) = selected {
 				STORE.lock().unwrap().acknowledge(&s.id);
-				redraw().await;
 				open_session(instance, s.id).await;
+				spawn_redraw();
 			}
 		}
 		Act::Ack => {
@@ -1643,12 +1678,11 @@ impl Action for HomeSlotAction {
 		match shown {
 			// A tile: pick it and open it.
 			Some(Some(id)) => {
+				// Act first, draw after: the app switching is what you're waiting for.
 				pick(Some(id.clone()));
-				if STORE.lock().unwrap().acknowledge(&id) {
-					redraw().await;
-				}
-				redraw().await;
+				STORE.lock().unwrap().acknowledge(&id);
 				open_session(instance, id).await;
+				spawn_redraw();
 			}
 			// The strip: a message clears; a prompt or question opens its session.
 			Some(None) => {
@@ -2026,7 +2060,7 @@ async fn main() -> OpenActionResult<()> {
 	});
 
 	tokio::spawn(async {
-		let mut tick = tokio::time::interval(Duration::from_millis(700));
+		let mut tick = tokio::time::interval(Duration::from_millis(1200));
 		loop {
 			tick.tick().await;
 			breathe().await;
