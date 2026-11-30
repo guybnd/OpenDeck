@@ -890,8 +890,29 @@ impl Action for ScrollAction {
 			redraw().await;
 			return Ok(());
 		}
-		// F4: move the selection through sessions; session keys scroll to keep it in view.
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		if HOME_VISIBLE.load(Ordering::Relaxed) {
+			// Home page: walk the tiles' own order (most urgent first), from the session the page
+			// shows as selected, and refresh the pick so it doesn't snap back to the most urgent.
+			let ordered = home::order(&sessions);
+			if ordered.is_empty() {
+				return Ok(());
+			}
+			let current = home_selected(&sessions)
+				.and_then(|sel| ordered.iter().position(|s| s.id == sel.id));
+			let next = match current {
+				Some(i) => (i as i64 + ticks as i64).clamp(0, ordered.len() as i64 - 1) as usize,
+				None => 0,
+			};
+			let s = ordered[next];
+			pick(Some(s.id.clone()));
+			show_hud(home::Hud::new(
+				format!("Session {}/{} · ● open", next + 1, ordered.len()),
+				s.name(),
+			));
+			return Ok(());
+		}
+		// F4: move the selection through sessions; session keys scroll to keep it in view.
 		if sessions.is_empty() {
 			return Ok(());
 		}
@@ -905,10 +926,6 @@ impl Action for ScrollAction {
 			None => 0,
 		};
 		*SELECTED.lock().unwrap() = Some(sessions[next].id.clone());
-		show_hud(home::Hud::new(
-			format!("Session {}/{} · ● open", next + 1, sessions.len()),
-			sessions[next].name(),
-		));
 		let keys = session_keys().await.iter().map(Vec::len).max().unwrap_or(0);
 		let offset = OFFSET.load(Ordering::Relaxed);
 		if keys > 0 {
@@ -924,7 +941,12 @@ impl Action for ScrollAction {
 
 	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
-		match selected_session(&sessions) {
+		let target = if HOME_VISIBLE.load(Ordering::Relaxed) {
+			home_selected(&sessions)
+		} else {
+			selected_session(&sessions)
+		};
+		match target {
 			Some(s) => {
 				let seen = STORE.lock().unwrap().acknowledge(&s.id);
 				open_session(instance, s.id).await;

@@ -1,4 +1,4 @@
-use device::{handle_error, handle_set_image};
+use device::handle_error;
 use mirajazz::device::Device;
 use openaction::*;
 use std::{collections::HashMap, process::exit, sync::LazyLock};
@@ -10,6 +10,7 @@ use watcher::watcher_task;
 use tokio::signal::unix::{SignalKind, signal};
 
 mod device;
+mod image_queue; // fork: image writes off the event loop
 mod inputs;
 mod mappings;
 mod watcher;
@@ -54,16 +55,8 @@ impl openaction::GlobalEventHandler for GlobalEventHandler {
             return Ok(());
         }
 
-        let id = event.device.clone();
-
-        if let Some(device) = DEVICES.read().await.get(&event.device) {
-            handle_set_image(device, event)
-                .await
-                .map_err(async |err| handle_error(&id, err).await)
-                .ok();
-        } else {
-            log::error!("Received event for unknown device: {}", event.device);
-        }
+        // fork: queue it; the device's writer task writes it (see image_queue.rs).
+        image_queue::push(event);
 
         Ok(())
     }

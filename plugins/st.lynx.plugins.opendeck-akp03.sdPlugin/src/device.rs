@@ -61,10 +61,12 @@ pub async fn device_task(candidate: CandidateDevice, token: CancellationToken) {
     tokio::select! {
         _ = device_events_task(&candidate) => {},
         _ = device_keep_alive_task(&candidate) => {},
+        _ = crate::image_queue::writer_task(candidate.id.clone()) => {}, // fork
         _ = token.cancelled() => {}
     };
 
     log::info!("Shutting down device {:?}", candidate);
+    crate::image_queue::forget(&candidate.id); // fork
 
     if let Some(device) = DEVICES.read().await.get(&candidate.id) {
         device.shutdown().await.ok();
