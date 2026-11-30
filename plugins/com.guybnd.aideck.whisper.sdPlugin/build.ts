@@ -121,6 +121,23 @@ export async function targetDir(cwd: string, windows: boolean, localAppData?: st
 	return `${localAppData}\\aideck\\t\\${hash}`;
 }
 
+/// CUDA runtime DLLs the GPU build loads at run time (copied next to the exe so the plugin runs
+/// without the toolkit on PATH).
+export function cudaRuntimeDlls(names: string[]): string[] {
+	return names.filter((n) => /^(cudart|cublas|cublasLt)64_\d+\.dll$/i.test(n)).sort();
+}
+
+/// The toolkit's DLL folder: `bin` (CUDA 12) or `bin\x64` (CUDA 13).
+async function cudaBin(cudaPath: string): Promise<string | undefined> {
+	for (const dir of [`${cudaPath}/bin/x64`, `${cudaPath}/bin`]) {
+		try {
+			for await (const entry of Deno.readDir(dir)) if (/^cudart64_/i.test(entry.name)) return dir;
+		} catch {
+			// not this layout
+		}
+	}
+}
+
 if (import.meta.main && Deno.args[0] === "--clang-args") {
 	// For dev.ps1, which runs this plugin's cargo steps directly.
 	const env = Deno.env.toObject();
@@ -168,10 +185,25 @@ if (import.meta.main) {
 
 	const targetPath = await targetDir(Deno.cwd(), target.includes("windows"), env["LOCALAPPDATA"]);
 	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", targetPath];
+	// GPU build when the CUDA toolkit is installed (Windows). OPENDECK_WHISPER_CPU=1 forces CPU.
+	const cudaPath = target.includes("windows") && !env["OPENDECK_WHISPER_CPU"] ? env["CUDA_PATH"] : undefined;
+	if (cudaPath) {
+		args.push("--features", "cuda");
+		// Only this PC's GPU architecture: building every one takes far longer.
+		env["CUDAARCHS"] ??= "native";
+		console.warn(`aideck-whisper: building with CUDA from ${cudaPath} (CUDAARCHS=${env["CUDAARCHS"]})`);
+	}
 	if (!(await new Deno.Command("cargo", { args, env, clearEnv: true }).spawn().status).success) Deno.exit(1);
 
 	await copyDir("assets", outDir);
 	const exe = target.includes("windows") ? "aideck-whisper.exe" : "aideck-whisper";
 	await Deno.mkdir(`${outDir}/${target}/bin`, { recursive: true });
 	await Deno.copyFile(`${targetPath}/${target}/release/${exe}`, `${outDir}/${target}/bin/${exe}`);
+	if (cudaPath) {
+		const bin = await cudaBin(cudaPath);
+		if (!bin) throw new Error(`no CUDA runtime DLLs under ${cudaPath}\\bin`);
+		const names: string[] = [];
+		for await (const entry of Deno.readDir(bin)) names.push(entry.name);
+		for (const dll of cudaRuntimeDlls(names)) await Deno.copyFile(`${bin}/${dll}`, `${outDir}/${target}/bin/${dll}`);
+	}
 }

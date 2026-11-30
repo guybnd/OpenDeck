@@ -1,6 +1,6 @@
 // fork: tests for the push-to-talk plugin's build helpers. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { clangArgs, newest, targetDir } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
+import { clangArgs, cudaRuntimeDlls, newest, targetDir } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
 
 Deno.test("newest picks the highest dotted version", () => {
 	assert.equal(newest(["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"]), "10.0.26100.0");
@@ -26,4 +26,11 @@ Deno.test("windows builds go to a short per-checkout target dir", async () => {
 	assert.equal(a, await targetDir("e:\\git\\aideck\\.worktrees\\a\\plugins\\w", true, local));
 	assert.equal(await targetDir("/home/guy/aideck", false, local), "target");
 	assert.equal(await targetDir("E:\\x", true, undefined), "target");
+});
+
+Deno.test("only the CUDA runtime DLLs are bundled", () => {
+	assert.deepEqual(
+		cudaRuntimeDlls(["nvcc.exe", "cublasLt64_12.dll", "cudart64_12.dll", "cublas64_12.dll", "cufft64_11.dll", "cudart32_12.dll"]),
+		["cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"],
+	);
 });

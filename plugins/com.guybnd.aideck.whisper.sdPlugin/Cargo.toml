@@ -19,5 +19,9 @@ cpal = "=0.18.2"
 ureq = "=3.5.2"
 sha1 = "=0.10.6"
 
+[features]
+# fork: GPU transcription (NVIDIA). build.ts turns it on when the CUDA toolkit is installed.
+cuda = ["whisper-rs/cuda"]
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Win32_UI_Input_KeyboardAndMouse"] }

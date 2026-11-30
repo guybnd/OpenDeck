@@ -610,9 +610,9 @@ mod tests {
 	}
 
 	#[test]
-	fn settings_default_to_small_en() {
+	fn settings_default_to_the_default_model() {
 		let s: Settings = serde_json::from_str("{}").unwrap();
-		assert_eq!(s.model, "small.en");
+		assert_eq!(s.model, model::DEFAULT);
 		assert!(!s.enter);
 	}
 
