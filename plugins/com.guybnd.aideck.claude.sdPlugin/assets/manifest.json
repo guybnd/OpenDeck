@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.4.0",
+	"Version": "0.5.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -48,7 +48,7 @@
 		},
 		{
 			"Icon": "icons/scroll",
-			"Name": "Scroll Sessions",
+			"Name": "Browse Sessions",
 			"States": [
 				{
 					"Image": "icons/scroll"
@@ -59,7 +59,7 @@
 				"Keypad"
 			],
 			"SupportedInMultiActions": false,
-			"Tooltip": "Turn to scroll the session keys when there are more sessions than keys. Press to jump to the Claude app.",
+			"Tooltip": "Turn to pick a session (white frame on its key, title on a Title Line row). Press to open it in the Claude app.",
 			"UUID": "com.guybnd.aideck.claude.scroll"
 		},
 		{
@@ -250,6 +250,21 @@
 			"SupportedInMultiActions": true,
 			"Tooltip": "Open the effort menu (Ctrl+Shift+E).",
 			"UUID": "com.guybnd.aideck.claude.effort"
+		},
+		{
+			"Icon": "icons/titleline",
+			"Name": "Title Line",
+			"States": [
+				{
+					"Image": "icons/titleline"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Put this on a row of keys: together they show the picked session's title and state as one line. Press to open it.",
+			"UUID": "com.guybnd.aideck.claude.titleline"
 		}
 	]
 }
