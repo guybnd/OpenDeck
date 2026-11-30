@@ -21,8 +21,55 @@ pub fn to_mono(interleaved: &[f32], channels: usize) -> Vec<f32> {
 		.collect()
 }
 
-/// Linear-interpolation resample. Good enough for speech recognition.
+/// Resample with an anti-alias low-pass first when going down (e.g. a 48 kHz mic to 16 kHz).
+/// Without it, everything above 8 kHz folds back into the speech band as noise.
 pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
+	if from > to {
+		linear(
+			&lowpass(input, to as f32 / 2.0 * 0.9 / from as f32),
+			from,
+			to,
+		)
+	} else {
+		linear(input, from, to)
+	}
+}
+
+/// Windowed-sinc FIR low-pass. `cutoff` is in cycles per input sample (0..0.5).
+pub fn lowpass(input: &[f32], cutoff: f32) -> Vec<f32> {
+	const TAPS: usize = 63;
+	let mid = (TAPS / 2) as f32;
+	let mut kernel: Vec<f32> = (0..TAPS)
+		.map(|i| {
+			let x = i as f32 - mid;
+			let sinc = if x == 0.0 {
+				2.0 * cutoff
+			} else {
+				(2.0 * std::f32::consts::PI * cutoff * x).sin() / (std::f32::consts::PI * x)
+			};
+			// Blackman window.
+			let t = 2.0 * std::f32::consts::PI * i as f32 / (TAPS - 1) as f32;
+			sinc * (0.42 - 0.5 * t.cos() + 0.08 * (2.0 * t).cos())
+		})
+		.collect();
+	let sum: f32 = kernel.iter().sum();
+	kernel.iter_mut().for_each(|k| *k /= sum);
+	let half = TAPS / 2;
+	(0..input.len())
+		.map(|n| {
+			let mut acc = 0.0;
+			for (k, w) in kernel.iter().enumerate() {
+				if let Some(x) = (n + k).checked_sub(half).and_then(|i| input.get(i)) {
+					acc += x * w;
+				}
+			}
+			acc
+		})
+		.collect()
+}
+
+/// Linear-interpolation resample (no filtering).
+pub fn linear(input: &[f32], from: u32, to: u32) -> Vec<f32> {
 	if from == to || input.is_empty() {
 		return input.to_vec();
 	}
@@ -38,6 +85,84 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
 			a + (b - a) * frac
 		})
 		.collect()
+}
+
+/// Clean up 16 kHz speech for Whisper: remove DC offset, trim silence at both ends (keeping a
+/// little margin), and bring quiet recordings up to a healthy level (gain capped so room noise
+/// isn't blown up).
+pub fn prepare(samples: &[f32]) -> Vec<f32> {
+	if samples.is_empty() {
+		return Vec::new();
+	}
+	let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+	let centred: Vec<f32> = samples.iter().map(|s| s - mean).collect();
+	// 20 ms frames: speech starts/ends where the frame level passes 10% of the loudest frame.
+	const FRAME: usize = WHISPER_RATE as usize / 50;
+	let rms: Vec<f32> = centred
+		.chunks(FRAME)
+		.map(|f| (f.iter().map(|s| s * s).sum::<f32>() / f.len() as f32).sqrt())
+		.collect();
+	let loudest = rms.iter().cloned().fold(0.0, f32::max);
+	if loudest < 1e-4 {
+		return centred;
+	}
+	let threshold = (loudest * 0.1).max(0.002);
+	let first = rms.iter().position(|r| *r > threshold).unwrap_or(0);
+	let last = rms
+		.iter()
+		.rposition(|r| *r > threshold)
+		.unwrap_or(rms.len() - 1);
+	let margin = 15; // 300 ms
+	let start = first.saturating_sub(margin) * FRAME;
+	let end = ((last + 1 + margin) * FRAME).min(centred.len());
+	let speech = &centred[start..end];
+	let peak = speech.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+	let gain = (0.9 / peak).clamp(1.0, 10.0);
+	speech.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect()
+}
+
+/// Write mono f32 audio as a 16-bit PCM WAV (the "last recording" kept for tuning).
+pub fn wav_bytes(samples: &[f32], rate: u32) -> Vec<u8> {
+	let data: Vec<u8> = samples
+		.iter()
+		.flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+		.collect();
+	let mut v = Vec::with_capacity(44 + data.len());
+	v.extend(b"RIFF");
+	v.extend((36 + data.len() as u32).to_le_bytes());
+	v.extend(b"WAVEfmt ");
+	v.extend(16u32.to_le_bytes());
+	v.extend(1u16.to_le_bytes());
+	v.extend(1u16.to_le_bytes());
+	v.extend(rate.to_le_bytes());
+	v.extend((rate * 2).to_le_bytes());
+	v.extend(2u16.to_le_bytes());
+	v.extend(16u16.to_le_bytes());
+	v.extend(b"data");
+	v.extend((data.len() as u32).to_le_bytes());
+	v.extend(data);
+	v
+}
+
+/// Recordings kept (newest first) so transcription can be tuned on real speech. Local only.
+pub const KEEP: usize = 5;
+
+/// Save as `last.wav`, shifting older ones to `last-1.wav` .. `last-4.wav`.
+fn keep_recording(mono: &[f32], rate: u32) {
+	let dir = crate::model::dir();
+	let name = |i: usize| {
+		dir.join(if i == 0 {
+			"last.wav".to_owned()
+		} else {
+			format!("last-{i}.wav")
+		})
+	};
+	for i in (0..KEEP - 1).rev() {
+		let _ = std::fs::rename(name(i), name(i + 1));
+	}
+	if let Err(error) = std::fs::write(name(0), wav_bytes(mono, rate)) {
+		log::warn!("can't save {}: {error}", name(0).display());
+	}
 }
 
 enum Command {
@@ -124,7 +249,9 @@ impl Recorder {
 								let buffer = a.buffer.clone();
 								drop(a);
 								let raw = std::mem::take(&mut *buffer.lock().unwrap());
-								resample(&to_mono(&raw, channels), rate, WHISPER_RATE)
+								let mono = to_mono(&raw, channels);
+								keep_recording(&mono, rate);
+								resample(&mono, rate, WHISPER_RATE)
 							}
 							None => Vec::new(),
 						};
@@ -152,8 +279,8 @@ impl Recorder {
 	}
 }
 
-/// Read a 16-bit PCM WAV (for the `transcribe-wav` self-test) as 16 kHz mono.
-pub fn read_wav(bytes: &[u8]) -> anyhow::Result<Vec<f32>> {
+/// A 16-bit PCM WAV (for the `transcribe-wav` self-test) as mono samples at its own rate.
+pub fn read_wav_raw(bytes: &[u8]) -> anyhow::Result<(Vec<f32>, u32)> {
 	let u16_at = |i: usize| {
 		bytes
 			.get(i..i + 2)
@@ -194,11 +321,7 @@ pub fn read_wav(bytes: &[u8]) -> anyhow::Result<Vec<f32>> {
 		.iter()
 		.map(|b| i16::from_le_bytes(*b) as f32 / 32768.0)
 		.collect();
-	Ok(resample(
-		&to_mono(&samples, channels as usize),
-		rate,
-		WHISPER_RATE,
-	))
+	Ok((to_mono(&samples, channels as usize), rate))
 }
 
 #[cfg(test)]
@@ -227,10 +350,10 @@ mod tests {
 	#[test]
 	fn reads_pcm_wav() {
 		let stereo_32k = wav(32_000, 2, &[16384, 16384, -16384, -16384, 0, 0, 0, 0]);
-		let out = read_wav(&stereo_32k).unwrap();
-		assert_eq!(out.len(), 2);
-		assert!((out[0] - 0.5).abs() < 1e-3);
-		assert!(read_wav(b"nope").is_err());
+		let (mono, rate) = read_wav_raw(&stereo_32k).unwrap();
+		assert_eq!((mono.len(), rate), (4, 32_000));
+		assert!((mono[0] - 0.5).abs() < 1e-3);
+		assert!(read_wav_raw(b"nope").is_err());
 	}
 
 	#[test]
@@ -244,8 +367,63 @@ mod tests {
 		let one_sec_48k: Vec<f32> = (0..48_000).map(|i| (i % 100) as f32 / 100.0).collect();
 		assert_eq!(resample(&one_sec_48k, 48_000, 16_000).len(), 16_000);
 		assert_eq!(resample(&[0.0, 1.0], 16_000, 16_000), [0.0, 1.0]);
-		let up = resample(&[0.0, 1.0], 8_000, 16_000);
+		let up = linear(&[0.0, 1.0], 8_000, 16_000);
 		assert_eq!(up.len(), 4);
 		assert!((up[1] - 0.5).abs() < 1e-6);
+	}
+
+	fn tone(freq: f32, rate: u32, secs: f32) -> Vec<f32> {
+		(0..(rate as f32 * secs) as usize)
+			.map(|i| (2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin() * 0.5)
+			.collect()
+	}
+
+	fn rms(x: &[f32]) -> f32 {
+		let x = &x[x.len() / 4..x.len() * 3 / 4];
+		(x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt()
+	}
+
+	#[test]
+	fn downsampling_keeps_speech_and_drops_aliases() {
+		// 1 kHz (speech band) passes; 12 kHz would alias to 4 kHz without the filter.
+		let speech = resample(&tone(1_000.0, 48_000, 0.5), 48_000, 16_000);
+		assert!((rms(&speech) - 0.354).abs() < 0.02, "{}", rms(&speech));
+		let hiss = resample(&tone(12_000.0, 48_000, 0.5), 48_000, 16_000);
+		assert!(rms(&hiss) < 0.01, "aliased: {}", rms(&hiss));
+		assert!(rms(&linear(&tone(12_000.0, 48_000, 0.5), 48_000, 16_000)) > 0.1);
+	}
+
+	#[test]
+	fn prepare_trims_centres_and_boosts() {
+		let rate = WHISPER_RATE as usize;
+		let mut x = vec![0.01; rate]; // 1 s of DC-offset silence
+		x.extend(
+			tone(300.0, WHISPER_RATE, 1.0)
+				.iter()
+				.map(|s| s * 0.2 + 0.01),
+		);
+		x.extend(vec![0.01; rate]);
+		let out = prepare(&x);
+		assert!(
+			out.len() <= rate * 17 / 10 && out.len() > rate,
+			"trimmed to ~1.6 s: {}",
+			out.len()
+		);
+		let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+		assert!((peak - 0.9).abs() < 0.02, "boosted: {peak}");
+		assert!(
+			out.iter().take(100).all(|s| s.abs() < 0.01),
+			"no DC offset left"
+		);
+		assert!(prepare(&[]).is_empty());
+		assert_eq!(prepare(&[0.0; 10]), [0.0; 10]);
+	}
+
+	#[test]
+	fn wav_round_trip() {
+		let x = [0.0, 0.5, -0.5];
+		let (back, rate) = read_wav_raw(&wav_bytes(&x, 44_100)).unwrap();
+		assert_eq!(rate, 44_100);
+		assert!(back.iter().zip(x).all(|(a, b)| (a - b).abs() < 1e-3));
 	}
 }

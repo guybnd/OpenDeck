@@ -36,6 +36,8 @@ struct Settings {
 	model: String,
 	/// Press Enter after typing (sends the prompt straight away).
 	enter: bool,
+	/// Extra words to recognise (names, project terms), comma or line separated.
+	words: String,
 }
 
 impl Default for Settings {
@@ -43,6 +45,7 @@ impl Default for Settings {
 		Self {
 			model: model::DEFAULT.to_owned(),
 			enter: false,
+			words: String::new(),
 		}
 	}
 }
@@ -145,9 +148,10 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	show(instance, Look::Thinking).await;
 	let m = model::find(&settings.model);
 	let enter = settings.enter;
+	let tuning = transcribe::Tuning::with_words(&settings.words);
 	let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
 		let samples = recorder().stop();
-		let text = transcribe::transcribe(m, &samples)?;
+		let text = transcribe::transcribe(m, &samples, &tuning)?;
 		if !text.is_empty() {
 			typing::type_text(&text, enter)?;
 		}
@@ -301,8 +305,31 @@ impl Action for PushToTalk {
 }
 
 /// Self-test CLI: `aideck-whisper.exe download [model]` and
-/// `aideck-whisper.exe transcribe-wav <file.wav> [model]`. Returns None when not a CLI call.
+/// `aideck-whisper.exe transcribe-wav <file.wav> [model] [--legacy] [--words "a, b"]`
+/// (`--legacy`: the original greedy, no-prompt, no-cleanup, unfiltered-resample setup, for
+/// before/after comparisons). Returns None when not a CLI call.
 fn cli(args: &[String]) -> Option<i32> {
+	let legacy = args.iter().any(|a| a == "--legacy");
+	let words = args
+		.iter()
+		.position(|a| a == "--words")
+		.and_then(|i| args.get(i + 1))
+		.cloned()
+		.unwrap_or_default();
+	let args: Vec<String> = {
+		let mut out = Vec::new();
+		let mut skip = false;
+		for a in args {
+			if skip {
+				skip = false;
+			} else if a == "--words" {
+				skip = true;
+			} else if a != "--legacy" {
+				out.push(a.clone());
+			}
+		}
+		out
+	};
 	let command = args.get(1)?.as_str();
 	let model = model::find(
 		args.get(if command == "download" { 2 } else { 3 })
@@ -327,9 +354,20 @@ fn cli(args: &[String]) -> Option<i32> {
 			let file = args
 				.get(2)
 				.ok_or_else(|| anyhow::anyhow!("usage: transcribe-wav <file.wav> [model]"))?;
-			let samples = audio::read_wav(&std::fs::read(file)?)?;
+			let (mono, rate) = audio::read_wav_raw(&std::fs::read(file)?)?;
+			let (samples, tuning) = if legacy {
+				(
+					audio::linear(&mono, rate, audio::WHISPER_RATE),
+					transcribe::Tuning::legacy(),
+				)
+			} else {
+				(
+					audio::resample(&mono, rate, audio::WHISPER_RATE),
+					transcribe::Tuning::with_words(&words),
+				)
+			};
 			let started = std::time::Instant::now();
-			let text = transcribe::transcribe(model, &samples)?;
+			let text = transcribe::transcribe(model, &samples, &tuning)?;
 			Ok(format!(
 				"{text}\n({:.1}s audio, {:.1}s to transcribe)",
 				samples.len() as f32 / 16_000.0,

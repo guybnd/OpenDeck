@@ -32,6 +32,13 @@ pub const MODELS: &[Model] = &[
 		language: "en",
 	},
 	Model {
+		id: "large-v3-turbo-q5_0",
+		label: "Large v3 Turbo (547 MB, most accurate, slower)",
+		sha1: "e050f7970618a659205450ad97eb95a18d69c9ee",
+		mb: 547,
+		language: "en",
+	},
+	Model {
 		id: "base",
 		label: "Base, any language (142 MB)",
 		sha1: "465707469ff3a37a2b9b8d8f89f2f99de7299dac",

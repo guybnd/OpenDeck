@@ -58,8 +58,70 @@ pub fn preload(model: &'static Model) -> anyhow::Result<()> {
 	load(&mut CONTEXT.lock().unwrap(), model)
 }
 
+/// Words Whisper tends to get wrong when talking to Claude about code. Fed as the initial
+/// prompt, which biases spelling and vocabulary (not a command to the model).
+pub const VOCAB: &str = "Claude, Claude Code, OpenDeck, AI Dock, GitHub, PR, pull request, commit, merge, branch, \
+	Rust, cargo, clippy, TypeScript, Svelte, Tauri, Deno, npm, JSON, API, async, refactor, \
+	README, CLI, MCP, hooks, repo, worktree, PowerShell, Windows.";
+
+/// How to run Whisper. `default()` is the tuned setup; `legacy()` is the original one, kept for
+/// before/after comparisons from the CLI.
+#[derive(Clone, Debug)]
+pub struct Tuning {
+	/// Beam search (5) instead of greedy.
+	pub beam: bool,
+	/// Clean up the audio first (audio::prepare).
+	pub prepare: bool,
+	/// Initial prompt: VOCAB plus the user's own words. None = no prompt.
+	pub prompt: Option<String>,
+}
+
+impl Tuning {
+	pub fn with_words(words: &str) -> Self {
+		Self {
+			beam: true,
+			prepare: true,
+			prompt: Some(initial_prompt(words)),
+		}
+	}
+
+	pub fn legacy() -> Self {
+		Self {
+			beam: false,
+			prepare: false,
+			prompt: None,
+		}
+	}
+}
+
+/// VOCAB plus the user's comma/line separated words.
+pub fn initial_prompt(words: &str) -> String {
+	let words = words.replace('\0', "");
+	let extra: Vec<&str> = words
+		.split([',', '\n', ';'])
+		.map(str::trim)
+		.filter(|w| !w.is_empty())
+		.collect();
+	if extra.is_empty() {
+		VOCAB.to_owned()
+	} else {
+		format!("{VOCAB} {}.", extra.join(", "))
+	}
+}
+
 /// Blocking: load the model if needed and transcribe 16 kHz mono audio.
-pub fn transcribe(model: &'static Model, samples: &[f32]) -> anyhow::Result<String> {
+pub fn transcribe(
+	model: &'static Model,
+	samples: &[f32],
+	tuning: &Tuning,
+) -> anyhow::Result<String> {
+	let prepared;
+	let samples = if tuning.prepare {
+		prepared = crate::audio::prepare(samples);
+		&prepared[..]
+	} else {
+		samples
+	};
 	if samples.len() < MIN_SAMPLES {
 		return Ok(String::new());
 	}
@@ -67,7 +129,17 @@ pub fn transcribe(model: &'static Model, samples: &[f32]) -> anyhow::Result<Stri
 	load(&mut guard, model)?;
 	let (_, ctx) = guard.as_ref().unwrap();
 	let mut state = ctx.create_state()?;
-	let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+	let mut params = FullParams::new(if tuning.beam {
+		SamplingStrategy::BeamSearch {
+			beam_size: 5,
+			patience: -1.0,
+		}
+	} else {
+		SamplingStrategy::Greedy { best_of: 1 }
+	});
+	if let Some(prompt) = &tuning.prompt {
+		params.set_initial_prompt(prompt);
+	}
 	params.set_language(Some(model.language));
 	let threads = std::thread::available_parallelism()
 		.map(|n| n.get())
@@ -107,6 +179,17 @@ mod tests {
 	#[test]
 	fn short_audio_is_ignored_without_a_model() {
 		let m = crate::model::find("base.en");
-		assert_eq!(transcribe(m, &[0.0; 100]).unwrap(), "");
+		assert_eq!(transcribe(m, &[0.0; 100], &Tuning::legacy()).unwrap(), "");
+		assert_eq!(
+			transcribe(m, &[0.0; 100], &Tuning::with_words("")).unwrap(),
+			""
+		);
+	}
+
+	#[test]
+	fn prompt_adds_user_words() {
+		assert_eq!(initial_prompt(" "), VOCAB);
+		let p = initial_prompt("Guy, Event Horizon\nFHOOU;  ");
+		assert!(p.starts_with(VOCAB) && p.ends_with(" Guy, Event Horizon, FHOOU."));
 	}
 }
