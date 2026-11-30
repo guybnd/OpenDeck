@@ -49,7 +49,7 @@
 	"app": {
 		"windows": [
 			{
-				"title": "OpenDeck",
+				"title": "AI Dock",
 				"fullscreen": false,
 				"resizable": true,
 				"width": 800,
