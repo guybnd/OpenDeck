@@ -32,6 +32,8 @@ pub struct Handlers {
 	pub mcp: McpHandler,
 	/// Push-to-talk reports (talk.rs); returns the JSON reply.
 	pub talk: TalkHandler,
+	/// Live usage JSON (`GET /claude/usage`).
+	pub usage: Box<dyn Fn() -> String + Send + Sync>,
 }
 
 /// Route one request. Split out from the socket loop so it can be tested.
@@ -49,6 +51,7 @@ pub fn route(method: &str, url: &str, origin: Option<&str>, body: &[u8], h: &Han
 			}
 		},
 		("GET", "/claude/status") => Reply::Json((h.status)()),
+		("GET", "/claude/usage") => Reply::Json((h.usage)()),
 		("POST", crate::mcp::PATH) => match std::str::from_utf8(body) {
 			Ok(text) => match (h.mcp)(text) {
 				Some(reply) => Reply::Json(reply),
@@ -134,6 +137,7 @@ mod tests {
 			status: Box::new(|| "[]".to_owned()),
 			mcp: Box::new(|body: &str| body.contains("\"id\"").then(|| "{}".to_owned())),
 			talk: Box::new(|_| r#"{"accepted":false}"#.to_owned()),
+			usage: Box::new(|| r#"{"block":null}"#.to_owned()),
 		};
 		let body = br#"{"hook_event_name":"Stop","session_id":"s","cwd":"/x"}"#;
 		assert!(matches!(
@@ -180,6 +184,20 @@ mod tests {
 		));
 		assert!(matches!(
 			route("POST", "/claude/talk", Some("null"), b"{}", &h),
+			Reply::Forbidden
+		));
+		assert!(matches!(
+			route("GET", "/claude/usage", None, b"", &h),
+			Reply::Json(s) if s.contains("block")
+		));
+		assert!(matches!(
+			route(
+				"GET",
+				"/claude/usage",
+				Some("http://tauri.localhost"),
+				b"",
+				&h
+			),
 			Reply::Forbidden
 		));
 		assert_eq!(*got.lock().unwrap(), ["Stop"]);

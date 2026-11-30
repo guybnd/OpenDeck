@@ -3,7 +3,7 @@
 //! `%LOCALAPPDATA%\Claude-Data\<package>\plan-usage-history.json` holds
 //! `{"version":2,"samples":[{"t":<epoch ms>,"org":..,"u":{"fh":<5-hour %>,"sd":<7-day %>}}]}`.
 //! The app writes it now and then (e.g. when its usage panel opens), so it can be days old:
-//! the key always shows how old the number is.
+//! the usage key only uses it while it's fresh.
 
 use std::path::PathBuf;
 
@@ -75,18 +75,7 @@ pub fn now_ms() -> u64 {
 		.unwrap_or(0)
 }
 
-/// "now", "12m", "3h", "8d".
-pub fn age(now_ms: u64, at_ms: u64) -> String {
-	let mins = now_ms.saturating_sub(at_ms) / 60_000;
-	match mins {
-		0..2 => "now".to_owned(),
-		2..120 => format!("{mins}m"),
-		120..2880 => format!("{}h", mins / 60),
-		_ => format!("{}d", mins / 1440),
-	}
-}
-
-/// Older than this, the number is shown greyed out.
+/// Older than this, the number isn't shown.
 pub const STALE_MS: u64 = 6 * 60 * 60 * 1000;
 
 #[cfg(test)]
@@ -117,15 +106,5 @@ mod tests {
 				.five_hour,
 			Some(100)
 		);
-	}
-
-	#[test]
-	fn ages_are_short() {
-		let m = 60_000;
-		assert_eq!(age(10 * m, 9 * m), "now");
-		assert_eq!(age(100 * m, 88 * m), "12m");
-		assert_eq!(age(300 * m, 0), "5h");
-		assert_eq!(age(8 * 1440 * m, 0), "8d");
-		assert_eq!(age(0, 5 * m), "now", "clock skew");
 	}
 }

@@ -1,6 +1,6 @@
 [package]
 name = "aideck-claude"
-version = "0.12.8"
+version = "0.13.0"
 authors = ["guybnd"]
 license = "GPL-3.0-or-later"
 edition = "2024"
@@ -24,6 +24,7 @@ windows = { version = "=0.62.2", features = [
 	"Win32_System_Com",
 	"Win32_System_Com_StructuredStorage",
 	"Win32_System_Threading",
+	"Win32_System_Time",
 	"Win32_System_Variant",
 	"Win32_UI_Input_KeyboardAndMouse",
 	"Win32_UI_WindowsAndMessaging",
