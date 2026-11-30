@@ -1,6 +1,6 @@
 # Local dev loop (Windows)
 
-No CI for now: build and run locally.
+**Rule until the first proper versioned release:** no CI and no slow checks on small iterations. Build and run locally; agents should not add workflows or run full builds/test suites per change.
 
 ```powershell
 git clone https://github.com/guybnd/OpenDeck.git E:\Git\aideck
