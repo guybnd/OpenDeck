@@ -7,6 +7,7 @@
 	import Star from "phosphor-svelte/lib/Star";
 	import Popup from "./Popup.svelte";
 	import Tooltip from "./Tooltip.svelte";
+	import ForkAbout from "./fork/ForkAbout.svelte"; // fork: AI Dock branding
 
 	import { t } from "$lib/i18n";
 	import { settings } from "$lib/settings";
@@ -208,6 +209,7 @@
 		<span class="text-xs text-neutral-400">
 			{@html buildInfo}
 		</span>
+		<ForkAbout /><!-- fork: AI Dock branding -->
 	</div>
 
 	<svelte:fragment slot="footer">
