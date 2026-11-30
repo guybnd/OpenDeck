@@ -138,6 +138,28 @@ async function cudaBin(cudaPath: string): Promise<string | undefined> {
 	}
 }
 
+/// `CUDA_PATH*` values (CUDA_PATH, CUDA_PATH_V12_9, …) from `reg query` output.
+export function cudaVars(output: string): Record<string, string> {
+	const vars: Record<string, string> = {};
+	for (const m of output.matchAll(/^\s*(CUDA_PATH\w*)\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/gmi)) vars[m[1].toUpperCase()] = m[2];
+	return vars;
+}
+
+/// The machine-wide CUDA_PATH* vars, for shells started before the CUDA install, which would
+/// otherwise silently build for CPU (CMake needs CUDA_PATH, MSBuild's CUDA props CUDA_PATH_Vx_y).
+async function machineCudaVars(): Promise<Record<string, string>> {
+	try {
+		const out = await new Deno.Command("reg", {
+			args: ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"],
+			stdout: "piped",
+			stderr: "null",
+		}).output();
+		return out.success ? cudaVars(new TextDecoder().decode(out.stdout)) : {};
+	} catch {
+		return {};
+	}
+}
+
 if (import.meta.main && Deno.args[0] === "--clang-args") {
 	// For dev.ps1, which runs this plugin's cargo steps directly.
 	const env = Deno.env.toObject();
@@ -186,7 +208,14 @@ if (import.meta.main) {
 	const targetPath = await targetDir(Deno.cwd(), target.includes("windows"), env["LOCALAPPDATA"]);
 	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", targetPath];
 	// GPU build when the CUDA toolkit is installed (Windows). OPENDECK_WHISPER_CPU=1 forces CPU.
-	const cudaPath = target.includes("windows") && !env["OPENDECK_WHISPER_CPU"] ? env["CUDA_PATH"] : undefined;
+	const windows = target.includes("windows");
+	if (windows && !env["OPENDECK_WHISPER_CPU"] && !env["CUDA_PATH"]) {
+		for (const [key, value] of Object.entries(await machineCudaVars())) env[key] ??= value;
+	}
+	const cudaPath = windows && !env["OPENDECK_WHISPER_CPU"] ? env["CUDA_PATH"] : undefined;
+	if (windows && !cudaPath) {
+		console.warn("aideck-whisper: CUDA toolkit not found, building for CPU only.");
+	}
 	if (cudaPath) {
 		args.push("--features", "cuda");
 		// Only this PC's GPU architecture: building every one takes far longer.
