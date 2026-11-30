@@ -1,7 +1,8 @@
 # fork: fast local dev loop on Windows. Run from the repo root:
 #   pwsh -File scripts/fork/dev.ps1          # hot-reload dev build
 #   pwsh -File scripts/fork/dev.ps1 -Check   # prerequisites only
-param([switch]$Check)
+#   pwsh -File scripts/fork/dev.ps1 -Test    # local build + lint + tests, run before every PR
+param([switch]$Check, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 
@@ -21,6 +22,30 @@ if ($missing) {
 }
 Write-Host "cargo $((cargo --version) -replace '^cargo ','') / $((deno --version)[0])" -ForegroundColor Green
 if ($Check) { exit 0 }
+
+if ($Test) {
+	# Same bar as upstream's contribution checklist, plus cargo test. Stops at first failure.
+	$steps = @(
+		@{ Name = 'deno install'; Dir = '.'; Cmd = { deno install --frozen } },
+		@{ Name = 'cargo fmt'; Dir = 'src-tauri'; Cmd = { cargo fmt --check } },
+		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --all-targets -- -D warnings } },
+		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test } },
+		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
+		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src } },
+		@{ Name = 'svelte-check'; Dir = '.'; Cmd = { deno task check } }
+	)
+	$root = Get-Location
+	foreach ($s in $steps) {
+		Write-Host "== $($s.Name)" -ForegroundColor Cyan
+		Push-Location (Join-Path $root $s.Dir)
+		& $s.Cmd
+		$code = $LASTEXITCODE
+		Pop-Location
+		if ($code -ne 0) { Write-Host "FAILED: $($s.Name)" -ForegroundColor Red; exit $code }
+	}
+	Write-Host 'All local checks passed.' -ForegroundColor Green
+	exit 0
+}
 
 # Installed OpenDeck holds the deck and shares %APPDATA%\opendeck, so close it first.
 Get-Process | Where-Object Name -match '^opendeck' | Stop-Process -Force -ErrorAction SilentlyContinue
