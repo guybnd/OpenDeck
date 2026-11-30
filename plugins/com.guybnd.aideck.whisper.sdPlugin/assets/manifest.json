@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Push to Talk",
 	"Description": "Hold a key to talk, release to type it into the focused window. Speech-to-text runs locally (Whisper).",
 	"Author": "guybnd",
-	"Version": "0.5.2",
+	"Version": "0.5.5",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-whisper.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-whisper",
@@ -31,6 +31,15 @@
 			"Tooltip": "Hold to talk, release to type what you said into the focused window (local Whisper)",
 			"UUID": "com.guybnd.aideck.whisper.ptt",
 			"PropertyInspectorPath": "propertyInspector/ptt.html"
+		},
+		{
+			"Icon": "icons/send",
+			"Name": "Send / Redo",
+			"States": [{ "Image": "icons/send" }],
+			"Controllers": ["Keypad", "Encoder"],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Tap: send what Push to Talk just typed (Enter), or send the deck's waiting text to the session now. Hold: say it again (erases the last text and records with the same Talk key's settings until you let go).",
+			"UUID": "com.guybnd.aideck.whisper.send"
 		}
 	]
 }

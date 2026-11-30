@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.10.0",
+	"Version": "0.12.7",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -434,6 +434,144 @@
 			"SupportedInMultiActions": false,
 			"Tooltip": "Used on the AI Dock Menu page: turn to page through sessions, press to go back.",
 			"UUID": "com.guybnd.aideck.claude.menuknob"
+		},
+		{
+			"Icon": "icons/homeslot",
+			"Name": "Home: Session",
+			"States": [
+				{
+					"Image": "icons/homeslot"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "AI Dock home page (built for you): shows the most urgent sessions, needs-you first. Press to pick and open one. When Claude needs a decision, the row becomes one wide strip with the command or question.",
+			"UUID": "com.guybnd.aideck.claude.homeslot"
+		},
+		{
+			"Icon": "icons/homeaction",
+			"Name": "Home: Action 1",
+			"States": [
+				{
+					"Image": "icons/homeaction"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "AI Dock home page: the first of three actions for the selected session (e.g. Open, Stop, Review, Allow).",
+			"UUID": "com.guybnd.aideck.claude.homeaction1"
+		},
+		{
+			"Icon": "icons/homeaction",
+			"Name": "Home: Action 2",
+			"States": [
+				{
+					"Image": "icons/homeaction"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "AI Dock home page: the second action for the selected session.",
+			"UUID": "com.guybnd.aideck.claude.homeaction2"
+		},
+		{
+			"Icon": "icons/homeaction",
+			"Name": "Home: Action 3",
+			"States": [
+				{
+					"Image": "icons/homeaction"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "AI Dock home page: the third action for the selected session.",
+			"UUID": "com.guybnd.aideck.claude.homeaction3"
+		},
+		{
+			"Icon": "icons/home",
+			"Name": "Home",
+			"States": [
+				{
+					"Image": "icons/home"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Go to the AI Dock home page. On it: forget your pick (the selection follows whoever needs you) and clear Claude's message.",
+			"UUID": "com.guybnd.aideck.claude.home"
+		},
+		{
+			"Icon": "icons/next",
+			"Name": "Next Needs You",
+			"States": [
+				{
+					"Image": "icons/next"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Select the next session that needs you (waiting first, then done).",
+			"UUID": "com.guybnd.aideck.claude.next"
+		},
+		{
+			"Icon": "icons/stop",
+			"Name": "Stop Selected Session",
+			"States": [
+				{
+					"Image": "icons/stop"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Interrupt the session selected on the AI Dock home page: opens it and presses Esc.",
+			"UUID": "com.guybnd.aideck.claude.stopselected"
+		},
+		{
+			"Icon": "icons/steer",
+			"Name": "Steer",
+			"States": [
+				{
+					"Image": "icons/steer"
+				}
+			],
+			"Controllers": [
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Turn: open the selected session's permission-mode menu, keep turning to move through it. Press: pick (menu open) or stop Claude.",
+			"UUID": "com.guybnd.aideck.claude.steer"
+		},
+		{
+			"Icon": "icons/launchitem",
+			"Name": "Launchpad: Project",
+			"States": [
+				{
+					"Image": "icons/launchitem"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "AI Dock Launchpad page (built for you): one recent project per key. Press to start a new session there.",
+			"UUID": "com.guybnd.aideck.claude.launchitem"
 		}
 	]
 }

@@ -41,6 +41,8 @@ pub struct Session {
 	pub state: State,
 	/// Title from the Claude desktop app, when it knows this session.
 	pub title: Option<String>,
+	/// What it's doing right now ("Bash npm test", "Thinking"), for the home tiles.
+	pub activity: Option<String>,
 	#[serde(skip)]
 	pub last_event: Instant,
 }
@@ -96,13 +98,14 @@ impl Store {
 					cwd: event.cwd.clone(),
 					state: State::Idle,
 					title: None,
+					activity: None,
 					last_event: now,
 				});
 				self.sessions.len() - 1
 			}
 		};
 		let session = &mut self.sessions[index];
-		let before = (session.state, session.cwd.clone());
+		let before = (session.state, session.cwd.clone(), session.activity.clone());
 		session.last_event = now;
 		if !event.cwd.is_empty() {
 			session.cwd = event.cwd.clone();
@@ -110,7 +113,14 @@ impl Store {
 		if let Some(next) = next_state(session.state, event) {
 			session.state = next;
 		}
-		is_new || before != (session.state, session.cwd.clone())
+		if let Some(activity) = next_activity(event) {
+			session.activity = activity;
+		}
+		is_new || before != (session.state, session.cwd.clone(), session.activity.clone())
+	}
+
+	pub fn state_of(&self, id: &str) -> Option<State> {
+		self.sessions.iter().find(|s| s.id == id).map(|s| s.state)
 	}
 
 	/// Set a session's desktop title. Returns true if it changed.
@@ -160,6 +170,24 @@ pub fn menu_order(sessions: &[Session]) -> Vec<&Session> {
 		.into_iter()
 		.chain(rest)
 		.collect()
+}
+
+/// Some(new activity) when the event changes it; None to leave it.
+fn next_activity(event: &HookEvent) -> Option<Option<String>> {
+	match event.hook_event_name.as_str() {
+		"UserPromptSubmit" => Some(Some("Thinking".to_owned())),
+		"PreToolUse" | "PermissionRequest" => {
+			let tool = event.tool_name.as_deref().unwrap_or("tool");
+			let what = crate::permissions::summarize(tool, event.tool_input.as_ref());
+			Some(Some(if what == tool {
+				tool.to_owned()
+			} else {
+				format!("{tool} {what}")
+			}))
+		}
+		"Stop" | "StopFailure" | "SessionStart" => Some(None),
+		_ => None,
+	}
 }
 
 fn next_state(current: State, event: &HookEvent) -> Option<State> {
@@ -221,6 +249,7 @@ mod tests {
 		assert_eq!(state(&s, "a"), State::Waiting);
 		assert!(s.apply(&ev("PostToolUse", "a"), now));
 		assert_eq!(state(&s, "a"), State::Working);
+		s.apply(&ev("PreToolUse", "a"), now);
 		assert!(!s.apply(&ev("PreToolUse", "a"), now), "no visible change");
 		assert!(s.apply(&ev("Stop", "a"), now));
 		assert_eq!(state(&s, "a"), State::Done);
@@ -313,6 +342,25 @@ mod tests {
 		assert!(!s.expire(then + Duration::from_secs(60)));
 		assert!(s.expire(then + STALE_AFTER + Duration::from_secs(1)));
 		assert!(s.sessions().is_empty());
+	}
+
+	#[test]
+	fn tracks_activity() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("UserPromptSubmit", "a"), now);
+		assert_eq!(s.sessions()[0].activity.as_deref(), Some("Thinking"));
+		let tool = HookEvent {
+			tool_name: Some("Bash".into()),
+			tool_input: Some(serde_json::json!({ "command": "npm test" })),
+			..ev("PreToolUse", "a")
+		};
+		assert!(s.apply(&tool, now), "activity change is visible");
+		assert_eq!(s.sessions()[0].activity.as_deref(), Some("Bash npm test"));
+		s.apply(&ev("Stop", "a"), now);
+		assert_eq!(s.sessions()[0].activity, None);
+		assert_eq!(s.state_of("a"), Some(State::Done));
+		assert_eq!(s.state_of("b"), None);
 	}
 
 	#[test]

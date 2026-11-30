@@ -25,6 +25,8 @@
 				const words = document.getElementById("words");
 				words.value = settings.words ?? "";
 				const mic = document.getElementById("mic");
+				const target = document.getElementById("target");
+				target.value = settings.target === "focused" ? "focused" : "auto";
 
 				ask = (request) => websocket.send(JSON.stringify({
 					event: "sendToPlugin",
@@ -33,7 +35,7 @@
 					payload: { request, model: model.value },
 				}));
 				save = () => {
-					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value };
+					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value, target: target.value };
 					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
 					ask("status");
 				};
@@ -98,6 +100,13 @@
 			<select id="mic" class="sdpi-item-value" onchange="save()"></select>
 		</div>
 		<div class="sdpi-item">
+			<div class="sdpi-item-label">Send to</div>
+			<select id="target" class="sdpi-item-value" onchange="save()">
+				<option value="auto">Selected Claude session (on the AI Dock page), else focused window</option>
+				<option value="focused">Focused window</option>
+			</select>
+		</div>
+		<div class="sdpi-item">
 			<div class="sdpi-item-label">Then</div>
 			<label class="sdpi-item-value"><input type="checkbox" id="enter" onchange="save()" /> press Enter (send right away)</label>
 		</div>
@@ -111,7 +120,7 @@
 		</div>
 		<p id="status" class="note">Connecting…</p>
 		<p class="note">Speech never leaves this PC. The model downloads once from Hugging Face (whisper.cpp's official files) only when you press Download, and is checked against a pinned hash. Saved in <code id="dir"></code>.</p>
-		<p class="note">Text is typed into whichever window has focus, e.g. the Claude prompt box. Coding words (Claude, PR, cargo, Svelte…) are already known; add your own above.</p>
+		<p class="note">On the AI Dock home page, what you say goes to the selected session: the keys show it, and it's sent after 2 seconds unless you press Cancel or turn a knob. Elsewhere, text is typed into whichever window has focus. Coding words (Claude, PR, cargo, Svelte…) are already known; add your own above.</p>
 		<p class="note">Your last 5 recordings are kept as last.wav, last-1.wav … in the folder above (never sent anywhere) so accuracy can be tuned.</p>
 	</body>
 </html>

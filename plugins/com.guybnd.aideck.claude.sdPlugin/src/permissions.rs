@@ -30,6 +30,7 @@ pub struct Pending {
 	pub session_id: String,
 	pub tool: String,
 	pub summary: String,
+	pub detail: String,
 	pub has_suggestions: bool,
 	tx: mpsc::Sender<Decision>,
 }
@@ -49,6 +50,15 @@ fn changed() {
 
 /// Short text for a key: the command, file or tool.
 pub fn summarize(tool: &str, input: Option<&Value>) -> String {
+	summarize_to(tool, input, 40)
+}
+
+/// Longer text for the home page's approval strip.
+pub fn detail(tool: &str, input: Option<&Value>) -> String {
+	summarize_to(tool, input, 120)
+}
+
+fn summarize_to(tool: &str, input: Option<&Value>, max: usize) -> String {
 	let field = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_str);
 	let text = match tool {
 		"Bash" | "PowerShell" => field("command").map(str::to_owned),
@@ -68,8 +78,8 @@ pub fn summarize(tool: &str, input: Option<&Value>) -> String {
 	};
 	let text = text.unwrap_or_else(|| tool.to_owned());
 	let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-	if one_line.chars().count() > 40 {
-		one_line.chars().take(39).collect::<String>() + "…"
+	if one_line.chars().count() > max {
+		one_line.chars().take(max - 1).collect::<String>() + "…"
 	} else {
 		one_line
 	}
@@ -105,6 +115,7 @@ pub fn wait(event: &HookEvent) -> String {
 		id,
 		session_id: event.session_id.clone(),
 		summary: summarize(&tool, event.tool_input.as_ref()),
+		detail: detail(&tool, event.tool_input.as_ref()),
 		has_suggestions: event
 			.permission_suggestions
 			.as_ref()
@@ -130,6 +141,19 @@ pub fn oldest() -> Option<(u64, String, String, String, bool)> {
 			p.tool.clone(),
 			p.summary.clone(),
 			p.has_suggestions,
+		)
+	})
+}
+
+/// The oldest prompt for the approval strip: (session id, tool, detail), and how many wait.
+pub fn oldest_detail() -> Option<(String, String, String, usize)> {
+	let queue = QUEUE.lock().unwrap();
+	queue.first().map(|p| {
+		(
+			p.session_id.clone(),
+			p.tool.clone(),
+			p.detail.clone(),
+			queue.len(),
 		)
 	})
 }

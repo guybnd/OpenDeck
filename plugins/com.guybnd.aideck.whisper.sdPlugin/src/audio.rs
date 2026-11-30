@@ -12,6 +12,22 @@ const MAX_SECONDS: usize = 300;
 /// Gain cap for quiet microphones in `prepare`.
 pub const MAX_GAIN: f32 = 20.0;
 
+/// Loudest sample since the last [`take_peak`] (f32 bits; non-negative floats order like u32).
+static PEAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Loudest sample (0..1) since the last call, for the deck's level meter.
+pub fn take_peak() -> f32 {
+	f32::from_bits(PEAK.swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// A peak as a 0..1 meter reading: -55 dBFS (silence) .. -10 dBFS (loud).
+pub fn meter(peak: f32) -> f32 {
+	if peak <= 0.0 {
+		return 0.0;
+	}
+	((20.0 * peak.log10() + 55.0) / 45.0).clamp(0.0, 1.0)
+}
+
 /// Peak and RMS level in dBFS (for the log, so a quiet or wrong mic shows up).
 pub fn levels(samples: &[f32]) -> (f32, f32) {
 	if samples.is_empty() {
@@ -243,10 +259,13 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 				move |data: &[$t], _| {
 					let mut b = buf.lock().unwrap();
 					if b.len() < cap {
+						let start = b.len();
 						b.extend(
 							data.iter()
 								.map(|s| <f32 as cpal::FromSample<$t>>::from_sample_(*s)),
 						);
+						let peak = b[start..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+						PEAK.fetch_max(peak.to_bits(), std::sync::atomic::Ordering::Relaxed);
 					}
 				},
 				|error| log::error!("microphone stream error: {error}"),
@@ -377,6 +396,18 @@ pub fn read_wav_raw(bytes: &[u8]) -> anyhow::Result<(Vec<f32>, u32)> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn meter_scale() {
+		assert_eq!(meter(0.0), 0.0);
+		assert_eq!(meter(1.0), 1.0);
+		assert!((meter(10f32.powf(-32.5 / 20.0)) - 0.5).abs() < 0.01);
+		PEAK.fetch_max(0.25f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+		PEAK.fetch_max(0.5f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+		PEAK.fetch_max(0.1f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+		assert_eq!(take_peak(), 0.5);
+		assert_eq!(take_peak(), 0.0);
+	}
 
 	fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
 		let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();

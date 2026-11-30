@@ -14,6 +14,10 @@ pub enum Shortcut {
 	Model,
 	/// Ctrl+Shift+E: effort menu.
 	Effort,
+	/// Arrow keys and Enter, to move through an open menu (steer knob).
+	Up,
+	Down,
+	Enter,
 }
 
 impl Shortcut {
@@ -26,6 +30,9 @@ impl Shortcut {
 			Shortcut::Mode => (true, true, b'M' as u16),
 			Shortcut::Model => (true, true, b'I' as u16),
 			Shortcut::Effort => (true, true, b'E' as u16),
+			Shortcut::Up => (false, false, 0x26),
+			Shortcut::Down => (false, false, 0x28),
+			Shortcut::Enter => (false, false, 0x0D),
 		}
 	}
 }
@@ -297,6 +304,28 @@ mod imp {
 	pub fn is_muted(which: Endpoint) -> anyhow::Result<bool> {
 		unsafe { Ok(endpoint(which)?.GetMute()?.as_bool()) }
 	}
+
+	#[link(name = "winmm")]
+	unsafe extern "system" {
+		fn PlaySoundW(sound: *const u16, module: isize, flags: u32) -> i32;
+	}
+
+	/// Play the "needs you" chime (async; returns at once).
+	pub fn chime() {
+		use std::sync::LazyLock;
+		static WAV: LazyLock<Vec<u8>> = LazyLock::new(crate::sound::chime_wav);
+		const SND_ASYNC: u32 = 0x1;
+		const SND_NODEFAULT: u32 = 0x2;
+		const SND_MEMORY: u32 = 0x4;
+		// The buffer is static, so it outlives the async playback.
+		unsafe {
+			PlaySoundW(
+				WAV.as_ptr() as *const u16,
+				0,
+				SND_ASYNC | SND_NODEFAULT | SND_MEMORY,
+			);
+		}
+	}
 }
 
 #[cfg(not(windows))]
@@ -321,6 +350,7 @@ mod imp {
 	pub fn is_muted(_: Endpoint) -> anyhow::Result<bool> {
 		anyhow::bail!("mute is only implemented on Windows")
 	}
+	pub fn chime() {}
 }
 
 pub use imp::*;

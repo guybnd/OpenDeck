@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "opendeck-akp03"
-version = "0.11.0"
+version = "0.11.3"
 dependencies = [
  "data-url",
  "futures-lite",
