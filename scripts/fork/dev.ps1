@@ -82,25 +82,22 @@ if ($Port -ne 5199) {
 if ($Restart) {
 	# Only one OpenDeck can run (single-instance plugin) and own the deck. Stop dev builds only: an opendeck.exe
 	# under a cargo target dir (any checkout or worktree). The installed app needs -IncludeInstalled.
-	$all = @(Get-Process -Name 'opendeck*' -ErrorAction SilentlyContinue)
-	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck(-[^\\]*)?\.exe$' })
+	# Exact name: plugin processes (opendeck-akp03-win, opendeck-starterpack) exit with their host.
+	$all = @(Get-Process -Name 'opendeck' -ErrorAction SilentlyContinue)
+	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck\.exe$' })
 	$installed = @($all | Where-Object { $dev -notcontains $_ })
-	foreach ($p in $dev) { Write-Host "Stopping dev OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-	if ($installed) {
-		if ($IncludeInstalled) {
-			foreach ($p in $installed) { Write-Host "Stopping installed OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-		} else {
-			Write-Host "Installed OpenDeck is running ($($installed.Path -join ', ')); the dev build would hand off to it and quit. Quit it or pass -IncludeInstalled." -ForegroundColor Red
-			exit 1
-		}
-	}
 	# Stale Vite dev server left on our port by an earlier run (deno/node only).
-	$listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
-	foreach ($procId in $listeners) {
-		$p = Get-Process -Id $procId -ErrorAction SilentlyContinue
-		if ($p -and $p.Name -match '^(deno|node)$') { Write-Host "Stopping dev server $($p.Name) $procId on port $Port"; Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
-		elseif ($p) { Write-Host "Port $Port is held by $($p.Name) ($procId), not a dev server. Pick another -Port." -ForegroundColor Red; exit 1 }
+	$portProcs = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+	# Check before stopping anything, so a refusal never leaves the dev app dead without a relaunch.
+	$blocker = $portProcs | Where-Object { $_.Name -notmatch '^(deno|node)$' } | Select-Object -First 1
+	if ($blocker) { Write-Host "Port $Port is held by $($blocker.Name) ($($blocker.Id)), not a dev server. Pick another -Port." -ForegroundColor Red; exit 1 }
+	if ($installed -and -not $IncludeInstalled) {
+		Write-Host "Installed OpenDeck is running ($($installed.Path -join ', ')); the dev build would hand off to it and quit. Quit it or pass -IncludeInstalled." -ForegroundColor Red
+		exit 1
 	}
+	foreach ($p in $dev) { Write-Host "Stopping dev OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+	foreach ($p in $installed) { Write-Host "Stopping installed OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+	foreach ($p in $portProcs) { Write-Host "Stopping dev server $($p.Name) $($p.Id) on port $Port"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	Start-Sleep -Milliseconds 500
 
 	# Launch in its own window so it keeps running after the caller (e.g. an agent session) returns.
