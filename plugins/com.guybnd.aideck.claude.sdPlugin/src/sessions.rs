@@ -131,6 +131,7 @@ fn next_state(current: State, event: &HookEvent) -> Option<State> {
 		"UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
 		| "SubagentStart" => Some(State::Working),
 		"Stop" => Some(State::Done),
+		"PermissionRequest" => Some(State::Waiting),
 		"Notification" => match event.notification_type.as_deref() {
 			// Fires a while after Stop; "done" already says Claude is waiting for you.
 			Some("idle_prompt") => {
@@ -188,6 +189,15 @@ mod tests {
 		assert_eq!(state(&s, "a"), State::Done);
 		assert!(s.apply(&ev("SessionEnd", "a"), now));
 		assert!(s.sessions().is_empty());
+	}
+
+	#[test]
+	fn permission_request_waits() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("PreToolUse", "a"), now);
+		assert!(s.apply(&ev("PermissionRequest", "a"), now));
+		assert_eq!(state(&s, "a"), State::Waiting);
 	}
 
 	#[test]

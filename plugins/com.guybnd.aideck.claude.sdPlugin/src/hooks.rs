@@ -20,6 +20,7 @@ pub const EVENTS: &[&str] = &[
 	"UserPromptSubmit",
 	"PreToolUse",
 	"PostToolUse",
+	"PermissionRequest",
 	"Notification",
 	"Stop",
 	"SessionEnd",
@@ -106,6 +107,28 @@ pub fn is_installed(settings: &Value) -> bool {
 					.any(is_ours)
 			})
 	})
+}
+
+/// Some of our hooks are there but not all (installed by an older version).
+pub fn partly_installed(settings: &Value) -> bool {
+	let has_any = settings
+		.get("hooks")
+		.and_then(Value::as_object)
+		.is_some_and(|h| {
+			h.values()
+				.filter_map(Value::as_array)
+				.flatten()
+				.filter_map(|g| g.get("hooks").and_then(Value::as_array))
+				.flatten()
+				.any(is_ours)
+		});
+	has_any && !is_installed(settings)
+}
+
+pub fn partly_installed_at(path: &Path) -> bool {
+	read(path)
+		.map(|(v, _)| partly_installed(&v))
+		.unwrap_or(false)
 }
 
 fn read(path: &Path) -> anyhow::Result<(Value, Option<String>)> {
@@ -246,6 +269,21 @@ mod tests {
 		add(&mut v).unwrap();
 		strip(&mut v);
 		assert_eq!(v, json!({ "model": "opus" }));
+	}
+
+	#[test]
+	fn detects_partial_install_from_older_version() {
+		let mut v: Value = serde_json::from_str(USER).unwrap();
+		assert!(!partly_installed(&v));
+		add(&mut v).unwrap();
+		assert!(!partly_installed(&v));
+		v["hooks"]
+			.as_object_mut()
+			.unwrap()
+			.remove("PermissionRequest");
+		assert!(partly_installed(&v) && !is_installed(&v));
+		add(&mut v).unwrap();
+		assert!(is_installed(&v));
 	}
 
 	#[test]
