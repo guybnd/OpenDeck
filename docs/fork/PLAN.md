@@ -48,6 +48,8 @@ Living doc. Update it when decisions change.
 - **F4 session browser (0.5):** big knob (Browse Sessions) moves a selection through sessions (white frame on its key; session keys scroll to keep it visible); press opens it. **Title Line** keys placed in a row show the selected session's title + state as one line (Guy's idea). Session keys use the desktop app's session title when found.
 - **F6 send text (0.6):** **Send Text** key (or knob press) with a saved message: opens the picked session, waits 400 ms for the composer, types it (new lines = Shift+Enter) and presses Enter unless turned off. No HTTP endpoint for typing on purpose: any local web page could POST to it.
 - **F5 launch keys (0.7):** **Launch Session** key opens `claude://code/new?folder=&q=` (documented route) with a saved folder and prompt. Optional "send right away" presses Enter after 1.5 s (harmless if the route already sent it).
+- **F9 usage key (0.8):** **Usage** key shows 5-hour and weekly % from the desktop app's local `plan-usage-history.json` (newest sample; `t` epoch ms, `fh`/`sd` whole %), with its age ("8d ago"), greyed when older than 6 h. The app only writes it now and then (e.g. when its usage panel opens), and has no reset times locally. Live data (network) stays opt-in for later.
+- **Always bump the plugin Version on any change**, even a manifest-only one: OpenDeck only replaces an installed builtin when the bundled version is higher.
 - Format with the same rustfmt as Guy's PC (`cargo +1.100.1 fmt`): older rustfmt formats differently and fails `-Test`.
 
 #### Push-to-talk (`plugins/com.guybnd.aideck.whisper.sdPlugin`, AIDECK-13)

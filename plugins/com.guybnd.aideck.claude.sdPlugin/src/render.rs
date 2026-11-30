@@ -283,6 +283,39 @@ pub fn launch_key(project: &str, prompt: &str) -> String {
 	key("#052e16", &lines, "new session", "#86efac")
 }
 
+/// F9 usage key: percent used of the 5-hour and weekly windows, and how old the number is.
+pub fn usage_key(usage: Option<&crate::usage::Usage>, age: &str, stale: bool) -> String {
+	let Some(u) = usage else {
+		return key("#18181b", &["Usage".to_owned()], "no data", "#71717a");
+	};
+	let pct = |p: Option<u8>| p.map(|p| format!("{p}%")).unwrap_or_else(|| "–".to_owned());
+	let lines = [
+		format!("5h {}", pct(u.five_hour)),
+		format!("wk {}", pct(u.week)),
+	];
+	let worst = u.five_hour.unwrap_or(0).max(u.week.unwrap_or(0));
+	let background = if stale {
+		"#27272a"
+	} else if worst >= 80 {
+		"#7f1d1d"
+	} else if worst >= 50 {
+		"#78350f"
+	} else {
+		"#14532d"
+	};
+	let sub = if age == "now" {
+		"now".to_owned()
+	} else {
+		format!("{age} ago")
+	};
+	key(
+		background,
+		&lines,
+		&sub,
+		if stale { "#a1a1aa" } else { "#e4e4e7" },
+	)
+}
+
 /// Mute state for speaker/mic keys.
 pub fn audio_key(mic: bool, muted: bool) -> String {
 	let name = if mic { "Mic" } else { "Sound" };
@@ -406,5 +439,19 @@ mod tests {
 		let svg = decode(&launch_key("aideck", "review open PRs"));
 		assert!(svg.contains("aideck") && svg.contains("review") && svg.contains("new session"));
 		assert!(decode(&launch_key("woke-poe-trade", "")).contains("poe-trade"));
+	}
+
+	#[test]
+	fn usage_keys_show_percent_and_age() {
+		let u = crate::usage::Usage {
+			five_hour: None,
+			week: Some(86),
+			at_ms: 0,
+		};
+		let svg = decode(&usage_key(Some(&u), "8d", true));
+		assert!(svg.contains("wk 86%") && svg.contains("5h –") && svg.contains("8d ago"));
+		assert!(svg.contains("#27272a"), "stale is grey");
+		assert!(decode(&usage_key(Some(&u), "now", false)).contains("#7f1d1d"));
+		assert!(decode(&usage_key(None, "", false)).contains("no data"));
 	}
 }
