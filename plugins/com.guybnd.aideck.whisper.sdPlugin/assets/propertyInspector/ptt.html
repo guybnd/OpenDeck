@@ -58,14 +58,14 @@
 					mic.length = 0;
 					mic.add(new Option("Windows default" + (p.defaultMic ? " (" + p.defaultMic + ")" : ""), ""));
 					for (const name of p.mics) mic.add(new Option(name, name));
-					const want = settings.mic ?? "";
+					const want = p.mic ?? ""; // shared by all push-to-talk keys
 					if (want && !p.mics.includes(want)) mic.add(new Option(want + " (not connected)", want));
 					mic.value = want;
 				}
 				const model = document.getElementById("model");
 				if (!model.options.length) {
 					for (const m of p.models) model.add(new Option(m.label, m.id));
-					model.value = settings.model ?? p.model;
+					model.value = p.model; // shared by all push-to-talk keys
 				}
 				const m = p.models.find((x) => x.id === model.value) ?? p.models[0];
 				const status = document.getElementById("status");

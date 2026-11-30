@@ -377,6 +377,7 @@ fn status(settings: &Settings, mics: bool) -> serde_json::Value {
 	let downloads = DOWNLOADS.lock().unwrap();
 	let mut out = json!({
 		"model": model::find(&settings.model).id,
+		"mic": settings.mic,
 		"dir": model::dir().display().to_string(),
 		"models": model::MODELS.iter().map(|m| json!({
 			"id": m.id,
@@ -426,11 +427,84 @@ fn start_download(m: &'static model::Model) {
 	});
 }
 
-/// A key whose model wasn't picked by hand moves to the current default once that's downloaded.
-fn follow_default(settings: &Settings, default_downloaded: bool) -> Option<Settings> {
-	(!settings.picked && settings.model != model::DEFAULT && default_downloaded).then(|| Settings {
-		model: model::DEFAULT.to_owned(),
+/// Model and mic are shared by every push-to-talk key (one model is loaded, one mic is open), kept
+/// in `<model dir>/shared.json`. A key's own `model`/`mic`/`picked` only seed it the first time.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default)]
+struct Shared {
+	model: String,
+	mic: String,
+	picked: bool,
+}
+
+static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
+
+fn shared_path() -> std::path::PathBuf {
+	model::dir().join("shared.json")
+}
+
+/// The shared choice, seeded from `seed` (a key's settings) if none is saved yet. Moves to the
+/// default model when it's downloaded and the model wasn't picked by hand.
+fn shared(seed: &Settings) -> Shared {
+	let mut guard = SHARED.lock().unwrap();
+	let current = guard.get_or_insert_with(|| {
+		std::fs::read(shared_path())
+			.ok()
+			.and_then(|b| serde_json::from_slice(&b).ok())
+			.unwrap_or_else(|| Shared {
+				model: seed.model.clone(),
+				mic: seed.mic.clone(),
+				picked: seed.picked,
+			})
+	});
+	if let Some(moved) = follow_default(current, model::path(model::find(model::DEFAULT)).exists())
+	{
+		log::info!("push-to-talk: moved to default model {}", moved.model);
+		*current = moved;
+		save_shared(current);
+	}
+	current.clone()
+}
+
+fn save_shared(shared: &Shared) {
+	if let Ok(bytes) = serde_json::to_vec_pretty(shared) {
+		let _ = std::fs::create_dir_all(model::dir());
+		if let Err(error) = std::fs::write(shared_path(), bytes) {
+			log::warn!("push-to-talk: can't save shared settings: {error}");
+		}
+	}
+}
+
+/// A key's settings panel changed model/mic: that becomes the shared choice for all keys.
+fn update_shared(from: &Settings) {
+	let next = Shared {
+		model: from.model.clone(),
+		mic: from.mic.clone(),
+		picked: from.picked,
+	};
+	let mut guard = SHARED.lock().unwrap();
+	if guard.as_ref() != Some(&next) {
+		save_shared(&next);
+		*guard = Some(next);
+	}
+}
+
+/// A key's settings with the shared model/mic.
+fn effective(settings: &Settings) -> Settings {
+	let shared = shared(settings);
+	Settings {
+		model: shared.model,
+		mic: shared.mic,
+		picked: shared.picked,
 		..settings.clone()
+	}
+}
+
+/// A choice whose model wasn't picked by hand moves to the current default once that's downloaded.
+fn follow_default(shared: &Shared, default_downloaded: bool) -> Option<Shared> {
+	(!shared.picked && shared.model != model::DEFAULT && default_downloaded).then(|| Shared {
+		model: model::DEFAULT.to_owned(),
+		..shared.clone()
 	})
 }
 
@@ -445,15 +519,7 @@ impl Action for PushToTalk {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		if let Some(updated) =
-			follow_default(settings, model::path(model::find(model::DEFAULT)).exists())
-		{
-			log::info!("push-to-talk: key moved to default model {}", updated.model);
-			let _ = instance.set_settings(&updated).await;
-			show_idle(instance, &updated).await;
-			warm(&updated);
-			return Ok(());
-		}
+		let settings = &effective(settings);
 		show_idle(instance, settings).await;
 		warm(settings);
 		Ok(())
@@ -464,6 +530,9 @@ impl Action for PushToTalk {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
+		// Only the settings panel sends settings: its model/mic become everyone's.
+		update_shared(settings);
+		let settings = &effective(settings);
 		show_idle(instance, settings).await;
 		warm(settings);
 		Ok(())
@@ -474,12 +543,12 @@ impl Action for PushToTalk {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		start(instance, settings).await;
+		start(instance, &effective(settings)).await;
 		Ok(())
 	}
 
 	async fn key_up(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
-		finish(instance, settings).await;
+		finish(instance, &effective(settings)).await;
 		Ok(())
 	}
 
@@ -488,7 +557,7 @@ impl Action for PushToTalk {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		start(instance, settings).await;
+		start(instance, &effective(settings)).await;
 		Ok(())
 	}
 
@@ -497,7 +566,7 @@ impl Action for PushToTalk {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		finish(instance, settings).await;
+		finish(instance, &effective(settings)).await;
 		Ok(())
 	}
 
@@ -521,6 +590,7 @@ impl Action for PushToTalk {
 		settings: &Self::Settings,
 		payload: &serde_json::Value,
 	) -> OpenActionResult<()> {
+		let settings = &effective(settings);
 		let request = payload.get("request").and_then(|v| v.as_str());
 		if request == Some("download") {
 			let id = payload
@@ -684,16 +754,20 @@ mod tests {
 	}
 
 	#[test]
-	fn unpicked_keys_follow_the_default() {
-		let old: Settings = serde_json::from_str(r#"{"model":"base.en","enter":true}"#).unwrap();
+	fn unpicked_choice_follows_the_default() {
+		let old = Shared {
+			model: "base.en".into(),
+			mic: "Mic A".into(),
+			picked: false,
+		};
 		let moved = follow_default(&old, true).unwrap();
 		assert_eq!(moved.model, model::DEFAULT);
-		assert!(moved.enter);
+		assert_eq!(moved.mic, "Mic A");
 		assert!(
 			follow_default(&old, false).is_none(),
 			"default not downloaded yet"
 		);
-		let picked = Settings {
+		let picked = Shared {
 			picked: true,
 			..old.clone()
 		};

@@ -22,6 +22,15 @@ async function works(cmd: string, env: Record<string, string>): Promise<boolean>
 	}
 }
 
+/// `deno task` (how `tauri dev` runs) drops env vars whose names aren't plain identifiers, so
+/// `ProgramFiles(x86)` goes missing and Build Tools' CMake / the Windows SDK aren't found.
+export function withProgramFilesX86(env: Record<string, string>): Record<string, string> {
+	if (!env["ProgramFiles(x86)"] && (env["OS"] === "Windows_NT" || env["ProgramFiles"])) {
+		env["ProgramFiles(x86)"] = env["ProgramFiles"] ? `${env["ProgramFiles"]} (x86)` : "C:\\Program Files (x86)";
+	}
+	return env;
+}
+
 /// CMake on PATH, or the copy Visual Studio (Build Tools) ships.
 export async function findCmake(env: Record<string, string>): Promise<string | undefined> {
 	if (await works("cmake", env)) return "cmake";
@@ -162,7 +171,7 @@ async function machineCudaVars(): Promise<Record<string, string>> {
 
 if (import.meta.main && Deno.args[0] === "--clang-args") {
 	// For dev.ps1, which runs this plugin's cargo steps directly.
-	const env = Deno.env.toObject();
+	const env = withProgramFilesX86(Deno.env.toObject());
 	const libclang = await findLibclang(env);
 	if (libclang) console.log(clangArgs(await windowsIncludes(env, libclang)));
 	Deno.exit(0);
@@ -178,7 +187,7 @@ if (import.meta.main) {
 		if (!(error instanceof Deno.errors.NotFound)) throw error;
 	});
 
-	const env = Deno.env.toObject();
+	const env = withProgramFilesX86(Deno.env.toObject());
 	// Under `cargo clippy` the wrapper leaks into this nested build via env; build with plain rustc.
 	for (const key of ["RUSTC_WORKSPACE_WRAPPER", "CLIPPY_ARGS", "CLIPPY_CONF_DIR"]) delete env[key];
 	const cmake = await findCmake(env);
