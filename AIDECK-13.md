@@ -1,7 +1,7 @@
 ---
 id: AIDECK-13
 title: Push-to-talk on a round button
-status: In Progress
+status: Done
 priority: Medium
 effort: None
 assignee: unassigned
@@ -165,7 +165,27 @@ history:
 
 
       No code changed. Is a fix PR OK?
-swimlane: require-input
+  - type: comment
+    user: Agent
+    comment: >-
+      Merged in https://github.com/guybnd/OpenDeck/pull/18 (97c29d7). With LLVM
+      installed, a clean-environment dev.ps1 -Test passes with whisper steps
+      running (11 tests). Whisper 0.1.1 is bundled with Push to Talk. base.en
+      transcribed SAPI test clips exactly in ~1 s.
+    date: '2026-11-30T08:59:53.863Z'
+    completionComment: true
+    id: c-2026-11-30t08-59-53-863z
+  - type: swimlane_change
+    swimlane: require-input
+    action: cleared
+    user: Agent
+    date: '2026-11-30T08:59:53.863Z'
+  - type: status_change
+    from: In Progress
+    to: Done
+    user: Agent
+    date: '2026-11-30T08:59:53.863Z'
+swimlane: null
 needsAction: null
 ---
 > **TL;DR:** Hold a round button to dictate into the focused window (the Claude desktop app prompt) using **local Whisper**, shipped as an **optional plugin** for the app (not bundled by default).
