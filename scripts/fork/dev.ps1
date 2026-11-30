@@ -21,6 +21,14 @@ if ($missing) {
 	exit 1
 }
 Write-Host "cargo $((cargo --version) -replace '^cargo ','') / $((deno --version)[0])" -ForegroundColor Green
+
+# Locked deps (tauri 2.x) declare rust-version 1.90; bump this if Cargo.lock raises it.
+$minRust = [version]'1.90.0'
+$rust = [version](((rustc --version) -split ' ')[1] -replace '-.*$', '')
+if ($rust -lt $minRust) {
+	Write-Host "Rust $rust is too old (need $minRust+). Run: rustup update stable" -ForegroundColor Red
+	exit 1
+}
 if ($Check) { exit 0 }
 
 if ($Test) {
