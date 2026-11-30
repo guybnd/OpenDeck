@@ -298,10 +298,7 @@ mod tests {
 		update(&msg("listening", ""), true, Some("s2".into()), now);
 		update(&msg("text", "go"), true, None, now);
 		assert_eq!(update(&msg("send", ""), true, None, now), Outcome::SendNow);
-		assert_eq!(
-			take_pending(None),
-			Some(("go".into(), Some("s2".into())))
-		);
+		assert_eq!(take_pending(None), Some(("go".into(), Some("s2".into()))));
 
 		// Empty transcript: taken, nothing pending.
 		update(&msg("listening", ""), true, None, now);

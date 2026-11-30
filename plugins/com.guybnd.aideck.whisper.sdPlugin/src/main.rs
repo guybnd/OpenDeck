@@ -297,7 +297,11 @@ impl Action for SendRedo {
 
 	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		if RECORDING.lock().unwrap().as_deref() == Some(&instance.instance_id) {
-			let settings = LAST_REDO_SETTINGS.lock().unwrap().clone().unwrap_or_default();
+			let settings = LAST_REDO_SETTINGS
+				.lock()
+				.unwrap()
+				.clone()
+				.unwrap_or_default();
 			finish(instance, &settings).await;
 			return Ok(());
 		}
