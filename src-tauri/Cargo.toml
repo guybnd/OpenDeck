@@ -1,6 +1,6 @@
 [package]
 name = "opendeck"
-version = "2.14.3"
+version = "2.14.3-aidock.1" # fork: AI Dock release, keeps upstream major.minor (config compat)
 description = "Use stream controllers"
 authors = ["Aman Khanna (nekename)"]
 license = "GPL-3.0-or-later"
