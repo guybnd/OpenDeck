@@ -95,6 +95,25 @@ pub async fn first_run(device: &str) {
 		log::warn!("couldn't save the AI Dock first-run marker: {error:#}");
 	}
 	log::info!("switched {device} to the AI Dock home page (first run)");
+	tokio::spawn(tell_editor(device.to_owned()));
+}
+
+/// The editor reads a new deck's selected profile and writes it back as soon as the deck is in
+/// DEVICES, which can land after (and undo) the switch above. Send it the same `switch_profile`
+/// event the application watcher uses, now and once more after it has settled.
+async fn tell_editor(device: String) {
+	use tauri::{Emitter, Manager};
+	let emit = || {
+		if let Some(window) = crate::APP_HANDLE.get().and_then(|app| app.get_webview_window("main")) {
+			let _ = window.emit("switch_profile", serde_json::json!({ "device": device, "profile": HOME }));
+		}
+	};
+	emit();
+	tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+	if crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&device).ok().as_deref() != Some(HOME) {
+		log::info!("editor reset {device}'s page; switching it to the AI Dock home page again");
+		emit();
+	}
 }
 
 #[cfg(test)]
