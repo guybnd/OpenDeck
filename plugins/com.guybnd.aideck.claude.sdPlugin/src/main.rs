@@ -1,8 +1,10 @@
 //! AI Dock: Claude Code on the deck. Session status keys fed by Claude Code hooks, a knob to
 //! scroll sessions, speaker/mic knobs, and a key to bring the Claude desktop app forward.
 
+mod deck;
 mod desktop;
 mod hooks;
+mod mcp;
 mod permissions;
 mod render;
 mod server;
@@ -40,6 +42,9 @@ const TITLE_LINE: &str = "com.guybnd.aideck.claude.titleline";
 const SEND_TEXT: &str = "com.guybnd.aideck.claude.sendtext";
 const LAUNCH: &str = "com.guybnd.aideck.claude.launch";
 const USAGE: &str = "com.guybnd.aideck.claude.usage";
+const ANSWER_1: &str = "com.guybnd.aideck.claude.answer1";
+const ANSWER_2: &str = "com.guybnd.aideck.claude.answer2";
+const ANSWER_3: &str = "com.guybnd.aideck.claude.answer3";
 
 /// F5: how long a new session view gets to load before we press Enter on its prompt.
 const NEW_SESSION_DELAY: Duration = Duration::from_millis(1500);
@@ -186,6 +191,25 @@ async fn redraw() {
 			sent.insert(instance.instance_id.clone(), image.clone());
 		}
 	}
+	// F10: Answer keys show the options of Claude's question.
+	let question = match deck::shown(Instant::now()) {
+		Some(deck::Shown::Question { options, .. }) => Some(options),
+		_ => None,
+	};
+	let mut any = false;
+	for (index, uuid) in [ANSWER_1, ANSWER_2, ANSWER_3].into_iter().enumerate() {
+		let option = question.as_ref().map(|o| o.get(index).map(String::as_str));
+		let image = render::answer_key(index, option);
+		for instance in visible_instances(uuid).await {
+			any = true;
+			if sent.get(&instance.instance_id) != Some(&image)
+				&& instance.set_image(Some(image.clone()), None).await.is_ok()
+			{
+				sent.insert(instance.instance_id.clone(), image.clone());
+			}
+		}
+	}
+	deck::ANSWER_KEYS_VISIBLE.store(any, Ordering::Relaxed);
 	redraw_title_line(&sessions, &mut sent).await;
 }
 
@@ -205,12 +229,17 @@ async fn redraw_title_line(sessions: &[sessions::Session], sent: &mut HashMap<St
 			.push(instance);
 	}
 	let session = selected_session(sessions);
-	let (text, colour) = match &session {
-		Some(s) => (
-			format!("{} · {}", s.name(), render::label(s.state)),
-			render::colour(s.state),
-		),
-		None => ("No Claude sessions".to_owned(), "#111113"),
+	// F10: Claude's question or message takes over the line while it's up.
+	let (text, colour) = match deck::shown(Instant::now()) {
+		Some(deck::Shown::Question { text, .. }) => (format!("❓ {text}"), "#b45309"),
+		Some(deck::Shown::Message(text)) => (text, "#5b21b6"),
+		None => match &session {
+			Some(s) => (
+				format!("{} · {}", s.name(), render::label(s.state)),
+				render::colour(s.state),
+			),
+			None => ("No Claude sessions".to_owned(), "#111113"),
+		},
 	};
 	for (_, mut keys) in by_device {
 		keys.sort_by_key(|i| i.coordinates.map(|c| (c.row, c.column)));
@@ -508,6 +537,11 @@ impl Action for SessionAction {
 		let result = match request {
 			"install" => hooks::install(&path).map(Some),
 			"uninstall" => hooks::uninstall(&path).map(Some),
+			"mcp-install" | "mcp-uninstall" => match hooks::user_config_path() {
+				Some(config) if request == "mcp-install" => hooks::install_mcp(&config).map(Some),
+				Some(config) => hooks::uninstall_mcp(&config).map(Some),
+				None => Err(anyhow::anyhow!("Can't find ~/.claude.json")),
+			},
 			_ => Ok(None),
 		};
 		refresh_hooks_installed();
@@ -516,6 +550,8 @@ impl Action for SessionAction {
 			"installed": HOOKS_INSTALLED.load(Ordering::Relaxed),
 			"path": path.display().to_string(),
 			"sessions": STORE.lock().unwrap().sessions().len(),
+			"mcpInstalled": hooks::user_config_path().is_some_and(|p| hooks::mcp_installed_at(&p)),
+			"mcpPath": hooks::user_config_path().map(|p| p.display().to_string()),
 		});
 		match result {
 			Ok(Some(outcome)) => {
@@ -616,12 +652,72 @@ impl Action for TitleLineAction {
 	}
 
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		// A press clears Claude's message first; the next one opens the session.
+		if deck::dismiss() {
+			return Ok(());
+		}
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		match selected_session(&sessions) {
 			Some(s) => open_session(instance, s.id).await,
 			None => focus_claude(instance).await,
 		}
 		Ok(())
+	}
+}
+
+/// F10: answer keys for a question Claude asked through the deck's MCP server.
+struct AnswerAction<const K: u8>;
+
+#[async_trait]
+impl<const K: u8> Action for AnswerAction<K> {
+	const UUID: ActionUuid = match K {
+		0 => ANSWER_1,
+		1 => ANSWER_2,
+		_ => ANSWER_3,
+	};
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		redraw().await;
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		if deck::answer(K as usize) {
+			let _ = instance.show_ok().await;
+		} else {
+			let _ = instance.show_alert().await;
+		}
+		Ok(())
+	}
+}
+
+/// F10: run a tool call from Claude. Blocks for deck_ask (on its own server thread).
+fn run_deck_call(call: mcp::Call) -> Result<String, String> {
+	match call {
+		mcp::Call::Notify { message } => {
+			if message.trim().is_empty() {
+				return Err("message is empty".to_owned());
+			}
+			deck::notify(&message);
+			Ok("Shown on the deck.".to_owned())
+		}
+		mcp::Call::Ask { question, options } => {
+			deck::ask(&question, &options, deck::ASK_WAIT).map(|picked| match picked {
+				Some(option) => format!("The user picked: {option}"),
+				None => "No answer on the deck within 5 minutes.".to_owned(),
+			})
+		}
 	}
 }
 
@@ -951,9 +1047,39 @@ fn cli(args: &[String]) -> Option<i32> {
 	let command = args.get(1)?.as_str();
 	if !matches!(
 		command,
-		"install-hooks" | "uninstall-hooks" | "hooks-status"
+		"install-hooks" | "uninstall-hooks" | "hooks-status" | "install-mcp" | "uninstall-mcp"
 	) {
 		return None;
+	}
+	if let Some(install) = match command {
+		"install-mcp" => Some(true),
+		"uninstall-mcp" => Some(false),
+		_ => None,
+	} {
+		let Some(path) = hooks::user_config_path() else {
+			eprintln!("can't find ~/.claude.json");
+			return Some(1);
+		};
+		let result = if install {
+			hooks::install_mcp(&path)
+		} else {
+			hooks::uninstall_mcp(&path)
+		};
+		return Some(match result {
+			Ok(o) => {
+				println!(
+					"{}: changed: {}, mcp installed: {}",
+					path.display(),
+					o.changed,
+					hooks::mcp_installed_at(&path)
+				);
+				0
+			}
+			Err(error) => {
+				eprintln!("{error:#}");
+				1
+			}
+		});
 	}
 	let Some(path) = hooks::settings_path() else {
 		eprintln!("can't find your home folder");
@@ -1013,8 +1139,8 @@ async fn main() -> OpenActionResult<()> {
 	}
 	refresh_hooks_installed();
 
-	server::spawn(
-		|event| {
+	server::spawn(server::Handlers {
+		on_event: Box::new(|event| {
 			if permissions::releases(&event.hook_event_name) {
 				permissions::release_session(&event.session_id);
 			}
@@ -1029,9 +1155,12 @@ async fn main() -> OpenActionResult<()> {
 			} else {
 				"{}".to_owned()
 			}
-		},
-		|| serde_json::to_string(STORE.lock().unwrap().sessions()).unwrap_or_default(),
-	);
+		}),
+		status: Box::new(|| {
+			serde_json::to_string(STORE.lock().unwrap().sessions()).unwrap_or_default()
+		}),
+		mcp: Box::new(|body| mcp::handle(body, &run_deck_call)),
+	});
 
 	tokio::spawn(async {
 		let mut tick = tokio::time::interval(Duration::from_secs(60));
@@ -1046,6 +1175,7 @@ async fn main() -> OpenActionResult<()> {
 	});
 
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
+	let _ = deck::ON_CHANGE.set(spawn_redraw);
 	register_action(SessionAction).await;
 	register_action(NeedsAction).await;
 	register_action(ShortcutAction::<0>).await;
@@ -1061,6 +1191,9 @@ async fn main() -> OpenActionResult<()> {
 	register_action(SendTextAction).await;
 	register_action(LaunchAction).await;
 	register_action(UsageAction).await;
+	register_action(AnswerAction::<0>).await;
+	register_action(AnswerAction::<1>).await;
+	register_action(AnswerAction::<2>).await;
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;

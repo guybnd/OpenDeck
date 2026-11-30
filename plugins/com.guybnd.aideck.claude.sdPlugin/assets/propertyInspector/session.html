@@ -50,6 +50,11 @@
 				}
 				document.getElementById("path").textContent = p.path ?? "";
 				document.getElementById("backup").textContent = p.backup ? "Backup: " + p.backup : "";
+				const mcp = document.getElementById("mcp");
+				mcp.className = p.mcpInstalled ? "note ok" : "note warn";
+				mcp.textContent = p.mcpInstalled
+					? "Deck MCP server registered in " + (p.mcpPath ?? "~/.claude.json") + ". New sessions get deck_notify and deck_ask."
+					: "Deck MCP server not registered: Claude can't message the deck yet.";
 			}
 		</script>
 	</head>
@@ -64,6 +69,15 @@
 		<p id="status" class="note">Connecting…</p>
 		<p class="note">Edits <code id="path"></code>. Only adds AI Dock's own entries; everything else stays. A backup is saved next to it on every change. New Claude Code sessions pick it up; restart running ones.</p>
 		<p id="backup" class="note"></p>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Deck MCP</div>
+			<div class="sdpi-item-value">
+				<button onclick="send('mcp-install')">Install</button>
+				<button onclick="send('mcp-uninstall')">Remove</button>
+			</div>
+		</div>
+		<p id="mcp" class="note"></p>
+		<p class="note">Lets Claude show a message on the deck (deck_notify) or ask you a short question you answer with Answer keys (deck_ask). Adds one "aideck" entry to mcpServers in ~/.claude.json, with a backup. Best done while no Claude session is busy, since Claude rewrites that file too.</p>
 		<p class="note">Put several Session keys on the deck: they fill in reading order, oldest session first. Use a Scroll Sessions knob when you have more sessions than keys.</p>
 	</body>
 </html>
