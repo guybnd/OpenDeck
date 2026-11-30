@@ -349,12 +349,15 @@ impl Action for PushToTalk {
 }
 
 /// Self-test CLI: `aideck-whisper.exe download [model]` and
-/// `aideck-whisper.exe transcribe-wav <file.wav> [model] [--legacy] [--beam] [--words "a, b"]`
-/// (`--legacy`: the original greedy, no-prompt, no-cleanup, unfiltered-resample setup, for
-/// before/after comparisons; `--beam`: beam search 5 instead of greedy). Returns None when not a CLI call.
+/// `aideck-whisper.exe transcribe-wav <file.wav> [model] [--legacy] [--beam] [--raw] [--vocab]
+/// [--words "a, b"]` (`--legacy`: the original greedy, no-prompt, no-cleanup, unfiltered-resample
+/// setup; `--beam`: beam search 5; `--raw`: skip audio::prepare; `--vocab`: old coding-words
+/// prompt). Returns None when not a CLI call.
 fn cli(args: &[String]) -> Option<i32> {
 	let legacy = args.iter().any(|a| a == "--legacy");
 	let beam = args.iter().any(|a| a == "--beam");
+	let raw = args.iter().any(|a| a == "--raw");
+	let vocab = args.iter().any(|a| a == "--vocab");
 	let words = args
 		.iter()
 		.position(|a| a == "--words")
@@ -369,7 +372,7 @@ fn cli(args: &[String]) -> Option<i32> {
 				skip = false;
 			} else if a == "--words" {
 				skip = true;
-			} else if a != "--legacy" && a != "--beam" {
+			} else if !["--legacy", "--beam", "--raw", "--vocab"].contains(&a.as_str()) {
 				out.push(a.clone());
 			}
 		}
@@ -406,13 +409,22 @@ fn cli(args: &[String]) -> Option<i32> {
 					transcribe::Tuning::legacy(),
 				)
 			} else {
-				(
-					audio::resample(&mono, rate, audio::WHISPER_RATE),
+				(audio::resample(&mono, rate, audio::WHISPER_RATE), {
+					let base = transcribe::Tuning::with_words(&words);
 					transcribe::Tuning {
 						beam,
-						..transcribe::Tuning::with_words(&words)
-					},
-				)
+						prepare: !raw,
+						prompt: if vocab {
+							Some(format!(
+								"{} {}",
+								transcribe::VOCAB,
+								base.prompt.clone().unwrap_or_default()
+							))
+						} else {
+							base.prompt
+						},
+					}
+				})
 			};
 			let started = std::time::Instant::now();
 			let text = transcribe::transcribe(model, &samples, &tuning)?;
