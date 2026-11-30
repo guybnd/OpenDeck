@@ -11,6 +11,19 @@ powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # fmt, cl
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop any dev OpenDeck, relaunch this checkout hidden, output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log
 ```
 
+### Releases (`release.ps1`)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\fork\release.ps1   # full -Test, then build; add -SkipTest to build only
+```
+
+- Output in `src-tauri\target\aidock-release\<version>\`: `AI-Dock_<version>_x64-setup.exe` (NSIS, per-user install, bundles the N3/akp03, Claude and starter pack plugins), `AI-Dock-Push-to-Talk_<ver>.streamDeckPlugin` (optional, install via Plugins > Install from file) and `SHA256SUMS.txt`.
+- Push-to-talk stays out of the installer (`AIDECK_SKIP_WHISPER=1` for its build.ts): the CUDA build is ~800 MB, and PLAN says it's optional. Built for this PC's GPU (`CUDAARCHS=native`); `OPENDECK_WHISPER_CPU=1` gives a CPU build.
+- `scripts\fork\tauri.release.json` overrides the bundle: product name "AI Dock" (installs to `%LOCALAPPDATA%\AI Dock`, separate from an upstream OpenDeck install), NSIS only. Same identifier, so it shares `%APPDATA%\opendeck` with dev and upstream.
+- Version = `src-tauri\Cargo.toml`, as `<upstream version>-aidock.<n>` (also bump the `opendeck` entry in `Cargo.lock`). Keep upstream's major.minor: the app refuses to start on a config written by a newer major.minor.
+- Publish: tag `v<version>` on `main`, `gh release create v<version> -R guybnd/OpenDeck --prerelease <files>`. Never on upstream.
+- Doesn't touch the running dev app. Only one OpenDeck runs at a time: quit the dev app before starting the installed one.
+
 ### Worktrees (one per task)
 
 Parallel tasks each get their own worktree **inside** the checkout, so sessions started in `E:\Git\aideck` keep its permission allow rules (`.claude\settings.local.json`, not committed) while they work there:

@@ -179,6 +179,12 @@ if (import.meta.main) {
 	});
 
 	const env = Deno.env.toObject();
+	// Release installers leave push-to-talk out: it ships as its own optional plugin file
+	// (scripts/fork/release.ps1), since the GPU build alone is ~800 MB.
+	if (env["AIDECK_SKIP_WHISPER"]) {
+		console.warn("aideck-whisper: AIDECK_SKIP_WHISPER set, not bundling the push-to-talk plugin.");
+		Deno.exit(0);
+	}
 	// Under `cargo clippy` the wrapper leaks into this nested build via env; build with plain rustc.
 	for (const key of ["RUSTC_WORKSPACE_WRAPPER", "CLIPPY_ARGS", "CLIPPY_CONF_DIR"]) delete env[key];
 	const cmake = await findCmake(env);

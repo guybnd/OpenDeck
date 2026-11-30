@@ -99,3 +99,8 @@ Design + Guy's picks: https://claude.ai/artifact/3eUrj1N4sWX8WLdCi3zxhW (layout 
 - Network off by default (`src-tauri/src/fork/lockdown.rs`): update check, statistics, and the remote plugin catalogue (new `remotecatalogue` setting gates catalogue, plugin update checks, Elgato archive and Tacto). Existing configs get this once (`fork_lockdown` version); opt-ins after that stick.
 - Update check (if turned on) asks `guybnd/OpenDeck` releases, not upstream.
 - Deps: `package.json` pinned to exact versions, `deno.lock` / `Cargo.lock`s committed, `--locked` / `--frozen` everywhere locally. `Cargo.toml` keeps upstream ranges to keep merges clean; the lockfile is the pin.
+
+## Releases
+
+- First pre-release **v2.14.3-aidock.1** (2026-12-01), built locally with `scripts\fork\release.ps1` (see DEV.md): NSIS installer "AI Dock" with the N3, Claude and starter pack plugins; push-to-talk as a separate optional `.streamDeckPlugin`. Published as a GitHub pre-release on guybnd/OpenDeck only.
+- CI for releases (start from `.github/workflows/publish.yml`) is the next step now that a versioned release exists; not set up yet.

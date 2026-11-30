@@ -3533,7 +3533,7 @@ dependencies = [
 
 [[package]]
 name = "opendeck"
-version = "2.14.3"
+version = "2.14.3-aidock.1"
 dependencies = [
  "active-win-pos-rs",
  "anyhow",
