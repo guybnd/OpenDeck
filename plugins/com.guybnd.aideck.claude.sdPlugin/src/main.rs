@@ -70,7 +70,7 @@ fn slot_of(keys: &[Arc<Instance>], instance_id: &str) -> Option<usize> {
 
 fn clamp_offset(sessions: usize, keys: usize) {
 	let max = sessions.saturating_sub(keys.max(1));
-	let _ = OFFSET.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |o| Some(o.min(max)));
+	OFFSET.fetch_min(max, Ordering::Relaxed);
 }
 
 async fn redraw() {
