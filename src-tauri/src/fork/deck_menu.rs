@@ -72,13 +72,13 @@ async fn ensure(device_id: &str) -> anyhow::Result<()> {
 			children: None,
 		})
 	};
-	let key_count = (device.rows as usize * device.columns as usize).min(profile.keys.len());
-	for position in 0..key_count {
+	let key_count = device.rows as usize * device.columns as usize;
+	for (position, slot) in profile.keys.iter_mut().enumerate().take(key_count) {
 		let action = find(key_action(position as u8, device.rows, device.columns))?;
-		profile.keys[position] = Some(instance(action, "Keypad", position as u8)?);
+		*slot = Some(instance(action, "Keypad", position as u8)?);
 	}
-	for position in 0..profile.sliders.len() {
-		profile.sliders[position] = Some(instance(find(KNOB)?, "Encoder", position as u8)?);
+	for (position, slot) in profile.sliders.iter_mut().enumerate() {
+		*slot = Some(instance(find(KNOB)?, "Encoder", position as u8)?);
 	}
 	store.save()?;
 	log::info!("built the AI Dock menu profile for {device_id}");
