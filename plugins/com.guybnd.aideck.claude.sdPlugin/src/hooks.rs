@@ -183,17 +183,21 @@ fn write(path: &Path, original: Option<&str>, value: &Value) -> anyhow::Result<O
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
+	let name = path
+		.file_name()
+		.map(|n| n.to_string_lossy().into_owned())
+		.unwrap_or_else(|| "settings.json".to_owned());
 	let mut backup = None;
 	if let Some(original) = original {
 		let stamp = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
 			.map(|d| d.as_secs())
 			.unwrap_or(0);
-		let b = path.with_file_name(format!("settings.json.aideck-{stamp}.bak"));
+		let b = path.with_file_name(format!("{name}.aideck-{stamp}.bak"));
 		std::fs::write(&b, original).with_context(|| format!("backing up to {}", b.display()))?;
 		backup = Some(b);
 	}
-	let tmp = path.with_file_name("settings.json.aideck-tmp");
+	let tmp = path.with_file_name(format!("{name}.aideck-tmp"));
 	std::fs::write(&tmp, &text)?;
 	std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
 	Ok(backup)
@@ -233,6 +237,89 @@ pub fn uninstall(path: &Path) -> anyhow::Result<Outcome> {
 
 pub fn installed_at(path: &Path) -> bool {
 	read(path).map(|(v, _)| is_installed(&v)).unwrap_or(false)
+}
+
+// F10: register the deck's MCP server for all of the user's Claude Code sessions.
+
+/// `~/.claude.json` (user-scope MCP servers), or `$CLAUDE_CONFIG_DIR/.claude.json` if set.
+pub fn user_config_path() -> Option<PathBuf> {
+	if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+		return Some(PathBuf::from(dir).join(".claude.json"));
+	}
+	settings_path()?
+		.parent()?
+		.parent()
+		.map(|home| home.join(".claude.json"))
+}
+
+pub const MCP_NAME: &str = "aideck";
+
+fn is_our_mcp(entry: &Value) -> bool {
+	entry.get("url").and_then(Value::as_str) == Some(crate::mcp::URL)
+}
+
+pub fn mcp_installed(config: &Value) -> bool {
+	config
+		.pointer(&format!("/mcpServers/{MCP_NAME}"))
+		.is_some_and(is_our_mcp)
+}
+
+pub fn add_mcp(config: &mut Value) -> anyhow::Result<()> {
+	let Some(root) = config.as_object_mut() else {
+		bail!(".claude.json is not a JSON object");
+	};
+	let servers = root
+		.entry("mcpServers")
+		.or_insert_with(|| Value::Object(Map::new()));
+	let Some(servers) = servers.as_object_mut() else {
+		bail!("\"mcpServers\" in .claude.json is not an object");
+	};
+	if servers.get(MCP_NAME).is_some_and(|e| !is_our_mcp(e)) {
+		bail!("an MCP server named \"{MCP_NAME}\" already exists and isn't ours; not touching it");
+	}
+	servers.insert(
+		MCP_NAME.to_owned(),
+		json!({ "type": "http", "url": crate::mcp::URL }),
+	);
+	Ok(())
+}
+
+pub fn strip_mcp(config: &mut Value) {
+	if let Some(servers) = config.get_mut("mcpServers").and_then(Value::as_object_mut)
+		&& servers.get(MCP_NAME).is_some_and(is_our_mcp)
+	{
+		servers.remove(MCP_NAME);
+	}
+}
+
+pub fn install_mcp(path: &Path) -> anyhow::Result<Outcome> {
+	let (mut value, original) = read(path)?;
+	add_mcp(&mut value)?;
+	let backup = write(path, original.as_deref(), &value)?;
+	Ok(Outcome {
+		changed: backup.is_some() || original.is_none(),
+		backup,
+	})
+}
+
+pub fn uninstall_mcp(path: &Path) -> anyhow::Result<Outcome> {
+	let (mut value, original) = read(path)?;
+	if original.is_none() {
+		return Ok(Outcome {
+			changed: false,
+			backup: None,
+		});
+	}
+	strip_mcp(&mut value);
+	let backup = write(path, original.as_deref(), &value)?;
+	Ok(Outcome {
+		changed: backup.is_some(),
+		backup,
+	})
+}
+
+pub fn mcp_installed_at(path: &Path) -> bool {
+	read(path).map(|(v, _)| mcp_installed(&v)).unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -375,6 +462,44 @@ mod tests {
 		let out = uninstall(&dir.join("settings.json")).unwrap();
 		assert!(!out.changed);
 		assert!(!dir.join("settings.json").exists());
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn mcp_entry_round_trip_keeps_the_rest() {
+		let dir = tmpdir("mcp");
+		let path = dir.join(".claude.json");
+		let original = r#"{
+  "numStartups": 12,
+  "mcpServers": {
+    "other": { "type": "stdio", "command": "x" }
+  },
+  "projects": {}
+}"#;
+		std::fs::write(&path, original).unwrap();
+		assert!(!mcp_installed_at(&path));
+		let out = install_mcp(&path).unwrap();
+		assert!(out.changed && out.backup.is_some());
+		assert!(mcp_installed_at(&path));
+		let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+		assert_eq!(v["mcpServers"]["other"]["command"], "x");
+		assert_eq!(v["numStartups"], 12);
+		let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+		assert_eq!(
+			keys,
+			["numStartups", "mcpServers", "projects"],
+			"order kept"
+		);
+		assert!(!install_mcp(&path).unwrap().changed, "idempotent");
+		uninstall_mcp(&path).unwrap();
+		assert!(!mcp_installed_at(&path));
+		let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+		assert!(v["mcpServers"]["other"].is_object());
+
+		let mut theirs = json!({ "mcpServers": { "aideck": { "command": "mine" } } });
+		assert!(add_mcp(&mut theirs).is_err(), "someone else's aideck entry");
+		strip_mcp(&mut theirs);
+		assert!(theirs["mcpServers"]["aideck"].is_object());
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

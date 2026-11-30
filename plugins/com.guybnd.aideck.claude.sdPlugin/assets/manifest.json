@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.8.0",
+	"Version": "0.9.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -314,6 +314,51 @@
 			"SupportedInMultiActions": false,
 			"Tooltip": "Plan usage (5-hour and weekly %) as the Claude app last saw it, and how old that is. Press to open the app; opening its usage panel refreshes the number.",
 			"UUID": "com.guybnd.aideck.claude.usage"
+		},
+		{
+			"Icon": "icons/answer",
+			"Name": "Answer 1",
+			"States": [
+				{
+					"Image": "icons/answer"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Shows option 1 when Claude asks you something through the deck (deck_ask). Press to answer.",
+			"UUID": "com.guybnd.aideck.claude.answer1"
+		},
+		{
+			"Icon": "icons/answer",
+			"Name": "Answer 2",
+			"States": [
+				{
+					"Image": "icons/answer"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Shows option 2 when Claude asks you something through the deck (deck_ask). Press to answer.",
+			"UUID": "com.guybnd.aideck.claude.answer2"
+		},
+		{
+			"Icon": "icons/answer",
+			"Name": "Answer 3",
+			"States": [
+				{
+					"Image": "icons/answer"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Shows option 3 when Claude asks you something through the deck (deck_ask). Press to answer.",
+			"UUID": "com.guybnd.aideck.claude.answer3"
 		}
 	]
 }

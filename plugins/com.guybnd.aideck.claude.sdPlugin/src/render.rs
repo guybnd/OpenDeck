@@ -316,6 +316,24 @@ pub fn usage_key(usage: Option<&crate::usage::Usage>, age: &str, stale: bool) ->
 	)
 }
 
+/// F10 answer key: option `index` of Claude's question. `None` = no question;
+/// `Some(None)` = the question has fewer options.
+pub fn answer_key(index: usize, option: Option<Option<&str>>) -> String {
+	let n = format!("{}", index + 1);
+	match option {
+		Some(Some(text)) => {
+			let mut lines = text_lines(text, 9);
+			if lines.len() > 2 {
+				lines.truncate(2);
+				lines[1] = shorten(&format!("{}…", lines[1]), 9);
+			}
+			key("#b45309", &lines, &format!("answer {n}"), "#fef3c7")
+		}
+		Some(None) => key("#18181b", &[], "", "#000"),
+		None => key("#18181b", &[n], "no question", "#71717a"),
+	}
+}
+
 /// Mute state for speaker/mic keys.
 pub fn audio_key(mic: bool, muted: bool) -> String {
 	let name = if mic { "Mic" } else { "Sound" };
@@ -453,5 +471,13 @@ mod tests {
 		assert!(svg.contains("#27272a"), "stale is grey");
 		assert!(decode(&usage_key(Some(&u), "now", false)).contains("#7f1d1d"));
 		assert!(decode(&usage_key(None, "", false)).contains("no data"));
+	}
+
+	#[test]
+	fn answer_keys_show_options() {
+		let svg = decode(&answer_key(0, Some(Some("Yes, merge it now"))));
+		assert!(svg.contains("Yes,") && svg.contains("answer 1"));
+		assert!(decode(&answer_key(2, None)).contains("no question"));
+		assert!(!decode(&answer_key(2, Some(None))).contains("answer"));
 	}
 }

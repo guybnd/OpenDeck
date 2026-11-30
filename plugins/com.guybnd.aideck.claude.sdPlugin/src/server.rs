@@ -1,4 +1,6 @@
-//! Local HTTP endpoint for Claude Code `http` hooks. Bound to 127.0.0.1 only.
+//! Local HTTP endpoint for Claude Code `http` hooks and the deck's MCP server (F10).
+//! Bound to 127.0.0.1 only, and refuses anything a browser sends (an `Origin` header), so a web
+//! page can't drive it.
 
 use std::io::Read as _;
 use std::time::Duration;
@@ -10,39 +12,55 @@ const MAX_BODY: u64 = 1024 * 1024;
 pub enum Reply {
 	/// Hook accepted; body is the hook's JSON output (`{}` = no decision, Claude carries on).
 	Ok(String),
-	/// Debug view: JSON body.
+	/// JSON body (status view, MCP replies).
 	Json(String),
+	/// MCP notification taken; no body.
+	Accepted,
 	NotFound,
 	BadRequest,
+	MethodNotAllowed,
+	/// Came from a browser page.
+	Forbidden,
+}
+
+type McpHandler = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+pub struct Handlers {
+	pub on_event: Box<dyn Fn(HookEvent) -> String + Send + Sync>,
+	pub status: Box<dyn Fn() -> String + Send + Sync>,
+	pub mcp: McpHandler,
 }
 
 /// Route one request. Split out from the socket loop so it can be tested.
-pub fn route(
-	method: &str,
-	url: &str,
-	body: &[u8],
-	on_event: &dyn Fn(HookEvent) -> String,
-	status: &dyn Fn() -> String,
-) -> Reply {
+pub fn route(method: &str, url: &str, origin: Option<&str>, body: &[u8], h: &Handlers) -> Reply {
+	if origin.is_some() {
+		return Reply::Forbidden;
+	}
 	let path = url.split('?').next().unwrap_or("");
 	match (method, path) {
 		("POST", crate::hooks::HOOK_PATH) => match serde_json::from_slice::<HookEvent>(body) {
-			Ok(event) => Reply::Ok(on_event(event)),
+			Ok(event) => Reply::Ok((h.on_event)(event)),
 			Err(error) => {
 				log::warn!("bad hook payload: {error}");
 				Reply::BadRequest
 			}
 		},
-		("GET", "/claude/status") => Reply::Json(status()),
+		("GET", "/claude/status") => Reply::Json((h.status)()),
+		("POST", crate::mcp::PATH) => match std::str::from_utf8(body) {
+			Ok(text) => match (h.mcp)(text) {
+				Some(reply) => Reply::Json(reply),
+				None => Reply::Accepted,
+			},
+			Err(_) => Reply::BadRequest,
+		},
+		// No server-to-client stream or sessions to end.
+		(_, crate::mcp::PATH) => Reply::MethodNotAllowed,
 		_ => Reply::NotFound,
 	}
 }
 
 /// Serve forever on a background thread. Retries the bind if the port is busy.
-pub fn spawn(
-	on_event: impl Fn(HookEvent) -> String + Send + Sync + 'static,
-	status: impl Fn() -> String + Send + Sync + 'static,
-) {
+pub fn spawn(handlers: Handlers) {
 	std::thread::spawn(move || {
 		let addr = format!("127.0.0.1:{}", crate::hooks::PORT);
 		let server = loop {
@@ -55,32 +73,39 @@ pub fn spawn(
 			}
 		};
 		log::info!("listening for Claude Code hooks on {addr}");
-		let handlers = std::sync::Arc::new((on_event, status));
+		let handlers = std::sync::Arc::new(handlers);
 		for mut request in server.incoming_requests() {
-			// One thread per request: a held PermissionRequest must not block other hooks.
+			// One thread per request: a held prompt or question must not block other hooks.
 			let handlers = handlers.clone();
 			std::thread::spawn(move || {
 				let json =
 					tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+				let origin = request
+					.headers()
+					.iter()
+					.find(|h| h.field.equiv("Origin"))
+					.map(|h| h.value.as_str().to_owned());
 				let mut body = Vec::new();
 				let _ = request.as_reader().take(MAX_BODY).read_to_end(&mut body);
 				let reply = route(
 					request.method().as_str(),
 					request.url(),
+					origin.as_deref(),
 					&body,
-					&handlers.0,
-					&handlers.1,
+					&handlers,
 				);
+				let text = |s: &str, code: u16| {
+					tiny_http::Response::from_string(s.to_owned()).with_status_code(code)
+				};
 				let response = match reply {
 					Reply::Ok(s) | Reply::Json(s) => {
 						tiny_http::Response::from_string(s).with_header(json)
 					}
-					Reply::NotFound => {
-						tiny_http::Response::from_string("not found").with_status_code(404)
-					}
-					Reply::BadRequest => {
-						tiny_http::Response::from_string("bad request").with_status_code(400)
-					}
+					Reply::Accepted => text("", 202),
+					Reply::NotFound => text("not found", 404),
+					Reply::BadRequest => text("bad request", 400),
+					Reply::MethodNotAllowed => text("method not allowed", 405),
+					Reply::Forbidden => text("forbidden", 403),
 				};
 				let _ = request.respond(response);
 			});
@@ -91,33 +116,59 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use std::cell::RefCell;
+	use std::sync::{Arc, Mutex};
 
 	#[test]
-	fn routes_hook_posts() {
-		let got = RefCell::new(Vec::new());
-		let on = |e: HookEvent| {
-			got.borrow_mut().push(e.hook_event_name);
-			"{}".to_owned()
+	fn routes_hooks_status_and_mcp() {
+		let got = Arc::new(Mutex::new(Vec::new()));
+		let seen = got.clone();
+		let h = Handlers {
+			on_event: Box::new(move |e: HookEvent| {
+				seen.lock().unwrap().push(e.hook_event_name);
+				"{}".to_owned()
+			}),
+			status: Box::new(|| "[]".to_owned()),
+			mcp: Box::new(|body: &str| body.contains("\"id\"").then(|| "{}".to_owned())),
 		};
-		let st = || "[]".to_owned();
 		let body = br#"{"hook_event_name":"Stop","session_id":"s","cwd":"/x"}"#;
 		assert!(matches!(
-			route("POST", "/claude/hook", body, &on, &st),
+			route("POST", "/claude/hook", None, body, &h),
 			Reply::Ok(_)
 		));
 		assert!(matches!(
-			route("POST", "/claude/hook", b"nope", &on, &st),
+			route("POST", "/claude/hook", None, b"nope", &h),
 			Reply::BadRequest
 		));
 		assert!(matches!(
-			route("GET", "/claude/hook", body, &on, &st),
+			route("GET", "/claude/hook", None, body, &h),
 			Reply::NotFound
 		));
 		assert!(matches!(
-			route("GET", "/claude/status", b"", &on, &st),
+			route("GET", "/claude/status", None, b"", &h),
 			Reply::Json(_)
 		));
-		assert_eq!(*got.borrow(), ["Stop"]);
+		assert!(matches!(
+			route("POST", "/mcp", None, br#"{"id":1}"#, &h),
+			Reply::Json(_)
+		));
+		assert!(matches!(
+			route("POST", "/mcp", None, br#"{"method":"x"}"#, &h),
+			Reply::Accepted
+		));
+		assert!(matches!(
+			route("GET", "/mcp", None, b"", &h),
+			Reply::MethodNotAllowed
+		));
+		assert!(matches!(
+			route(
+				"POST",
+				"/claude/hook",
+				Some("https://evil.example"),
+				body,
+				&h
+			),
+			Reply::Forbidden
+		));
+		assert_eq!(*got.lock().unwrap(), ["Stop"]);
 	}
 }
