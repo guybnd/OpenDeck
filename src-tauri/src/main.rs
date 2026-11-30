@@ -87,11 +87,15 @@ async fn main() {
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
 			frontend::instances::trigger_virtual_press,
-			// fork: knob slots, Mission Control feed
+			// fork: knob slots, Mission Control feed, tray companion
 			fork::knob::set_knob_slot,
 			fork::feed::fork_feed,
 			fork::feed::fork_feed_act,
 			fork::feed::fork_usage,
+			fork::companion::fork_companion_get,
+			fork::companion::fork_companion_set,
+			fork::companion::fork_popup_hide,
+			fork::companion::fork_show_main,
 			frontend::profiles::get_profiles,
 			frontend::profiles::get_selected_profile,
 			frontend::profiles::set_selected_profile,
@@ -115,6 +119,7 @@ async fn main() {
 		])
 		.setup(|app| {
 			APP_HANDLE.set(app.handle().clone()).unwrap();
+			fork::companion::spawn(app.handle().clone()); // fork: approval popup watcher
 
 			#[cfg(windows)]
 			if !std::env::args().any(|v| v == "--hide") {
@@ -239,14 +244,16 @@ If you have already donated, thank you so much for your support!"#,
 				.icon(app.default_window_icon().unwrap().clone())
 				.show_menu_on_left_click(false)
 				.on_tray_icon_event(move |icon, event| {
-					if let TrayIconEvent::Click { button, button_state, .. } = event {
-						if button != MouseButton::Left || button_state != MouseButtonState::Down {
+					// fork: left click opens the tray panel (fork/companion.rs); double click shows the main window.
+					if let TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } = event {
+						let _ = show_window(icon.app_handle());
+						return;
+					}
+					if let TrayIconEvent::Click { button, button_state, rect, .. } = event {
+						if button != MouseButton::Left || button_state != MouseButtonState::Up {
 							return;
 						}
-
-						let app_handle = icon.app_handle();
-						let window = app_handle.get_webview_window("main").unwrap();
-						let _ = if window.is_visible().unwrap_or(false) { hide_window(app_handle) } else { show_window(app_handle) };
+						fork::companion::toggle_panel(icon.app_handle(), rect);
 					}
 				})
 				.on_menu_event(move |app, event| {
@@ -381,6 +388,7 @@ If you have already donated, thank you so much for your support!"#,
 		.plugin(tauri_plugin_dialog::init())
 		.plugin(tauri_plugin_deep_link::init())
 		.on_window_event(|window, event| {
+			fork::companion::on_window_event(window, event); // fork
 			if window.label() != "main" {
 				return;
 			}

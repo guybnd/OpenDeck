@@ -6,6 +6,15 @@
 	import { FORK_ACCENT, FORK_NAME } from "$lib/fork/brand";
 	import { mainTab } from "$lib/fork/mainTab";
 
+	import { listen } from "@tauri-apps/api/event";
+	import { onDestroy } from "svelte";
+
+	// The tray panel's "Open AI Dock" / "Edit deck…" pick the tab.
+	const unlisten = listen<string>("fork://tab", ({ payload }) => {
+		if (payload == "sessions" || payload == "deck") $mainTab = payload;
+	});
+	onDestroy(() => unlisten.then((f) => f()));
+
 	const TABS: [MainTab, string][] = [
 		["sessions", "Sessions"],
 		["deck", "Deck"],
