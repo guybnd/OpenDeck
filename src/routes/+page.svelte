@@ -16,6 +16,7 @@
 	import PropertyInspectorView from "../components/PropertyInspectorView.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
 	import ForkBadge from "../components/fork/ForkBadge.svelte"; // fork: AI Dock branding
+	import KnobSlots from "../components/fork/KnobSlots.svelte"; // fork: three-slot knobs
 
 	let devices: { [id: string]: DeviceInfo } = {};
 	let selectedDevice: string;
@@ -55,6 +56,10 @@
 					<DeviceView bind:device bind:profile={selectedProfiles[id]} bind:selectedDevice />
 				{/if}
 			{/each}
+
+			{#if selectedProfiles[selectedDevice] && !$inspectedParentAction}
+				<KnobSlots bind:profile={selectedProfiles[selectedDevice]} device={devices[selectedDevice]} /><!-- fork -->
+			{/if}
 
 			{#if selectedProfiles[selectedDevice]}
 				<PropertyInspectorView bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} />

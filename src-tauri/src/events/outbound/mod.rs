@@ -20,7 +20,8 @@ struct Coordinates {
 
 #[derive(Serialize)]
 #[allow(non_snake_case)]
-struct GenericInstancePayload {
+pub(crate) struct GenericInstancePayload {
+	// fork: pub(crate) for fork::knob
 	settings: serde_json::Value,
 	coordinates: Coordinates,
 	controller: String,
@@ -29,7 +30,7 @@ struct GenericInstancePayload {
 }
 
 impl GenericInstancePayload {
-	fn new(instance: &crate::shared::ActionInstance) -> Self {
+	pub(crate) fn new(instance: &crate::shared::ActionInstance) -> Self {
 		let coordinates = match &instance.context.controller[..] {
 			"Encoder" => Coordinates {
 				row: 0,
@@ -54,7 +55,7 @@ impl GenericInstancePayload {
 	}
 }
 
-async fn send_to_plugin(plugin: &str, data: &impl Serialize) -> Result<(), anyhow::Error> {
+pub(crate) async fn send_to_plugin(plugin: &str, data: &impl Serialize) -> Result<(), anyhow::Error> {
 	let message = tokio_tungstenite::tungstenite::Message::Text(serde_json::to_string(data)?.into());
 	let mut sockets = super::PLUGIN_SOCKETS.lock().await;
 

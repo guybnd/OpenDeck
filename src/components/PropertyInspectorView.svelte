@@ -165,7 +165,8 @@
 	$: instances = profile.keys
 		.filter(nonNull)
 		.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[])
-		.concat(profile.sliders.filter(nonNull))
+		// fork: knob slot children need property inspectors too
+		.concat(profile.sliders.filter(nonNull).reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[]))
 		.concat(profile.infobars.filter(nonNull));
 
 	listen("plugin_reloaded", ({ payload }: { payload: string }) => {

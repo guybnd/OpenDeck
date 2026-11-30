@@ -20,6 +20,10 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 	let slot = get_slot_mut(&context, &mut locks).await?;
 
 	if let Some(parent) = slot {
+		// fork: knob children go through fork::knob::set_knob_slot, which knows the slot
+		if parent.action.uuid == crate::fork::knob::KNOB_UUID {
+			return Ok(None);
+		}
 		let Some(children) = &mut parent.children else { return Ok(None) };
 		let index = match children.last() {
 			None => 1,
@@ -58,7 +62,8 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			states: action.states.clone(),
 			current_state: 0,
 			settings: serde_json::Value::Object(serde_json::Map::new()),
-			children: if matches!(action.uuid.as_str(), "opendeck.multiaction" | "opendeck.toggleaction") {
+			children: if crate::fork::knob::is_parent(&action.uuid) {
+				// fork: was multi/toggle only
 				Some(vec![])
 			} else {
 				None
@@ -183,6 +188,7 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 				children.remove(index);
+				crate::fork::knob::on_child_removed(&instance.action.uuid, &mut instance.settings, index); // fork
 
 				if instance.action.uuid == "opendeck.multiaction"
 					&& let Some(settings) = instance.settings.as_object_mut()
