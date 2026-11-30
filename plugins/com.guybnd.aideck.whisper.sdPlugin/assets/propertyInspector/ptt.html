@@ -24,6 +24,7 @@
 				enter.checked = !!settings.enter;
 				const words = document.getElementById("words");
 				words.value = settings.words ?? "";
+				const mic = document.getElementById("mic");
 
 				ask = (request) => websocket.send(JSON.stringify({
 					event: "sendToPlugin",
@@ -32,13 +33,13 @@
 					payload: { request, model: model.value },
 				}));
 				save = () => {
-					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked };
+					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value };
 					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
 					ask("status");
 				};
 				websocket.onopen = () => {
 					websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inPropertyInspectorUUID }));
-					ask("status");
+					ask("mics");
 					setInterval(() => ask("status"), 1000);
 				};
 				websocket.onmessage = (msg) => {
@@ -48,6 +49,15 @@
 			}
 
 			function render(p) {
+				const mic = document.getElementById("mic");
+				if (p.mics) {
+					mic.length = 0;
+					mic.add(new Option("Windows default" + (p.defaultMic ? " (" + p.defaultMic + ")" : ""), ""));
+					for (const name of p.mics) mic.add(new Option(name, name));
+					const want = settings.mic ?? "";
+					if (want && !p.mics.includes(want)) mic.add(new Option(want + " (not connected)", want));
+					mic.value = want;
+				}
 				const model = document.getElementById("model");
 				if (!model.options.length) {
 					for (const m of p.models) model.add(new Option(m.label, m.id));
@@ -82,6 +92,10 @@
 			<div class="sdpi-item-label">Model</div>
 			<!-- Picking a model by hand stops the key following the default. -->
 			<select id="model" class="sdpi-item-value" onchange="settings.picked = true; save()"></select>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Mic</div>
+			<select id="mic" class="sdpi-item-value" onchange="save()"></select>
 		</div>
 		<div class="sdpi-item">
 			<div class="sdpi-item-label">Then</div>
