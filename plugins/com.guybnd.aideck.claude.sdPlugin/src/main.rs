@@ -1,6 +1,7 @@
 //! AI Dock: Claude Code on the deck. Session status keys fed by Claude Code hooks, a knob to
 //! scroll sessions, speaker/mic knobs, and a key to bring the Claude desktop app forward.
 
+mod desktop;
 mod hooks;
 mod render;
 mod server;
@@ -117,6 +118,24 @@ async fn focus_claude(instance: &Instance) {
 	}
 }
 
+/// Open this exact session in the Claude desktop app if it knows it, else just bring the app forward.
+async fn open_session(instance: &Instance, cli_id: String) {
+	let local = tokio::task::spawn_blocking(move || desktop::desktop_session(&cli_id))
+		.await
+		.ok()
+		.flatten();
+	match local {
+		Some(local) => {
+			if let Err(error) = open_url(desktop::continue_url(&local)).await {
+				log::warn!("open_url failed: {error}");
+			}
+			// The link only switches the app's view; still raise the window.
+			let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+		}
+		None => focus_claude(instance).await,
+	}
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct NoSettings {}
 
@@ -158,8 +177,7 @@ impl Action for SessionAction {
 			if STORE.lock().unwrap().acknowledge(&id) {
 				redraw().await;
 			}
-			// TODO(AIDECK-11): open this exact session once the desktop app exposes a way to.
-			focus_claude(instance).await;
+			open_session(instance, id).await;
 		} else if !HOOKS_INSTALLED.load(Ordering::Relaxed) {
 			let _ = instance.show_alert().await;
 		}
@@ -391,6 +409,13 @@ async fn main() -> OpenActionResult<()> {
 		}
 	}
 	let _ = RUNTIME.set(tokio::runtime::Handle::current());
+	// Hooks from an older plugin version (missing newer events): bring them up to date.
+	if let Some(path) = hooks::settings_path()
+		&& hooks::partly_installed_at(&path)
+		&& let Err(error) = hooks::install(&path)
+	{
+		log::warn!("updating hooks failed: {error:#}");
+	}
 	refresh_hooks_installed();
 
 	server::spawn(

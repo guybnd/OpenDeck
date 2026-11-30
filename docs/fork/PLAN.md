@@ -37,11 +37,18 @@ Living doc. Update it when decisions change.
 - Hook installer: adds/removes hooks in `%USERPROFILE%\.claude\settings.json` safely (backup first).
 
 #### Claude plugin v1 as built (`plugins/com.guybnd.aideck.claude.sdPlugin`, Rust, builtin)
-- Plugin listens on `127.0.0.1:47392`. Claude Code `http` hooks (UserPromptSubmit, Pre/PostToolUse, Notification, Stop, SessionEnd) POST to `/claude/hook`; `GET /claude/status` dumps sessions for debugging. SessionStart is skipped (command hooks only); a session appears on its first prompt.
+- Plugin listens on `127.0.0.1:47392`. Claude Code `http` hooks (UserPromptSubmit, Pre/PostToolUse, PermissionRequest, Notification, Stop, SessionEnd) POST to `/claude/hook`; `GET /claude/status` dumps sessions for debugging. SessionStart is skipped (command hooks only); a session appears on its first prompt.
 - Hook installer: Install/Remove buttons on the Session key's settings. Only touches entries whose URL starts with `http://127.0.0.1:47392/claude/`, keeps key order, backs up to `settings.json.aideck-<unix>.bak`, atomic replace, refuses invalid JSON.
 - Actions: **Claude Session** (key; fills in reading order, oldest session first; press = acknowledge "done" + focus app), **Scroll Sessions** (knob), **Open Claude**, **Speaker Volume**, **Microphone** (knob turn = level, press = mute; on a key press = mute toggle with state image).
-- Focus = biggest visible `claude.exe` window (Win32). The desktop app has no documented deep link to a Code session, so v1 just brings the app forward.
+- Session key press opens that exact session: hook `session_id` (CLI uuid) is matched to the desktop app's `local_<id>` via `cliSessionId` in `%LOCALAPPDATA%\Claude-Data\<pkg>\claude-code-sessions\**\local_*.json`, then `claude://code/continue?session=local_<id>` (undocumented route in the app's router). Fallback: focus the biggest visible `claude.exe` window (Win32).
+- Plugin version bumps are required for changes to reach installs (builtins only upgrade when newer). Older hook installs missing new events are upgraded on plugin start.
 - Sessions with no hook event for 12 h are dropped.
+
+#### Push-to-talk (`plugins/com.guybnd.aideck.whisper.sdPlugin`, AIDECK-13)
+- **Push to Talk** action (key or knob press): hold = record default mic (cpal), release = local whisper.cpp (`whisper-rs`) transcribes, text is typed into the focused window (SendInput unicode). Optional "press Enter after".
+- Models: base.en (default), small.en, base (multilingual). Downloaded only on an explicit Download press, from huggingface.co/ggerganov/whisper.cpp, checked against SHA-1s pinned from whisper.cpp's models/README.md, stored in `%LOCALAPPDATA%\aideck\whisper`. No network otherwise.
+- Build needs CMake (VS Build Tools' copy is found automatically); without it the plugin is skipped, not the app build. `WHISPER_DONT_GENERATE_BINDINGS=1` = no libclang.
+- Self-test CLI: `aideck-whisper.exe download [model]`, `aideck-whisper.exe transcribe-wav <file.wav> [model]`.
 
 ### Phase 3: later
 - Approve/deny permission prompts from the deck.

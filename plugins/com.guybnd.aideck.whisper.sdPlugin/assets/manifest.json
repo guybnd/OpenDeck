@@ -1,0 +1,36 @@
+{
+	"Name": "AI Dock: Push to Talk",
+	"Description": "Hold a key to talk, release to type it into the focused window. Speech-to-text runs locally (Whisper).",
+	"Author": "guybnd",
+	"Version": "0.1.0",
+	"CodePaths": {
+		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-whisper.exe",
+		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-whisper",
+		"aarch64-apple-darwin": "aarch64-apple-darwin/bin/aideck-whisper",
+		"x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/aideck-whisper",
+		"aarch64-unknown-linux-gnu": "aarch64-unknown-linux-gnu/bin/aideck-whisper"
+	},
+	"CodePathWin": "x86_64-pc-windows-msvc/bin/aideck-whisper.exe",
+	"CodePathMac": "x86_64-apple-darwin/bin/aideck-whisper",
+	"CodePathLin": "x86_64-unknown-linux-gnu/bin/aideck-whisper",
+	"Icon": "icons/plugin",
+	"Category": "Claude Code",
+	"CategoryIcon": "icons/plugin",
+	"OS": [
+		{ "Platform": "windows", "MinimumVersion": "10" },
+		{ "Platform": "mac", "MinimumVersion": "10.11" },
+		{ "Platform": "linux" }
+	],
+	"Actions": [
+		{
+			"Icon": "icons/ptt",
+			"Name": "Push to Talk",
+			"States": [{ "Image": "icons/ptt" }],
+			"Controllers": ["Keypad", "Encoder"],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Hold to talk, release to type what you said into the focused window (local Whisper)",
+			"UUID": "com.guybnd.aideck.whisper.ptt",
+			"PropertyInspectorPath": "propertyInspector/ptt.html"
+		}
+	]
+}

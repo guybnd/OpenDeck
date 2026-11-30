@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<link rel="stylesheet" href="sdpi.css" />
+		<style>
+			.note { font-size: 12px; opacity: 0.8; margin: 6px 0; line-height: 1.4; }
+			.ok { color: #22c55e; }
+			.warn { color: #f59e0b; }
+			.err { color: #ef4444; }
+			button { padding: 4px 10px; }
+			code { font-size: 11px; word-break: break-all; }
+		</style>
+		<script>
+			let ask = () => {};
+			let save = () => {};
+			let settings = {};
+
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+				const websocket = new WebSocket("ws://127.0.0.1:" + inPort);
+				inActionInfo = JSON.parse(inActionInfo);
+				settings = inActionInfo.payload.settings ?? {};
+				const model = document.getElementById("model");
+				const enter = document.getElementById("enter");
+				enter.checked = !!settings.enter;
+
+				ask = (request) => websocket.send(JSON.stringify({
+					event: "sendToPlugin",
+					action: inActionInfo.action,
+					context: inActionInfo.context,
+					payload: { request, model: model.value },
+				}));
+				save = () => {
+					settings = { model: model.value, enter: enter.checked };
+					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
+					ask("status");
+				};
+				websocket.onopen = () => {
+					websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inPropertyInspectorUUID }));
+					ask("status");
+					setInterval(() => ask("status"), 1000);
+				};
+				websocket.onmessage = (msg) => {
+					const data = JSON.parse(msg.data);
+					if (data.event === "sendToPropertyInspector") render(data.payload);
+				};
+			}
+
+			function render(p) {
+				const model = document.getElementById("model");
+				if (!model.options.length) {
+					for (const m of p.models) model.add(new Option(m.label, m.id));
+					model.value = settings.model ?? p.model;
+				}
+				const m = p.models.find((x) => x.id === model.value) ?? p.models[0];
+				const status = document.getElementById("status");
+				const button = document.getElementById("download");
+				const d = m.download;
+				button.style.display = m.present ? "none" : "";
+				button.disabled = !!(d && d.running);
+				if (m.present) {
+					status.className = "note ok";
+					status.textContent = "Model ready. Hold the key, talk, release.";
+				} else if (d && d.running) {
+					const pct = d.total ? Math.floor((100 * d.done) / d.total) + "%" : Math.floor(d.done / 1048576) + " MB";
+					status.className = "note";
+					status.textContent = "Downloading… " + pct;
+				} else if (d && d.error) {
+					status.className = "note err";
+					status.textContent = d.error;
+				} else {
+					status.className = "note warn";
+					status.textContent = "Model not downloaded yet (" + m.mb + " MB, one time).";
+				}
+				document.getElementById("dir").textContent = p.dir;
+			}
+		</script>
+	</head>
+	<body>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Model</div>
+			<select id="model" class="sdpi-item-value" onchange="save()"></select>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Then</div>
+			<label class="sdpi-item-value"><input type="checkbox" id="enter" onchange="save()" /> press Enter (send right away)</label>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label"></div>
+			<button id="download" class="sdpi-item-value" onclick="ask('download')">Download model</button>
+		</div>
+		<p id="status" class="note">Connecting…</p>
+		<p class="note">Speech never leaves this PC. The model downloads once from Hugging Face (whisper.cpp's official files) only when you press Download, and is checked against a pinned hash. Saved in <code id="dir"></code>.</p>
+		<p class="note">Text is typed into whichever window has focus, e.g. the Claude prompt box.</p>
+	</body>
+</html>
