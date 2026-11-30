@@ -3,7 +3,7 @@ id: AIDECK-31
 title: >-
   Push-to-talk accuracy: low-pass, cleanup, beam search, coding prompt, turbo
   model
-status: Backlog
+status: Done
 priority: Medium
 effort: None
 assignee: unassigned
@@ -62,6 +62,18 @@ history:
     date: '2026-11-30T11:24:55.236Z'
     selfAttested: true
     id: c-2026-11-30t11-24-55-236z
+  - type: comment
+    user: Agent
+    comment: 'Shipped in whisper 0.2-0.6 (PRs #23, #27); see AIDECK-60.'
+    date: '2026-11-30T14:54:31.296Z'
+    completionComment: true
+    id: c-2026-11-30t14-54-31-296z
+  - type: status_change
+    from: Backlog
+    to: Done
+    user: Agent
+    date: '2026-11-30T14:54:31.296Z'
+needsAction: null
 ---
 > **TL;DR:** Whisper 0.2 makes push-to-talk hear coding words better. Merged in https://github.com/guybnd/OpenDeck/pull/20 (e331a96); small.en becomes the default in whisper 0.2.1.
 
