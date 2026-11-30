@@ -68,7 +68,8 @@ pub const VOCAB: &str = "Claude, Claude Code, OpenDeck, AI Dock, GitHub, PR, pul
 /// before/after comparisons from the CLI.
 #[derive(Clone, Debug)]
 pub struct Tuning {
-	/// Beam search (5) instead of greedy.
+	/// Beam search (5) instead of greedy. Off by default: on Guy's PC it doubled small.en's
+	/// time (7.8 s vs 4.4 s for 6.7 s of speech) for the same words.
 	pub beam: bool,
 	/// Clean up the audio first (audio::prepare).
 	pub prepare: bool,
@@ -79,7 +80,7 @@ pub struct Tuning {
 impl Tuning {
 	pub fn with_words(words: &str) -> Self {
 		Self {
-			beam: true,
+			beam: false,
 			prepare: true,
 			prompt: Some(initial_prompt(words)),
 		}
