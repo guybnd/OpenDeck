@@ -9,6 +9,18 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub const WHISPER_RATE: u32 = 16_000;
 /// Hard cap so a stuck key can't eat memory: 5 minutes of device audio.
 const MAX_SECONDS: usize = 300;
+/// Gain cap for quiet microphones in `prepare`.
+pub const MAX_GAIN: f32 = 20.0;
+
+/// Peak and RMS level in dBFS (for the log, so a quiet or wrong mic shows up).
+pub fn levels(samples: &[f32]) -> (f32, f32) {
+	if samples.is_empty() {
+		return (f32::NEG_INFINITY, f32::NEG_INFINITY);
+	}
+	let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+	let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+	(20.0 * peak.log10(), 20.0 * rms.log10())
+}
 
 /// Average interleaved channels into mono.
 pub fn to_mono(interleaved: &[f32], channels: usize) -> Vec<f32> {
@@ -117,7 +129,8 @@ pub fn prepare(samples: &[f32]) -> Vec<f32> {
 	let end = ((last + 1 + margin) * FRAME).min(centred.len());
 	let speech = &centred[start..end];
 	let peak = speech.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-	let gain = (0.9 / peak).clamp(1.0, 10.0);
+	// Up to 26 dB: Guy's mic peaks around -26 dBFS.
+	let gain = (0.9 / peak).clamp(1.0, MAX_GAIN);
 	speech.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect()
 }
 
@@ -166,7 +179,8 @@ fn keep_recording(mono: &[f32], rate: u32) {
 }
 
 enum Command {
-	Start(mpsc::Sender<anyhow::Result<()>>),
+	/// Microphone name ("" = the Windows default input).
+	Start(String, mpsc::Sender<anyhow::Result<()>>),
 	Stop(mpsc::Sender<Vec<f32>>),
 }
 
@@ -181,11 +195,38 @@ struct Active {
 	channels: usize,
 }
 
-fn open() -> anyhow::Result<Active> {
+fn device_name(device: &cpal::Device) -> String {
+	device
+		.description()
+		.map(|d| d.name().to_owned())
+		.unwrap_or_else(|_| "?".to_owned())
+}
+
+/// Input device names, plus the name of the current default (for the settings panel).
+pub fn microphones() -> (Vec<String>, Option<String>) {
 	let host = cpal::default_host();
-	let device = host
-		.default_input_device()
-		.ok_or_else(|| anyhow::anyhow!("no microphone found"))?;
+	let names = host
+		.input_devices()
+		.map(|d| d.map(|d| device_name(&d)).collect())
+		.unwrap_or_default();
+	(names, host.default_input_device().map(|d| device_name(&d)))
+}
+
+/// The named microphone, else the default one (a missing named mic falls back, with a warning).
+fn pick(host: &cpal::Host, mic: &str) -> anyhow::Result<cpal::Device> {
+	if !mic.is_empty() {
+		if let Some(device) = host.input_devices()?.find(|d| device_name(d) == mic) {
+			return Ok(device);
+		}
+		log::warn!("push-to-talk: microphone {mic:?} not found, using the default");
+	}
+	host.default_input_device()
+		.ok_or_else(|| anyhow::anyhow!("no microphone found"))
+}
+
+fn open(mic: &str) -> anyhow::Result<Active> {
+	let host = cpal::default_host();
+	let device = pick(&host, mic)?;
 	let supported = device.default_input_config()?;
 	let format = supported.sample_format();
 	let config = supported.config();
@@ -221,6 +262,10 @@ fn open() -> anyhow::Result<Active> {
 		other => anyhow::bail!("unsupported microphone sample format {other:?}"),
 	};
 	stream.play()?;
+	log::info!(
+		"push-to-talk: recording from {:?} at {rate} Hz, {channels} ch, {format:?}",
+		device_name(&device)
+	);
 	Ok(Active {
 		_stream: stream,
 		buffer,
@@ -236,9 +281,9 @@ impl Recorder {
 			let mut active: Option<Active> = None;
 			for command in rx {
 				match command {
-					Command::Start(reply) => {
+					Command::Start(mic, reply) => {
 						active = None;
-						let result = open().map(|a| active = Some(a));
+						let result = open(&mic).map(|a| active = Some(a));
 						let _ = reply.send(result);
 					}
 					Command::Stop(reply) => {
@@ -250,6 +295,11 @@ impl Recorder {
 								drop(a);
 								let raw = std::mem::take(&mut *buffer.lock().unwrap());
 								let mono = to_mono(&raw, channels);
+								let (peak, rms) = levels(&mono);
+								log::info!(
+									"push-to-talk: {:.2}s, peak {peak:.1} dBFS, rms {rms:.1} dBFS",
+									mono.len() as f32 / rate as f32
+								);
 								keep_recording(&mono, rate);
 								resample(&mono, rate, WHISPER_RATE)
 							}
@@ -263,9 +313,9 @@ impl Recorder {
 		Self { tx }
 	}
 
-	pub fn start(&self) -> anyhow::Result<()> {
+	pub fn start(&self, mic: &str) -> anyhow::Result<()> {
 		let (tx, rx) = mpsc::channel();
-		self.tx.send(Command::Start(tx))?;
+		self.tx.send(Command::Start(mic.to_owned(), tx))?;
 		rx.recv()?
 	}
 
@@ -417,6 +467,27 @@ mod tests {
 		);
 		assert!(prepare(&[]).is_empty());
 		assert_eq!(prepare(&[0.0; 10]), [0.0; 10]);
+	}
+
+	#[test]
+	fn quiet_mic_is_boosted_to_a_healthy_level() {
+		// Guy's mic: peaks around -26 dBFS (0.05); tone() peaks at 0.5.
+		let x: Vec<f32> = tone(300.0, WHISPER_RATE, 1.0)
+			.iter()
+			.map(|s| s * 0.1)
+			.collect();
+		let out = prepare(&x);
+		let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+		assert!((peak - 0.9).abs() < 0.02, "boosted: {peak}");
+	}
+
+	#[test]
+	fn levels_in_dbfs() {
+		let (peak, rms) = levels(&tone(300.0, WHISPER_RATE, 1.0));
+		// tone() is a half-scale sine: peak -6 dB, rms -9 dB.
+		assert!((peak + 6.0).abs() < 0.1, "peak: {peak}");
+		assert!((rms + 9.0).abs() < 0.2, "rms: {rms}");
+		assert_eq!(levels(&[]).0, f32::NEG_INFINITY);
 	}
 
 	#[test]

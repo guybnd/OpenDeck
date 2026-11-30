@@ -16,6 +16,9 @@ use serde_json::json;
 
 const PTT: &str = "com.guybnd.aideck.whisper.ptt";
 
+/// Extra recording after the key is released.
+const TAIL: std::time::Duration = std::time::Duration::from_millis(300);
+
 static RECORDER: OnceLock<audio::Recorder> = OnceLock::new();
 /// Instance currently recording, if any (one microphone, one recording).
 static RECORDING: Mutex<Option<String>> = Mutex::new(None);
@@ -41,6 +44,8 @@ struct Settings {
 	/// The user chose the model in the settings panel. Until then, keys follow the default
 	/// (so a better default reaches existing keys without setup).
 	picked: bool,
+	/// Microphone name; empty = the Windows default input.
+	mic: String,
 }
 
 impl Default for Settings {
@@ -50,6 +55,7 @@ impl Default for Settings {
 			enter: false,
 			words: String::new(),
 			picked: false,
+			mic: String::new(),
 		}
 	}
 }
@@ -120,7 +126,8 @@ async fn start(instance: &Instance, settings: &Settings) {
 		show(instance, Look::NoModel).await;
 		return;
 	}
-	match tokio::task::spawn_blocking(|| recorder().start()).await {
+	let mic = settings.mic.clone();
+	match tokio::task::spawn_blocking(move || recorder().start(&mic)).await {
 		Ok(Ok(())) => {
 			*RECORDING.lock().unwrap() = Some(instance.instance_id.clone());
 			show(instance, Look::Recording).await;
@@ -154,6 +161,8 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	let enter = settings.enter;
 	let tuning = transcribe::Tuning::with_words(&settings.words);
 	let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+		// Keep listening briefly after release: the last word often ends right at key-up.
+		std::thread::sleep(TAIL);
 		let samples = recorder().stop();
 		let text = transcribe::transcribe(m, &samples, &tuning)?;
 		if !text.is_empty() {
@@ -173,9 +182,10 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	show_idle(instance, settings).await;
 }
 
-fn status(settings: &Settings) -> serde_json::Value {
+/// `mics`: also list the microphones (asked once when the panel opens, not on every poll).
+fn status(settings: &Settings, mics: bool) -> serde_json::Value {
 	let downloads = DOWNLOADS.lock().unwrap();
-	json!({
+	let mut out = json!({
 		"model": model::find(&settings.model).id,
 		"dir": model::dir().display().to_string(),
 		"models": model::MODELS.iter().map(|m| json!({
@@ -185,7 +195,13 @@ fn status(settings: &Settings) -> serde_json::Value {
 			"present": model::path(m).exists(),
 			"download": downloads.get(m.id),
 		})).collect::<Vec<_>>(),
-	})
+	});
+	if mics {
+		let (names, default) = audio::microphones();
+		out["mics"] = json!(names);
+		out["defaultMic"] = json!(default);
+	}
+	out
 }
 
 fn start_download(m: &'static model::Model) {
@@ -312,7 +328,8 @@ impl Action for PushToTalk {
 		settings: &Self::Settings,
 		payload: &serde_json::Value,
 	) -> OpenActionResult<()> {
-		if payload.get("request").and_then(|v| v.as_str()) == Some("download") {
+		let request = payload.get("request").and_then(|v| v.as_str());
+		if request == Some("download") {
 			let id = payload
 				.get("model")
 				.and_then(|v| v.as_str())
@@ -320,16 +337,24 @@ impl Action for PushToTalk {
 			start_download(model::find(id));
 		}
 		show_idle(instance, settings).await;
-		instance.send_to_property_inspector(status(settings)).await
+		let mics = request == Some("mics");
+		let status = tokio::task::spawn_blocking({
+			let settings = settings.clone();
+			move || status(&settings, mics)
+		})
+		.await
+		.unwrap_or_default();
+		instance.send_to_property_inspector(status).await
 	}
 }
 
 /// Self-test CLI: `aideck-whisper.exe download [model]` and
-/// `aideck-whisper.exe transcribe-wav <file.wav> [model] [--legacy] [--words "a, b"]`
+/// `aideck-whisper.exe transcribe-wav <file.wav> [model] [--legacy] [--beam] [--words "a, b"]`
 /// (`--legacy`: the original greedy, no-prompt, no-cleanup, unfiltered-resample setup, for
-/// before/after comparisons). Returns None when not a CLI call.
+/// before/after comparisons; `--beam`: beam search 5 instead of greedy). Returns None when not a CLI call.
 fn cli(args: &[String]) -> Option<i32> {
 	let legacy = args.iter().any(|a| a == "--legacy");
+	let beam = args.iter().any(|a| a == "--beam");
 	let words = args
 		.iter()
 		.position(|a| a == "--words")
@@ -344,7 +369,7 @@ fn cli(args: &[String]) -> Option<i32> {
 				skip = false;
 			} else if a == "--words" {
 				skip = true;
-			} else if a != "--legacy" {
+			} else if a != "--legacy" && a != "--beam" {
 				out.push(a.clone());
 			}
 		}
@@ -383,7 +408,10 @@ fn cli(args: &[String]) -> Option<i32> {
 			} else {
 				(
 					audio::resample(&mono, rate, audio::WHISPER_RATE),
-					transcribe::Tuning::with_words(&words),
+					transcribe::Tuning {
+						beam,
+						..transcribe::Tuning::with_words(&words)
+					},
 				)
 			};
 			let started = std::time::Instant::now();

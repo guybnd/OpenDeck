@@ -111,6 +111,16 @@ export function clangArgs(dirs: string[]): string {
 	return dirs.map((d) => `"-I${d.replaceAll("\\", "/").replace(/\/+$/, "")}"`).join(" ");
 }
 
+/// Cargo target dir for the nested build. On Windows, whisper.cpp's CMake try-compile paths
+/// under `<checkout>\.worktrees\<task>\plugins\…\target\<triple>\…` pass MAX_PATH (MSBuild's
+/// FileTracker ignores LongPathsEnabled), so build in a short per-checkout folder instead.
+export async function targetDir(cwd: string, windows: boolean, localAppData?: string): Promise<string> {
+	if (!windows || !localAppData) return "target";
+	const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(cwd.toLowerCase()));
+	const hash = Array.from(new Uint8Array(digest).slice(0, 4), (b) => b.toString(16).padStart(2, "0")).join("");
+	return `${localAppData}\\aideck\\t\\${hash}`;
+}
+
 if (import.meta.main && Deno.args[0] === "--clang-args") {
 	// For dev.ps1, which runs this plugin's cargo steps directly.
 	const env = Deno.env.toObject();
@@ -156,11 +166,12 @@ if (import.meta.main) {
 	}
 	if (cmake !== "cmake") env["PATH"] = `${cmake};${env["PATH"] ?? env["Path"] ?? ""}`;
 
-	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", "target"];
+	const targetPath = await targetDir(Deno.cwd(), target.includes("windows"), env["LOCALAPPDATA"]);
+	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", targetPath];
 	if (!(await new Deno.Command("cargo", { args, env, clearEnv: true }).spawn().status).success) Deno.exit(1);
 
 	await copyDir("assets", outDir);
 	const exe = target.includes("windows") ? "aideck-whisper.exe" : "aideck-whisper";
 	await Deno.mkdir(`${outDir}/${target}/bin`, { recursive: true });
-	await Deno.copyFile(`target/${target}/release/${exe}`, `${outDir}/${target}/bin/${exe}`);
+	await Deno.copyFile(`${targetPath}/${target}/release/${exe}`, `${outDir}/${target}/bin/${exe}`);
 }
