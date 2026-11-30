@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.6.0",
+	"Version": "0.7.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -282,6 +282,23 @@
 			"SupportedInMultiActions": true,
 			"Tooltip": "Types a saved message into the picked session (big knob) and sends it.",
 			"UUID": "com.guybnd.aideck.claude.sendtext"
+		},
+		{
+			"Icon": "icons/launch",
+			"Name": "New Session",
+			"States": [
+				{
+					"Image": "icons/launch"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"PropertyInspectorPath": "propertyInspector/launch.html",
+			"SupportedInMultiActions": true,
+			"Tooltip": "Starts a new Claude Code session in a saved folder, optionally with a prompt.",
+			"UUID": "com.guybnd.aideck.claude.launch"
 		}
 	]
 }

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<link rel="stylesheet" href="sdpi.css" />
+		<style>
+			.note { font-size: 12px; opacity: 0.8; margin: 6px 0; line-height: 1.4; }
+			input[type="text"], textarea { width: 100%; box-sizing: border-box; font: inherit; }
+			textarea { min-height: 60px; }
+		</style>
+		<script>
+			let save = () => {};
+
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+				const websocket = new WebSocket("ws://127.0.0.1:" + inPort);
+				inActionInfo = JSON.parse(inActionInfo);
+				const settings = inActionInfo.payload?.settings ?? {};
+				const folder = document.getElementById("folder");
+				const prompt = document.getElementById("prompt");
+				const send = document.getElementById("send");
+				folder.value = settings.folder ?? "";
+				prompt.value = settings.prompt ?? "";
+				send.checked = settings.send ?? false;
+				save = () => {
+					websocket.send(JSON.stringify({
+						event: "setSettings",
+						context: inActionInfo.context,
+						payload: { folder: folder.value, prompt: prompt.value, send: send.checked },
+					}));
+				};
+				websocket.onopen = () => {
+					websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inPropertyInspectorUUID }));
+				};
+			}
+		</script>
+	</head>
+	<body>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Folder</div>
+			<div class="sdpi-item-value">
+				<input type="text" id="folder" oninput="save()" placeholder="E:\Git\aideck" />
+			</div>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Prompt</div>
+			<div class="sdpi-item-value">
+				<textarea id="prompt" oninput="save()" placeholder="optional, e.g. review open PRs"></textarea>
+			</div>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Send</div>
+			<div class="sdpi-item-value">
+				<label><input type="checkbox" id="send" onchange="save()" /> Send the prompt right away</label>
+			</div>
+		</div>
+		<p class="note">Opens a new Claude Code session in the Claude app, in this folder, with the prompt filled in. Leave Send off to check the prompt before sending.</p>
+	</body>
+</html>

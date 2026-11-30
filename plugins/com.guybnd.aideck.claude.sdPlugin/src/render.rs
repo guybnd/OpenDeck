@@ -272,6 +272,17 @@ pub fn send_key(text: &str, enter: bool) -> String {
 	)
 }
 
+/// F5 launch key: the project, and the start of the prompt if there is one.
+pub fn launch_key(project: &str, prompt: &str) -> String {
+	let mut lines = wrap(project);
+	if !prompt.trim().is_empty() {
+		lines.truncate(1);
+		let first = text_lines(prompt, 9).into_iter().next().unwrap_or_default();
+		lines.push(shorten(&first, 9));
+	}
+	key("#052e16", &lines, "new session", "#86efac")
+}
+
 /// Mute state for speaker/mic keys.
 pub fn audio_key(mic: bool, muted: bool) -> String {
 	let name = if mic { "Mic" } else { "Sound" };
@@ -388,5 +399,12 @@ mod tests {
 		assert!(svg.contains("…"), "long text is cut");
 		assert!(decode(&send_key("lgtm", false)).contains("type"));
 		assert!(decode(&send_key("  ", true)).contains("set text"));
+	}
+
+	#[test]
+	fn launch_keys_show_project_and_prompt() {
+		let svg = decode(&launch_key("aideck", "review open PRs"));
+		assert!(svg.contains("aideck") && svg.contains("review") && svg.contains("new session"));
+		assert!(decode(&launch_key("woke-poe-trade", "")).contains("poe-trade"));
 	}
 }

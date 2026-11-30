@@ -100,6 +100,36 @@ pub fn continue_url(local_id: &str) -> String {
 	format!("claude://code/continue?session={safe}")
 }
 
+/// Percent-encode a query value (like JS `encodeURIComponent`).
+fn encode(value: &str) -> String {
+	let mut out = String::new();
+	for b in value.bytes() {
+		match b {
+			b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+				out.push(b as char)
+			}
+			_ => out.push_str(&format!("%{b:02X}")),
+		}
+	}
+	out
+}
+
+/// F5: documented route for a new Code session, optionally in `folder` with `prompt` filled in.
+pub fn new_session_url(folder: &str, prompt: &str) -> String {
+	let mut params = Vec::new();
+	if !folder.trim().is_empty() {
+		params.push(format!("folder={}", encode(folder.trim())));
+	}
+	if !prompt.trim().is_empty() {
+		params.push(format!("q={}", encode(prompt.trim())));
+	}
+	if params.is_empty() {
+		"claude://code/new".to_owned()
+	} else {
+		format!("claude://code/new?{}", params.join("&"))
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -151,5 +181,19 @@ mod tests {
 			continue_url("local_x&y=1"),
 			"claude://code/continue?session=local_xy1"
 		);
+	}
+
+	#[test]
+	fn new_session_urls_are_encoded() {
+		assert_eq!(new_session_url("", " "), "claude://code/new");
+		assert_eq!(
+			new_session_url("E:\\Git\\aideck", ""),
+			"claude://code/new?folder=E%3A%5CGit%5Caideck"
+		);
+		assert_eq!(
+			new_session_url("", "fix bug #3 & test"),
+			"claude://code/new?q=fix%20bug%20%233%20%26%20test"
+		);
+		assert!(new_session_url("/x", "é").ends_with("folder=%2Fx&q=%C3%A9"));
 	}
 }
