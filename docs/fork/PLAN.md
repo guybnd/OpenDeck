@@ -80,6 +80,14 @@ Design + Guy's picks: https://claude.ai/artifact/3eUrj1N4sWX8WLdCi3zxhW (layout 
 - Build needs CMake (VS Build Tools' copy is found automatically); without it the plugin is skipped, not the app build. `WHISPER_DONT_GENERATE_BINDINGS=1` = no libclang.
 - Self-test CLI: `aideck-whisper.exe download [model]`, `aideck-whisper.exe transcribe-wav <file.wav> [model]`.
 
+#### Layout export / import (`src-tauri/src/fork/layout_share.rs`, `src/components/fork/LayoutShare.svelte`)
+- Profiles popup (profile dropdown > Edit profiles) has Export and Import buttons next to Application profiles.
+- Export = every profile of the selected deck (keys, knobs incl. 3-slot knobs, round buttons, settings, custom images) into one `.aidock` file (zip: `layout.json` manifest with format version, source deck shape and plugins used; `profiles/<id>.json` as stored on disk; `images/<id>/<Controller.pos.index>/`). Pending edits are flushed first. Application-profile mappings and app settings are not included.
+- Import shows a preview first: profiles in the file, which already exist on this deck, plugins that aren't installed (with the action names), and a warning when the file came from a deck with different controls. Clashing names: "Replace" or "Keep both" (`<name> imported`, `<name> imported 2`…). After import the deck shows the layout's selected profile.
+- Missing plugins: OpenDeck drops actions of uninstalled plugins when it loads a profile, so those keys come in empty; install the plugin and import the same file again.
+- Safety: only `layout.json`, `profiles/` and `images/` entries are read; profile ids must match the editor's name rule and image paths are rebuilt from checked segments (no zip-slip); 256 MB unpacked cap; newer format versions are refused.
+- Personal layouts stay out of the repo: the file goes where the user saves it.
+
 ### Phase 3: later
 - Approve/deny permission prompts from the deck.
 - Pinned claude.ai chat shortcuts, usage/limit display.
