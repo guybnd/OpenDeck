@@ -67,6 +67,11 @@ if ($Test) {
 		else { $skipWhisper = $true; Write-Warning 'CMake not found: skipping push-to-talk plugin steps (install: winget install Kitware.CMake).' }
 	}
 	if ($skipWhisper) { $steps = @($steps | Where-Object { $_.Name -notlike 'whisper plugin*' }) }
+	# fork: clang needs the MSVC / Windows SDK headers to generate whisper.cpp bindings (build.ts finds them).
+	elseif (-not $env:BINDGEN_EXTRA_CLANG_ARGS) {
+		$clangArgs = deno run --allow-read --allow-env plugins\com.guybnd.aideck.whisper.sdPlugin\build.ts --clang-args
+		if ($clangArgs) { $env:BINDGEN_EXTRA_CLANG_ARGS = "$clangArgs".Trim() }
+	}
 	$root = Get-Location
 	$failed = @(); $known = @()
 	foreach ($s in $steps) {
