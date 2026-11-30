@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.3.0",
+	"Version": "0.4.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -154,6 +154,102 @@
 			"SupportedInMultiActions": false,
 			"Tooltip": "Allow and don't ask again (applies Claude's suggested permission rule).",
 			"UUID": "com.guybnd.aideck.claude.always"
+		},
+		{
+			"Icon": "icons/needs",
+			"Name": "Who Needs Me",
+			"States": [
+				{
+					"Image": "icons/needs"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Shows how many sessions need you. Press to jump to the next one (waiting first, then done).",
+			"UUID": "com.guybnd.aideck.claude.needs"
+		},
+		{
+			"Icon": "icons/stop",
+			"Name": "Stop Claude",
+			"States": [
+				{
+					"Image": "icons/stop"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Bring the Claude app forward and press Esc (stop the current response).",
+			"UUID": "com.guybnd.aideck.claude.stop"
+		},
+		{
+			"Icon": "icons/new",
+			"Name": "New Session",
+			"States": [
+				{
+					"Image": "icons/new"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Bring the Claude app forward and press Ctrl+N (new session).",
+			"UUID": "com.guybnd.aideck.claude.new"
+		},
+		{
+			"Icon": "icons/mode",
+			"Name": "Permission Mode",
+			"States": [
+				{
+					"Image": "icons/mode"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Open the permission mode menu (Ctrl+Shift+M).",
+			"UUID": "com.guybnd.aideck.claude.mode"
+		},
+		{
+			"Icon": "icons/model",
+			"Name": "Model",
+			"States": [
+				{
+					"Image": "icons/model"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Open the model menu (Ctrl+Shift+I).",
+			"UUID": "com.guybnd.aideck.claude.model"
+		},
+		{
+			"Icon": "icons/effort",
+			"Name": "Effort",
+			"States": [
+				{
+					"Image": "icons/effort"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Open the effort menu (Ctrl+Shift+E).",
+			"UUID": "com.guybnd.aideck.claude.effort"
 		}
 	]
 }

@@ -44,6 +44,8 @@ Living doc. Update it when decisions change.
 - Plugin version bumps are required for changes to reach installs (builtins only upgrade when newer). Older hook installs missing new events are upgraded on plugin start.
 - Sessions with no hook event for 12 h are dropped.
 - **F1 Allow / Deny / Always Allow keys (0.3):** the PermissionRequest hook (timeout 40 s) is held up to 30 s while one of these keys is on the deck; keys show the oldest waiting prompt (session + command). No keys on the deck = reply `{}` at once, Claude asks as usual. A held prompt is released if the session moves on (PostToolUse, Stop, UserPromptSubmit…). Always = allow + Claude's `permission_suggestions` as `updatedPermissions`. Hooks also cover StopFailure, SubagentStart/Stop; old installs are upgraded on start (incl. timeouts). SessionStart is still skipped (command hooks only).
+- **F3 Who Needs Me** key: count of waiting (amber) / done (green) sessions; press walks through them (waiting first) and opens each exact session. **F8 control keys:** Stop (Esc), New Session (Ctrl+N), Permission Mode (Ctrl+Shift+M), Model (Ctrl+Shift+I), Effort (Ctrl+Shift+E): focus the app, then SendInput.
+- Format with the same rustfmt as Guy's PC (`cargo +1.100.1 fmt`): older rustfmt formats differently and fails `-Test`.
 
 #### Push-to-talk (`plugins/com.guybnd.aideck.whisper.sdPlugin`, AIDECK-13)
 - **Push to Talk** action (key or knob press): hold = record default mic (cpal), release = local whisper.cpp (`whisper-rs`) transcribes, text is typed into the focused window (SendInput unicode). Optional "press Enter after".

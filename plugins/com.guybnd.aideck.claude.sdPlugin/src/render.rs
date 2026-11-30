@@ -117,6 +117,31 @@ pub fn session_key(session: &Session, pending_tool: Option<&str>) -> String {
 	)
 }
 
+/// "Who needs me" key: how many sessions are waiting / done.
+pub fn needs_key(waiting: usize, done: usize) -> String {
+	if waiting > 0 {
+		key(
+			colour(State::Waiting),
+			&[format!("{waiting}")],
+			if waiting == 1 {
+				"needs you"
+			} else {
+				"need you"
+			},
+			"#1c1917",
+		)
+	} else if done > 0 {
+		key(colour(State::Done), &[format!("{done}")], "done", "#e5e7eb")
+	} else {
+		key(
+			"#111113",
+			&["All".to_owned(), "clear".to_owned()],
+			"nobody waiting",
+			"#52525b",
+		)
+	}
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DecisionKind {
 	Allow,
@@ -211,6 +236,13 @@ mod tests {
 		let url = empty_key(true);
 		let body = url.strip_prefix("data:image/svg+xml,").unwrap();
 		assert!(!body.contains('#') && !body.contains('"') && !body.contains('<'));
+	}
+
+	#[test]
+	fn needs_key_counts() {
+		assert!(decode(&needs_key(2, 1)).contains("need you"));
+		assert!(decode(&needs_key(0, 1)).contains("done"));
+		assert!(decode(&needs_key(0, 0)).contains("nobody waiting"));
 	}
 
 	#[test]
