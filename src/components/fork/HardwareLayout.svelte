@@ -24,7 +24,7 @@
 	// Key.svelte reserves a 132px box and draws ~116.7px (144px canvas + border, scaled by 112/144) at scale 1.
 	const BOX = 132;
 	const DRAWN = (144 + 6) * (112 / 144);
-	const PAD = 28;
+	const PAD = 16;
 
 	let available = 0;
 	$: fit = available > 0 ? Math.min(1, available / (layout.width + PAD * 2)) : 1;
@@ -43,7 +43,8 @@
 	}
 </script>
 
-<div class="w-full flex justify-center" bind:clientWidth={available}>
+<!-- -mx-12 reclaims most of DeviceView's px-16 gutter so the layout can draw larger in narrow windows. -->
+<div class="-mx-12 w-[calc(100%+6rem)] flex justify-center" bind:clientWidth={available}>
 	<div style={`width: ${(layout.width + PAD * 2) * fit}px; height: ${(layout.height + PAD * 2) * fit}px;`}>
 		<div
 			class="relative origin-top-left border-2 border-neutral-700/60 rounded-[2.5rem]"

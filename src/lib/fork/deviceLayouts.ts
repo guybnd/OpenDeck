@@ -73,14 +73,14 @@ const mirabox_n3: LayoutDefinition = {
 			}
 		}
 		const keysWidth = d.columns * PITCH;
-		const gap = 48;
-		const panel = 236;
+		const gap = 28;
+		const panel = 210;
 		const cx = keysWidth + gap + panel / 2;
 		const knobs: [number, number, number, number][] = [
 			// [encoder index, x, y, size]
 			[1, cx, 2 * PITCH * 0.47, 150],
-			[0, cx - 62, 2 * PITCH + PITCH / 2 - 12, 96],
-			[2, cx + 62, 2 * PITCH + PITCH / 2 - 12, 96],
+			[0, cx - 56, 2 * PITCH + PITCH / 2 - 12, 96],
+			[2, cx + 56, 2 * PITCH + PITCH / 2 - 12, 96],
 		];
 		for (const [position, x, y, size] of knobs) {
 			items.push({ controller: "Encoder", position, shape: "knob", x, y, size, navRow: d.rows, navCol: position });
