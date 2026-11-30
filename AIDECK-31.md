@@ -45,6 +45,23 @@ history:
     date: '2026-11-30T10:03:39.868Z'
     selfAttested: true
     id: c-2026-11-30t10-03-39-868z
+  - type: comment
+    user: Agent
+    comment: >-
+      Merged: https://github.com/guybnd/OpenDeck/pull/23 (whisper 0.3, 8ea93f0):
+      greedy by default, 300 ms tail, 20x gain cap, Mic picker, device/level
+      logging, short Windows build dir (fixes MAX_PATH under .worktrees\).
+      https://github.com/guybnd/OpenDeck/pull/24 (whisper 0.5, 386ca5e): CUDA
+      build of whisper-rs when CUDA_PATH is set, CUDA runtime DLLs bundled;
+      small.en stays the default. On Guy's 3 clips: about 1.6-2.0 s per clip on
+      the RTX 3090 (each a fresh process) vs about 9 s on CPU. PC setup: CUDA
+      toolkit 12.9.1 installed via winget (machine CUDA_PATH = C:\Program
+      Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9, display driver 617.42
+      unchanged), plus CUDA's MSBuild integration copied into VS 2022 Build
+      Tools BuildCustomizations (Guy ran it as admin).
+    date: '2026-11-30T11:24:55.236Z'
+    selfAttested: true
+    id: c-2026-11-30t11-24-55-236z
 ---
 > **TL;DR:** Whisper 0.2 makes push-to-talk hear coding words better. Merged in https://github.com/guybnd/OpenDeck/pull/20 (e331a96); small.en becomes the default in whisper 0.2.1.
 
