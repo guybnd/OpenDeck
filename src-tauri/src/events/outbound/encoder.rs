@@ -34,6 +34,12 @@ pub async fn dial_rotate(device: &str, index: u8, ticks: i16) -> Result<(), anyh
 		index: 0,
 	};
 	let Some(instance) = get_instance_mut(&context, &mut locks).await? else { return Ok(()) };
+	// fork: three-slot knob
+	if instance.action.uuid == crate::fork::knob::KNOB_UUID {
+		let knob = instance.clone();
+		drop(locks);
+		return crate::fork::knob::rotate(&knob, ticks).await;
+	}
 
 	send_to_plugin(
 		&instance.action.plugin,
@@ -82,6 +88,12 @@ pub async fn dial_press(device: &str, event: &'static str, index: u8) -> Result<
 	};
 	let Some(instance) = get_instance_mut(&context, &mut locks).await? else { return Ok(()) };
 	let _ = crate::frontend::instances::key_moved(crate::APP_HANDLE.get().unwrap(), context.into(), event == "dialDown").await;
+	// fork: three-slot knob
+	if instance.action.uuid == crate::fork::knob::KNOB_UUID {
+		let knob = instance.clone();
+		drop(locks);
+		return crate::fork::knob::press(&knob, event == "dialDown").await;
+	}
 
 	send_to_plugin(
 		&instance.action.plugin,

@@ -11,6 +11,8 @@
 	import InstanceEditor from "./InstanceEditor.svelte";
 
 	import { t } from "$lib/i18n";
+	import { isKnob } from "$lib/fork/knob"; // fork: three-slot knobs
+	import { inspectedKnob } from "$lib/fork/knobStore"; // fork
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
 	import { CanvasLock, renderImage } from "$lib/rendererHelper";
 	import { settings } from "$lib/settings";
@@ -61,7 +63,8 @@
 	function select(event: MouseEvent | KeyboardEvent) {
 		if (event instanceof MouseEvent && event.ctrlKey) return;
 		$openContextMenu = null;
-		if (!slot) {
+		if (context) $inspectedKnob = context.controller == "Encoder" ? context : null; // fork: open the knob's slot panel
+		if (!slot || isKnob(slot)) {
 			$inspectedInstance = context;
 			return;
 		}
@@ -74,7 +77,8 @@
 
 	function onfocus() {
 		$openContextMenu = null;
-		if (!slot) {
+		if (context) $inspectedKnob = context.controller == "Encoder" ? context : null; // fork
+		if (!slot || isKnob(slot)) {
 			$inspectedInstance = context;
 			return;
 		}
