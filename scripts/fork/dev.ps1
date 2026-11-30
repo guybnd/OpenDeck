@@ -32,25 +32,35 @@ if ($rust -lt $minRust) {
 if ($Check) { exit 0 }
 
 if ($Test) {
-	# Same bar as upstream's contribution checklist, plus cargo test. Stops at first failure.
+	# Same bar as upstream's contribution checklist, plus cargo test. Runs every step and sums up.
+	# KnownUpstream: fails on upstream main too, reported but not blocking.
 	$steps = @(
 		@{ Name = 'deno install'; Dir = '.'; Cmd = { deno install --frozen } },
-		@{ Name = 'cargo fmt'; Dir = 'src-tauri'; Cmd = { cargo fmt --check } },
+		# newline_style=Auto: Git for Windows defaults to core.autocrlf=true, so checkouts are CRLF;
+		# rustfmt.toml's Unix setting would flag every file. CI (Linux) still enforces LF.
+		@{ Name = 'cargo fmt'; Dir = 'src-tauri'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --all-targets -- -D warnings } },
 		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test } },
 		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
-		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src } },
+		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
+		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src }; KnownUpstream = $true },
 		@{ Name = 'svelte-check'; Dir = '.'; Cmd = { deno task check } }
 	)
 	$root = Get-Location
+	$failed = @(); $known = @()
 	foreach ($s in $steps) {
 		Write-Host "== $($s.Name)" -ForegroundColor Cyan
 		Push-Location (Join-Path $root $s.Dir)
 		& $s.Cmd
 		$code = $LASTEXITCODE
 		Pop-Location
-		if ($code -ne 0) { Write-Host "FAILED: $($s.Name)" -ForegroundColor Red; exit $code }
+		if ($code -ne 0) {
+			if ($s.KnownUpstream) { $known += $s.Name; Write-Host "KNOWN UPSTREAM FAILURE: $($s.Name)" -ForegroundColor Yellow }
+			else { $failed += $s.Name; Write-Host "FAILED: $($s.Name)" -ForegroundColor Red }
+		}
 	}
+	if ($known) { Write-Host "Known upstream failures (not blocking): $($known -join ', ')" -ForegroundColor Yellow }
+	if ($failed) { Write-Host "FAILED: $($failed -join ', ')" -ForegroundColor Red; exit 1 }
 	Write-Host 'All local checks passed.' -ForegroundColor Green
 	exit 0
 }
