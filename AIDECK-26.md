@@ -1,7 +1,7 @@
 ---
 id: AIDECK-26
 title: 'F10: Deck MCP server (Claude can ping a question to the deck)'
-status: In Progress
+status: Done
 priority: Low
 effort: None
 assignee: unassigned
@@ -33,6 +33,22 @@ history:
     to: In Progress
     user: Agent
     date: '2026-11-30T08:01:17.172Z'
+  - type: comment
+    user: Agent
+    comment: >-
+      Merged in https://github.com/guybnd/OpenDeck/pull/17 (a1931d5). Plugin
+      0.9.0 tested on Guy's PC (47 plugin tests): /mcp initialize + tools/list
+      (deck_notify, deck_ask) work, deck_notify shows on the deck, deck_ask
+      errors fast with no Answer keys placed, Origin header gets 403, hooks
+      still arrive. install-mcp not run (Guy presses Install).
+    date: '2026-11-30T08:10:16.839Z'
+    completionComment: true
+    id: c-2026-11-30t08-10-16-839z
+  - type: status_change
+    from: In Progress
+    to: Done
+    user: Agent
+    date: '2026-11-30T08:10:16.839Z'
 needsAction: null
 ---
 > **TL;DR:** An MCP server in the plugin so Claude sessions can talk to the deck directly.
