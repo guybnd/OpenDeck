@@ -141,6 +141,10 @@ pub struct Settings {
 	pub separatewine: bool,
 	pub developer: bool,
 	pub disableelgato: bool,
+	// fork: opt-in for the remote plugin catalogue and plugin update checks (see fork::lockdown)
+	pub remotecatalogue: bool,
+	// fork: last fork::lockdown::LOCKDOWN_VERSION applied to this config
+	pub fork_lockdown: u32,
 }
 
 impl Default for Settings {
@@ -154,12 +158,14 @@ impl Default for Settings {
 			rotation: 0,
 			background: !is_flatpak(),
 			autolaunch: false,
-			updatecheck: option_env!("OPENDECK_DISABLE_UPDATE_CHECK").is_none() && !is_flatpak(),
-			// Consent is given by the user on install so it is OK to have the default be `true`
-			statistics: true,
+			// fork: network features default off (fork::lockdown)
+			updatecheck: false,
+			statistics: false,
 			separatewine: false,
 			developer: false,
 			disableelgato: false,
+			remotecatalogue: false,
+			fork_lockdown: 0,
 		}
 	}
 }

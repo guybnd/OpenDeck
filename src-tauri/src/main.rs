@@ -6,6 +6,7 @@ mod device_sleep;
 mod elgato;
 mod encoder_layouts;
 mod events;
+mod fork; // fork
 mod plugins;
 mod power_events;
 mod shared;
@@ -125,6 +126,10 @@ async fn main() {
 			}
 
 			let mut settings = store::get_settings();
+			// fork: turn network features off once in configs from before the lockdown
+			if fork::lockdown::apply(&mut settings.value) {
+				settings.save()?;
+			}
 			use std::cmp::Ordering;
 			use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 			let current_version = semver::Version::parse(built_info::PKG_VERSION)?;
@@ -261,7 +266,7 @@ If you have already donated, thank you so much for your support!"#,
 
 			async fn update() -> Result<(), anyhow::Error> {
 				let res = reqwest::Client::new()
-					.get("https://api.github.com/repos/nekename/OpenDeck/releases/latest")
+					.get(fork::lockdown::RELEASES_URL) // fork: fork releases, not upstream
 					.header("Accept", "application/vnd.github+json")
 					.header("User-Agent", "OpenDeck")
 					.send()

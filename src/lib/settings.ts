@@ -12,6 +12,9 @@ export type Settings = {
 	separatewine: boolean;
 	developer: boolean;
 	disableelgato: boolean;
+	// fork: mirrors fork fields in src-tauri/src/store/mod.rs
+	remotecatalogue: boolean;
+	fork_lockdown: number;
 };
 
 import { invoke } from "@tauri-apps/api/core";

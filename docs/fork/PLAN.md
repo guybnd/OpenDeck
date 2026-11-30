@@ -20,7 +20,7 @@ Living doc. Update it when decisions change.
 - Get a Windows build of this fork building in GitHub Actions (start from `.github/workflows/publish.yml`), artifacts only, no auto-release to the public.
 - Confirm it runs on Guy's PC and sees the N3 with the akp03 plugin installed manually.
 
-### Phase 1: bundle + lock down
+### Phase 1: bundle + lock down (done, see "Lockdown" below)
 - Vendor `opendeck-akp03` (pinned tag v0.11.0) as a bundled device module, installed on first run. Check licence first.
 - Default `updatecheck` off; hide or gate the remote plugin catalogue and plugin-update checks in `PluginManager.svelte` behind an explicit setting.
 - Pin deps; commit lockfiles; CI builds from source.
@@ -45,3 +45,10 @@ Living doc. Update it when decisions change.
 - `whyjp/claude-dj`: hooks → bridge server → physical/browser deck; blocking permission flow.
 - VibeDeck (commercial): amber = waiting, green = done, tap to jump to terminal.
 - Hardware: `4ndv/mirajazz` (Rust lib), `4ndv/opendeck-akp03` (OpenDeck device plugin), Bitfocus Companion's Mirabox surface (N3 mapping reference).
+
+## Lockdown (phase 1, 2026-11-30)
+
+- `opendeck-akp03` v0.11.0 vendored in `plugins/st.lynx.plugins.opendeck-akp03.sdPlugin/` (GPL-3.0; `mirajazz` MPL-2.0). Built by `src-tauri/build.rs` like the starter pack and shipped as a builtin. See its `VENDORED.md` for updating.
+- Network off by default (`src-tauri/src/fork/lockdown.rs`): update check, statistics, and the remote plugin catalogue (new `remotecatalogue` setting gates catalogue, plugin update checks, Elgato archive and Tacto). Existing configs get this once (`fork_lockdown` version); opt-ins after that stick.
+- Update check (if turned on) asks `guybnd/OpenDeck` releases, not upstream.
+- Deps: `package.json` pinned to exact versions, `deno.lock` / `Cargo.lock`s committed, `--locked` / `--frozen` everywhere locally. `Cargo.toml` keeps upstream ranges to keep merges clean; the lockfile is the pin.
