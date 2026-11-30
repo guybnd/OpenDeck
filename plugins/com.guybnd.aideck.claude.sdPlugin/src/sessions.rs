@@ -4,6 +4,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+/// Claude Code's multiple-choice question tool.
+pub const ASK_TOOL: &str = "AskUserQuestion";
+
 /// Sessions with no hook event for this long are dropped (app closed without SessionEnd).
 pub const STALE_AFTER: Duration = Duration::from_secs(12 * 60 * 60);
 
@@ -32,6 +35,8 @@ pub struct HookEvent {
 	pub tool_name: Option<String>,
 	pub tool_input: Option<serde_json::Value>,
 	pub permission_suggestions: Option<serde_json::Value>,
+	/// The session's JSONL transcript (quick wins: tokens per turn, see turns.rs).
+	pub transcript_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -45,6 +50,15 @@ pub struct Session {
 	pub activity: Option<String>,
 	#[serde(skip)]
 	pub last_event: Instant,
+	/// Quick wins (timer): when the current/last turn started (your prompt) and ended (Stop).
+	#[serde(skip)]
+	pub turn_started: Option<Instant>,
+	#[serde(skip)]
+	pub turn_ended: Option<Instant>,
+	/// Tokens the last finished turn used (from the transcript; see turns.rs).
+	pub last_turn_tokens: Option<u64>,
+	/// Seconds the current turn has run (working) or the last one took (done), for /claude/status.
+	pub turn_secs: Option<u64>,
 }
 
 impl Session {
@@ -100,6 +114,10 @@ impl Store {
 					title: None,
 					activity: None,
 					last_event: now,
+					turn_started: None,
+					turn_ended: None,
+					last_turn_tokens: None,
+					turn_secs: None,
 				});
 				self.sessions.len() - 1
 			}
@@ -116,7 +134,41 @@ impl Store {
 		if let Some(activity) = next_activity(event) {
 			session.activity = activity;
 		}
+		match event.hook_event_name.as_str() {
+			"UserPromptSubmit" => {
+				session.turn_started = Some(now);
+				session.turn_ended = None;
+				session.last_turn_tokens = None;
+			}
+			// Tool calls with no prompt seen (plugin started mid-turn): time from here.
+			"PreToolUse" | "PostToolUse" if session.turn_started.is_none() => {
+				session.turn_started = Some(now);
+			}
+			"Stop" | "StopFailure" if session.turn_ended.is_none() => {
+				session.turn_ended = Some(now);
+			}
+			_ => {}
+		}
+		session.turn_secs = turn_secs(session, now);
 		is_new || before != (session.state, session.cwd.clone(), session.activity.clone())
+	}
+
+	/// Tokens of a finished turn, once read from the transcript. True if it changed.
+	pub fn set_turn_tokens(&mut self, id: &str, tokens: Option<u64>) -> bool {
+		match self.sessions.iter_mut().find(|s| s.id == id) {
+			Some(s) if s.last_turn_tokens != tokens => {
+				s.last_turn_tokens = tokens;
+				true
+			}
+			_ => false,
+		}
+	}
+
+	/// Refresh `turn_secs` for the status feed.
+	pub fn tick(&mut self, now: Instant) {
+		for s in &mut self.sessions {
+			s.turn_secs = turn_secs(s, now);
+		}
 	}
 
 	pub fn state_of(&self, id: &str) -> Option<State> {
@@ -154,6 +206,17 @@ impl Store {
 	}
 }
 
+/// How long the current turn has run, or the last one took.
+pub fn turn_time(session: &Session, now: Instant) -> Option<Duration> {
+	let start = session.turn_started?;
+	let end = session.turn_ended.unwrap_or(now);
+	Some(end.saturating_duration_since(start))
+}
+
+fn turn_secs(session: &Session, now: Instant) -> Option<u64> {
+	turn_time(session, now).map(|d| d.as_secs())
+}
+
 /// Sessions that want you: waiting ones first, then finished ones, each oldest first.
 pub fn needing_attention(sessions: &[Session]) -> Vec<&Session> {
 	let waiting = sessions.iter().filter(|s| s.state == State::Waiting);
@@ -176,6 +239,9 @@ pub fn menu_order(sessions: &[Session]) -> Vec<&Session> {
 fn next_activity(event: &HookEvent) -> Option<Option<String>> {
 	match event.hook_event_name.as_str() {
 		"UserPromptSubmit" => Some(Some("Thinking".to_owned())),
+		"PreToolUse" if event.tool_name.as_deref() == Some(ASK_TOOL) => {
+			Some(Some("Question".to_owned()))
+		}
 		"PreToolUse" | "PermissionRequest" => {
 			let tool = event.tool_name.as_deref().unwrap_or("tool");
 			let what = crate::permissions::summarize(tool, event.tool_input.as_ref());
@@ -193,6 +259,8 @@ fn next_activity(event: &HookEvent) -> Option<Option<String>> {
 fn next_state(current: State, event: &HookEvent) -> Option<State> {
 	match event.hook_event_name.as_str() {
 		"SessionStart" => Some(State::Idle),
+		// Claude asks you a multiple-choice question: that's waiting on you.
+		"PreToolUse" if event.tool_name.as_deref() == Some(ASK_TOOL) => Some(State::Waiting),
 		"UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
 		| "SubagentStart" => Some(State::Working),
 		"Stop" | "StopFailure" => Some(State::Done),
@@ -361,6 +429,56 @@ mod tests {
 		assert_eq!(s.sessions()[0].activity, None);
 		assert_eq!(s.state_of("a"), Some(State::Done));
 		assert_eq!(s.state_of("b"), None);
+	}
+
+	#[test]
+	fn times_turns() {
+		let mut s = Store::default();
+		let t0 = Instant::now();
+		s.apply(&ev("UserPromptSubmit", "a"), t0);
+		let later = t0 + Duration::from_secs(90);
+		assert_eq!(
+			turn_time(&s.sessions()[0], later),
+			Some(Duration::from_secs(90))
+		);
+		s.apply(&ev("PreToolUse", "a"), t0 + Duration::from_secs(10));
+		s.apply(&ev("Stop", "a"), t0 + Duration::from_secs(120));
+		assert!(s.set_turn_tokens("a", Some(1200)));
+		assert!(!s.set_turn_tokens("a", Some(1200)));
+		let done_later = t0 + Duration::from_secs(999);
+		assert_eq!(
+			turn_time(&s.sessions()[0], done_later),
+			Some(Duration::from_secs(120)),
+			"done: frozen at Stop"
+		);
+		s.tick(done_later);
+		assert_eq!(s.sessions()[0].turn_secs, Some(120));
+		// A new prompt restarts the clock and clears the old tokens.
+		s.apply(&ev("UserPromptSubmit", "a"), done_later);
+		assert_eq!(s.sessions()[0].last_turn_tokens, None);
+		assert_eq!(
+			turn_time(&s.sessions()[0], done_later),
+			Some(Duration::ZERO)
+		);
+		// Seen mid-turn: timed from the first tool call.
+		s.apply(&ev("PostToolUse", "b"), t0);
+		assert!(s.sessions()[1].turn_started.is_some());
+	}
+
+	#[test]
+	fn a_question_needs_you() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("UserPromptSubmit", "a"), now);
+		let ask = HookEvent {
+			tool_name: Some("AskUserQuestion".into()),
+			..ev("PreToolUse", "a")
+		};
+		assert!(s.apply(&ask, now));
+		assert_eq!(state(&s, "a"), State::Waiting);
+		assert_eq!(s.sessions()[0].activity.as_deref(), Some("Question"));
+		s.apply(&ev("PostToolUse", "a"), now);
+		assert_eq!(state(&s, "a"), State::Working);
 	}
 
 	#[test]
