@@ -22,6 +22,8 @@
 				const model = document.getElementById("model");
 				const enter = document.getElementById("enter");
 				enter.checked = !!settings.enter;
+				const keepMic = document.getElementById("keepMic");
+				keepMic.checked = settings.keep_mic !== false;
 				const words = document.getElementById("words");
 				words.value = settings.words ?? "";
 				const mic = document.getElementById("mic");
@@ -35,7 +37,7 @@
 					payload: { request, model: model.value },
 				}));
 				save = () => {
-					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value, target: target.value };
+					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value, target: target.value, keep_mic: keepMic.checked };
 					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
 					ask("status");
 				};
@@ -109,6 +111,10 @@
 		<div class="sdpi-item">
 			<div class="sdpi-item-label">Then</div>
 			<label class="sdpi-item-value"><input type="checkbox" id="enter" onchange="save()" /> press Enter (send right away)</label>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Mic ready</div>
+			<label class="sdpi-item-value"><input type="checkbox" id="keepMic" onchange="save()" /> keep the mic open between presses (instant start, first word not lost; Windows shows its mic icon)</label>
 		</div>
 		<div class="sdpi-item">
 			<div class="sdpi-item-label">Words</div>
