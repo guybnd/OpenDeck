@@ -16,7 +16,23 @@ history:
   - type: activity
     user: Agent
     date: '2026-11-30T09:18:32.336Z'
+    comment: Created ticket.
+    id: a-2026-11-30t09-18-32-336z
+  - type: activity
+    user: Agent
+    date: '2026-11-30T09:18:32.336Z'
     comment: Created as subtask of AIDECK-7.
+    id: a-2026-11-30t09-18-32-336z
+  - type: comment
+    user: Agent
+    comment: >-
+      small.en is now the push-to-talk default (whisper 0.2.2,
+      https://github.com/guybnd/OpenDeck/pull/21). Keys whose model wasn't
+      picked by hand follow the default; Guy's existing key (empty settings)
+      already reads as small.en.
+    date: '2026-11-30T09:33:54.975Z'
+    selfAttested: true
+    id: c-2026-11-30t09-33-54-975z
 ---
 > **TL;DR:** Whisper 0.2 makes push-to-talk hear coding words better. Merged in https://github.com/guybnd/OpenDeck/pull/20 (e331a96); small.en becomes the default in whisper 0.2.1.
 
