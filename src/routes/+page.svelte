@@ -15,10 +15,10 @@
 	import ProfileManager from "../components/ProfileManager.svelte";
 	import PropertyInspectorView from "../components/PropertyInspectorView.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
-	import ForkBadge from "../components/fork/ForkBadge.svelte"; // fork: AI Dock branding
 	import KnobSlots from "../components/fork/KnobSlots.svelte"; // fork: three-slot knobs
 	import MainTabs from "../components/fork/MainTabs.svelte"; // fork: Mission Control / Deck tabs
 	import MissionControl from "../components/fork/MissionControl.svelte"; // fork
+	import PageTabs from "../components/fork/PageTabs.svelte"; // fork: deck pages as tabs
 	import { mainTab } from "$lib/fork/mainTab"; // fork
 
 	let devices: { [id: string]: DeviceInfo } = {};
@@ -49,13 +49,15 @@
 				</div>
 
 				<div class="flex flex-row items-center space-x-2" class:mr-4={Object.keys(devices).length > 0}>
-					<ForkBadge /><!-- fork: AI Dock branding -->
 					<PluginManager />
 					<SettingsView />
 				</div>
 			</nav>
 
 			{#if Object.keys(devices).length > 0 && selectedProfiles}
+				{#if !$inspectedParentAction && devices[selectedDevice]}
+					<PageTabs device={devices[selectedDevice]} profile={selectedProfiles[selectedDevice]} /><!-- fork -->
+				{/if}
 				{#if $inspectedParentAction}
 					<ParentActionView bind:profile={selectedProfiles[selectedDevice]} />
 				{/if}

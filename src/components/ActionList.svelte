@@ -2,6 +2,7 @@
 	import type { Action } from "$lib/Action";
 
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
+	import RecipeList from "./fork/RecipeList.svelte"; // fork: recipes
 
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl } from "$lib/ports";
@@ -16,7 +17,9 @@
 	export async function reload() {
 		categories = await invoke("get_categories");
 		plugins = await invoke("list_plugins");
+		recipeList?.reload(); // fork
 	}
+	let recipeList: RecipeList; // fork
 	reload();
 
 	let query: string = "";
@@ -84,6 +87,7 @@
 
 	<span id="action-list-hint" class="sr-only">{$t("action_list.hint")}</span>
 	<div class="grow overflow-auto select-none divide-y divide-neutral-800!">
+		<RecipeList bind:this={recipeList} {query} /><!-- fork -->
 		{#each filteredCategories as [name, { icon, actions }]}
 			<details open>
 				<summary class="pl-4 py-3 text-lg font-semibold text-neutral-300 hover:bg-neutral-800 transition-colors cursor-pointer">

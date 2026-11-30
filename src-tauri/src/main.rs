@@ -87,7 +87,7 @@ async fn main() {
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
 			frontend::instances::trigger_virtual_press,
-			// fork: knob slots, Mission Control feed, tray companion
+			// fork: knob slots, Mission Control feed, tray companion, native settings panels
 			fork::knob::set_knob_slot,
 			fork::feed::fork_feed,
 			fork::feed::fork_feed_act,
@@ -96,6 +96,8 @@ async fn main() {
 			fork::companion::fork_companion_set,
 			fork::companion::fork_popup_hide,
 			fork::companion::fork_show_main,
+			fork::inspector::fork_set_settings,
+			fork::inspector::fork_send_to_plugin,
 			frontend::profiles::get_profiles,
 			frontend::profiles::get_selected_profile,
 			frontend::profiles::set_selected_profile,

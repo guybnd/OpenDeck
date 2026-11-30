@@ -3,6 +3,9 @@
 	import type { DeviceInfo } from "$lib/DeviceInfo";
 	import type { Profile } from "$lib/Profile";
 
+	import NativeInspector from "./fork/NativeInspector.svelte"; // fork: native settings panels
+
+	import { panelFor } from "$lib/fork/nativePanels"; // fork
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
 	import { inspectedInstance } from "$lib/propertyInspector";
@@ -166,7 +169,11 @@
 		.filter(nonNull)
 		.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[])
 		// fork: knob slot children need property inspectors too
-		.concat(profile.sliders.filter(nonNull).reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[]))
+		.concat(
+			profile.sliders
+				.filter(nonNull)
+				.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[]),
+		)
 		.concat(profile.infobars.filter(nonNull));
 
 	listen("plugin_reloaded", ({ payload }: { payload: string }) => {
@@ -197,8 +204,16 @@
 	>
 		✕
 	</button>
+	<!-- fork: AI Dock's own actions get a native panel instead of their HTML inspector -->
 	{#each instances as instance (instance.context)}
-		{#if instance.action.property_inspector}
+		{#if $inspectedInstance == instance.context && panelFor(instance.action.uuid)}
+			{#key instance.context}
+				<NativeInspector {instance} kind={panelFor(instance.action.uuid) ?? "info"} />
+			{/key}
+		{/if}
+	{/each}
+	{#each instances as instance (instance.context)}
+		{#if instance.action.property_inspector && !panelFor(instance.action.uuid)}
 			<iframe
 				title={$t("property_inspector.title")}
 				class="w-full h-full hidden"

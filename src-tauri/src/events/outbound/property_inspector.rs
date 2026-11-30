@@ -29,6 +29,7 @@ pub async fn send_to_plugin(context: ActionContext, message: serde_json::Value) 
 }
 
 pub async fn send_to_property_inspector(context: ActionContext, message: serde_json::Value) -> Result<(), anyhow::Error> {
+	crate::fork::inspector::mirror(&context, &message); // fork: native settings panels
 	if let Some(instance) = crate::store::profiles::get_instance(&context, &acquire_locks().await).await? {
 		super::send_to_property_inspector(
 			&context,
