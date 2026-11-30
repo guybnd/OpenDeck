@@ -1,0 +1,393 @@
+//! AI Dock push-to-talk: hold a key (or knob) to talk, release to type what you said into the
+//! focused window. Speech-to-text runs locally with whisper.cpp; the model is only downloaded
+//! when you press Download in the key's settings.
+
+mod audio;
+mod model;
+mod transcribe;
+mod typing;
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, OnceLock};
+
+use openaction::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+const PTT: &str = "com.guybnd.aideck.whisper.ptt";
+
+static RECORDER: OnceLock<audio::Recorder> = OnceLock::new();
+/// Instance currently recording, if any (one microphone, one recording).
+static RECORDING: Mutex<Option<String>> = Mutex::new(None);
+static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Download>>> =
+	LazyLock::new(Default::default);
+
+#[derive(Clone, Default, Serialize)]
+struct Download {
+	running: bool,
+	done: u64,
+	total: Option<u64>,
+	error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+struct Settings {
+	model: String,
+	/// Press Enter after typing (sends the prompt straight away).
+	enter: bool,
+}
+
+impl Default for Settings {
+	fn default() -> Self {
+		Self {
+			model: model::DEFAULT.to_owned(),
+			enter: false,
+		}
+	}
+}
+
+fn recorder() -> &'static audio::Recorder {
+	RECORDER.get_or_init(audio::Recorder::spawn)
+}
+
+fn data_url(svg: &str) -> String {
+	let mut out = String::from("data:image/svg+xml,");
+	for b in svg.bytes() {
+		match b {
+			b'A'..=b'Z'
+			| b'a'..=b'z'
+			| b'0'..=b'9'
+			| b'-'
+			| b'_'
+			| b'.'
+			| b' '
+			| b'='
+			| b':'
+			| b'/'
+			| b',' => out.push(b as char),
+			_ => out.push_str(&format!("%{b:02X}")),
+		}
+	}
+	out
+}
+
+enum Look {
+	Idle,
+	NoModel,
+	Recording,
+	Thinking,
+}
+
+fn image(look: Look) -> String {
+	let (bg, top, sub) = match look {
+		Look::Idle => ("#18181b", "Talk", "hold"),
+		Look::NoModel => ("#18181b", "Talk", "get model"),
+		Look::Recording => ("#dc2626", "REC", "release to send"),
+		Look::Thinking => ("#2563eb", "…", "typing"),
+	};
+	let sub_colour = if matches!(look, Look::NoModel) {
+		"#f59e0b"
+	} else {
+		"#e5e7eb"
+	};
+	data_url(&format!(
+		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{bg}"/><rect x="58" y="22" width="28" height="44" rx="14" fill="#e5e7eb"/><path d="M46 56 Q46 82 72 82 Q98 82 98 56 M72 82 V94" stroke="#e5e7eb" stroke-width="6" fill="none"/><text x="72" y="118" font-size="22" font-weight="700" fill="#fff" text-anchor="middle" font-family="Segoe UI, sans-serif">{top}</text><text x="72" y="138" font-size="14" fill="{sub_colour}" text-anchor="middle" font-family="Segoe UI, sans-serif">{sub}</text></svg>"##
+	))
+}
+
+async fn show(instance: &Instance, look: Look) {
+	let _ = instance.set_image(Some(image(look)), None).await;
+}
+
+async fn show_idle(instance: &Instance, settings: &Settings) {
+	let present = model::path(model::find(&settings.model)).exists();
+	show(instance, if present { Look::Idle } else { Look::NoModel }).await;
+}
+
+async fn start(instance: &Instance, settings: &Settings) {
+	let m = model::find(&settings.model);
+	if !model::path(m).exists() {
+		log::warn!("push-to-talk: model {} not downloaded", m.id);
+		let _ = instance.show_alert().await;
+		show(instance, Look::NoModel).await;
+		return;
+	}
+	match tokio::task::spawn_blocking(|| recorder().start()).await {
+		Ok(Ok(())) => {
+			*RECORDING.lock().unwrap() = Some(instance.instance_id.clone());
+			show(instance, Look::Recording).await;
+			// Load the model while you talk, so release is quick.
+			if !transcribe::is_loaded(m) {
+				tokio::task::spawn_blocking(move || {
+					if let Err(error) = transcribe::preload(m) {
+						log::error!("push-to-talk: loading model: {error:#}");
+					}
+				});
+			}
+		}
+		Ok(Err(error)) => {
+			log::error!("push-to-talk: can't record: {error:#}");
+			let _ = instance.show_alert().await;
+		}
+		Err(error) => log::error!("push-to-talk: {error}"),
+	}
+}
+
+async fn finish(instance: &Instance, settings: &Settings) {
+	{
+		let mut rec = RECORDING.lock().unwrap();
+		if rec.as_deref() != Some(&instance.instance_id) {
+			return;
+		}
+		*rec = None;
+	}
+	show(instance, Look::Thinking).await;
+	let m = model::find(&settings.model);
+	let enter = settings.enter;
+	let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+		let samples = recorder().stop();
+		let text = transcribe::transcribe(m, &samples)?;
+		if !text.is_empty() {
+			typing::type_text(&text, enter)?;
+		}
+		Ok(text)
+	})
+	.await;
+	match result {
+		Ok(Ok(text)) => log::info!("push-to-talk: typed {} chars", text.chars().count()),
+		Ok(Err(error)) => {
+			log::error!("push-to-talk: {error:#}");
+			let _ = instance.show_alert().await;
+		}
+		Err(error) => log::error!("push-to-talk: {error}"),
+	}
+	show_idle(instance, settings).await;
+}
+
+fn status(settings: &Settings) -> serde_json::Value {
+	let downloads = DOWNLOADS.lock().unwrap();
+	json!({
+		"model": model::find(&settings.model).id,
+		"dir": model::dir().display().to_string(),
+		"models": model::MODELS.iter().map(|m| json!({
+			"id": m.id,
+			"label": m.label,
+			"mb": m.mb,
+			"present": model::path(m).exists(),
+			"download": downloads.get(m.id),
+		})).collect::<Vec<_>>(),
+	})
+}
+
+fn start_download(m: &'static model::Model) {
+	{
+		let mut d = DOWNLOADS.lock().unwrap();
+		if d.get(m.id).is_some_and(|x| x.running) {
+			return;
+		}
+		d.insert(
+			m.id,
+			Download {
+				running: true,
+				..Default::default()
+			},
+		);
+	}
+	std::thread::spawn(move || {
+		log::info!("downloading whisper model {} from {}", m.id, model::url(m));
+		let result = model::download(m, &|done, total| {
+			if let Some(d) = DOWNLOADS.lock().unwrap().get_mut(m.id) {
+				d.done = done;
+				d.total = total;
+			}
+		});
+		let mut d = DOWNLOADS.lock().unwrap();
+		let entry = d.entry(m.id).or_default();
+		entry.running = false;
+		if let Err(error) = result {
+			log::error!("model download failed: {error:#}");
+			entry.error = Some(format!("{error:#}"));
+		}
+	});
+}
+
+struct PushToTalk;
+#[async_trait]
+impl Action for PushToTalk {
+	const UUID: ActionUuid = PTT;
+	type Settings = Settings;
+
+	async fn will_appear(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		show_idle(instance, settings).await;
+		Ok(())
+	}
+
+	async fn did_receive_settings(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		show_idle(instance, settings).await;
+		Ok(())
+	}
+
+	async fn key_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		start(instance, settings).await;
+		Ok(())
+	}
+
+	async fn key_up(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
+		finish(instance, settings).await;
+		Ok(())
+	}
+
+	async fn dial_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		start(instance, settings).await;
+		Ok(())
+	}
+
+	async fn dial_up(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		finish(instance, settings).await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		// Profile switch mid-recording: don't leave the mic open.
+		if RECORDING.lock().unwrap().as_deref() == Some(&instance.instance_id) {
+			*RECORDING.lock().unwrap() = None;
+			let _ = tokio::task::spawn_blocking(|| recorder().stop()).await;
+		}
+		let _ = settings;
+		Ok(())
+	}
+
+	async fn send_to_plugin(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+		payload: &serde_json::Value,
+	) -> OpenActionResult<()> {
+		if payload.get("request").and_then(|v| v.as_str()) == Some("download") {
+			let id = payload
+				.get("model")
+				.and_then(|v| v.as_str())
+				.unwrap_or(&settings.model);
+			start_download(model::find(id));
+		}
+		show_idle(instance, settings).await;
+		instance.send_to_property_inspector(status(settings)).await
+	}
+}
+
+/// Self-test CLI: `aideck-whisper.exe download [model]` and
+/// `aideck-whisper.exe transcribe-wav <file.wav> [model]`. Returns None when not a CLI call.
+fn cli(args: &[String]) -> Option<i32> {
+	let command = args.get(1)?.as_str();
+	let model = model::find(
+		args.get(if command == "download" { 2 } else { 3 })
+			.map(String::as_str)
+			.unwrap_or(model::DEFAULT),
+	);
+	let result = match command {
+		"download" => {
+			let last = std::sync::atomic::AtomicU64::new(0);
+			model::download(model, &|done, total| {
+				let mb = done / (1 << 20);
+				if mb != last.swap(mb, std::sync::atomic::Ordering::Relaxed) && mb % 20 == 0 {
+					println!(
+						"{mb} / {} MB",
+						total.map(|t| t / (1 << 20)).unwrap_or(model.mb as u64)
+					);
+				}
+			})
+			.map(|()| format!("saved {}", model::path(model).display()))
+		}
+		"transcribe-wav" => (|| {
+			let file = args
+				.get(2)
+				.ok_or_else(|| anyhow::anyhow!("usage: transcribe-wav <file.wav> [model]"))?;
+			let samples = audio::read_wav(&std::fs::read(file)?)?;
+			let started = std::time::Instant::now();
+			let text = transcribe::transcribe(model, &samples)?;
+			Ok(format!(
+				"{text}\n({:.1}s audio, {:.1}s to transcribe)",
+				samples.len() as f32 / 16_000.0,
+				started.elapsed().as_secs_f32()
+			))
+		})(),
+		_ => return None,
+	};
+	match result {
+		Ok(out) => {
+			println!("{out}");
+			Some(0)
+		}
+		Err(error) => {
+			eprintln!("{error:#}");
+			Some(1)
+		}
+	}
+}
+
+#[tokio::main]
+async fn main() -> OpenActionResult<()> {
+	let args: Vec<String> = std::env::args().collect();
+	if let Some(code) = cli(&args) {
+		std::process::exit(code);
+	}
+	{
+		use simplelog::*;
+		if let Err(error) = TermLogger::init(
+			LevelFilter::Info,
+			Config::default(),
+			TerminalMode::Stdout,
+			ColorChoice::Never,
+		) {
+			eprintln!("Logger initialization failed: {}", error);
+		}
+	}
+	register_action(PushToTalk).await;
+	run(args).await
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn images_are_data_urls_without_raw_specials() {
+		for look in [Look::Idle, Look::NoModel, Look::Recording, Look::Thinking] {
+			let url = image(look);
+			let body = url.strip_prefix("data:image/svg+xml,").unwrap();
+			assert!(!body.contains('#') && !body.contains('<') && !body.contains('"'));
+		}
+	}
+
+	#[test]
+	fn settings_default_to_base_en() {
+		let s: Settings = serde_json::from_str("{}").unwrap();
+		assert_eq!(s.model, "base.en");
+		assert!(!s.enter);
+	}
+}

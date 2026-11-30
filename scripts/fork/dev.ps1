@@ -47,12 +47,22 @@ if ($Test) {
 		@{ Name = 'claude plugin fmt'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
 		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo test --locked } },
+		@{ Name = 'whisper plugin fmt'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
+		@{ Name = 'whisper plugin clippy'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
+		@{ Name = 'whisper plugin test'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo test --locked } },
 		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
 		@{ Name = 'deno test (fork)'; Dir = '.'; Cmd = { deno test --no-check scripts/fork/tests } },
 		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
 		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src }; KnownUpstream = $true },
 		@{ Name = 'svelte-check'; Dir = '.'; Cmd = { deno task check } }
 	)
+	# fork: whisper.cpp (push-to-talk plugin) builds with CMake and bundled bindings (no libclang).
+	$env:WHISPER_DONT_GENERATE_BINDINGS = '1'
+	if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+		$vsCmake = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe", "$env:ProgramFiles\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+		if ($vsCmake) { $env:PATH = "$($vsCmake.DirectoryName);$env:PATH" }
+		else { Write-Warning 'CMake not found: the push-to-talk plugin steps will fail (install: winget install Kitware.CMake).' }
+	}
 	$root = Get-Location
 	$failed = @(); $known = @()
 	foreach ($s in $steps) {
@@ -86,7 +96,7 @@ if ($Port -ne 5199) {
 if ($Restart) {
 	# Only one OpenDeck can run (single-instance plugin) and own the deck. Stop dev builds only: an opendeck.exe
 	# under a cargo target dir (any checkout or worktree). The installed app needs -IncludeInstalled.
-	# Exact name: plugin processes (opendeck-akp03-win, opendeck-starterpack, aideck-claude) exit with their host.
+	# Exact name: plugin processes (opendeck-akp03-win, opendeck-starterpack, aideck-claude, aideck-whisper) exit with their host.
 	$all = @(Get-Process -Name 'opendeck' -ErrorAction SilentlyContinue)
 	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck\.exe$' })
 	$installed = @($all | Where-Object { $dev -notcontains $_ })

@@ -1,0 +1,175 @@
+//! Whisper model files: which ones we offer, where they live, and an explicit, hash-checked
+//! download. Nothing is downloaded unless the user presses Download.
+
+use std::io::Write as _;
+use std::path::PathBuf;
+
+use sha1::{Digest as _, Sha1};
+
+pub struct Model {
+	pub id: &'static str,
+	pub label: &'static str,
+	/// SHA-1 from whisper.cpp's models/README.md.
+	pub sha1: &'static str,
+	pub mb: u32,
+	/// Language passed to Whisper. "auto" lets multilingual models detect it.
+	pub language: &'static str,
+}
+
+pub const MODELS: &[Model] = &[
+	Model {
+		id: "base.en",
+		label: "Base, English (142 MB, fast)",
+		sha1: "137c40403d78fd54d454da0f9bd998f78703390c",
+		mb: 142,
+		language: "en",
+	},
+	Model {
+		id: "small.en",
+		label: "Small, English (466 MB, more accurate)",
+		sha1: "db8a495a91d927739e50b3fc1cc4c6b8f6c2d022",
+		mb: 466,
+		language: "en",
+	},
+	Model {
+		id: "base",
+		label: "Base, any language (142 MB)",
+		sha1: "465707469ff3a37a2b9b8d8f89f2f99de7299dac",
+		mb: 142,
+		language: "auto",
+	},
+];
+
+pub const DEFAULT: &str = "base.en";
+
+pub fn find(id: &str) -> &'static Model {
+	MODELS.iter().find(|m| m.id == id).unwrap_or(&MODELS[0])
+}
+
+/// `%LOCALAPPDATA%\aideck\whisper` (or `~/.local/share/aideck/whisper`).
+pub fn dir() -> PathBuf {
+	let base = std::env::var_os("LOCALAPPDATA")
+		.map(PathBuf::from)
+		.or_else(|| std::env::var_os("XDG_DATA_HOME").map(PathBuf::from))
+		.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+		.unwrap_or_else(std::env::temp_dir);
+	base.join("aideck").join("whisper")
+}
+
+pub fn path(model: &Model) -> PathBuf {
+	dir().join(format!("ggml-{}.bin", model.id))
+}
+
+pub fn url(model: &Model) -> String {
+	format!(
+		"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{}.bin",
+		model.id
+	)
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+	bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Copy `reader` to `dest`, checking SHA-1. Writes to `<dest>.part` and renames only on success.
+pub fn save_verified(
+	mut reader: impl std::io::Read,
+	dest: &std::path::Path,
+	sha1: &str,
+	total: Option<u64>,
+	progress: &dyn Fn(u64, Option<u64>),
+) -> anyhow::Result<()> {
+	if let Some(d) = dest.parent() {
+		std::fs::create_dir_all(d)?;
+	}
+	let part = dest.with_extension("bin.part");
+	let mut file = std::fs::File::create(&part)?;
+	let mut hasher = Sha1::new();
+	let mut buf = vec![0u8; 1 << 16];
+	let mut done = 0u64;
+	loop {
+		let n = reader.read(&mut buf)?;
+		if n == 0 {
+			break;
+		}
+		hasher.update(&buf[..n]);
+		file.write_all(&buf[..n])?;
+		done += n as u64;
+		progress(done, total);
+	}
+	file.flush()?;
+	drop(file);
+	let got = hex(&hasher.finalize());
+	if got != sha1 {
+		let _ = std::fs::remove_file(&part);
+		anyhow::bail!("download check failed (sha1 {got}, expected {sha1}); file discarded");
+	}
+	std::fs::rename(&part, dest)?;
+	Ok(())
+}
+
+pub fn download(model: &Model, progress: &dyn Fn(u64, Option<u64>)) -> anyhow::Result<()> {
+	let response = ureq::get(&url(model)).call()?;
+	let total = response
+		.headers()
+		.get("content-length")
+		.and_then(|v| v.to_str().ok())
+		.and_then(|v| v.parse().ok());
+	let reader = response.into_body().into_reader();
+	save_verified(reader, &path(model), model.sha1, total, progress)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn tmp(name: &str) -> PathBuf {
+		std::env::temp_dir()
+			.join(format!("aideck-model-test-{name}-{}", std::process::id()))
+			.join("ggml-x.bin")
+	}
+
+	#[test]
+	fn verified_save_accepts_matching_hash() {
+		let dest = tmp("ok");
+		// sha1("hello")
+		save_verified(
+			&b"hello"[..],
+			&dest,
+			"aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d",
+			Some(5),
+			&|_, _| {},
+		)
+		.unwrap();
+		assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+		let _ = std::fs::remove_dir_all(dest.parent().unwrap());
+	}
+
+	#[test]
+	fn verified_save_rejects_bad_hash_and_leaves_nothing() {
+		let dest = tmp("bad");
+		assert!(
+			save_verified(
+				&b"evil"[..],
+				&dest,
+				"aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d",
+				None,
+				&|_, _| {}
+			)
+			.is_err()
+		);
+		assert!(!dest.exists());
+		assert!(!dest.with_extension("bin.part").exists());
+		let _ = std::fs::remove_dir_all(dest.parent().unwrap());
+	}
+
+	#[test]
+	fn model_table_is_sane() {
+		assert_eq!(find("nope").id, DEFAULT);
+		assert_eq!(find("small.en").language, "en");
+		for m in MODELS {
+			assert_eq!(m.sha1.len(), 40);
+			assert!(url(m).ends_with(&format!("ggml-{}.bin", m.id)));
+		}
+	}
+}

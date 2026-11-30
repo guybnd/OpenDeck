@@ -44,6 +44,12 @@ Living doc. Update it when decisions change.
 - Plugin version bumps are required for changes to reach installs (builtins only upgrade when newer). Older hook installs missing new events are upgraded on plugin start.
 - Sessions with no hook event for 12 h are dropped.
 
+#### Push-to-talk (`plugins/com.guybnd.aideck.whisper.sdPlugin`, AIDECK-13)
+- **Push to Talk** action (key or knob press): hold = record default mic (cpal), release = local whisper.cpp (`whisper-rs`) transcribes, text is typed into the focused window (SendInput unicode). Optional "press Enter after".
+- Models: base.en (default), small.en, base (multilingual). Downloaded only on an explicit Download press, from huggingface.co/ggerganov/whisper.cpp, checked against SHA-1s pinned from whisper.cpp's models/README.md, stored in `%LOCALAPPDATA%\aideck\whisper`. No network otherwise.
+- Build needs CMake (VS Build Tools' copy is found automatically); without it the plugin is skipped, not the app build. `WHISPER_DONT_GENERATE_BINDINGS=1` = no libclang.
+- Self-test CLI: `aideck-whisper.exe download [model]`, `aideck-whisper.exe transcribe-wav <file.wav> [model]`.
+
 ### Phase 3: later
 - Approve/deny permission prompts from the deck.
 - Pinned claude.ai chat shortcuts, usage/limit display.
