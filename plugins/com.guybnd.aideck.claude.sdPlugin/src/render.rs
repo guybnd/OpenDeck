@@ -249,6 +249,29 @@ pub fn empty_key(hooks_installed: bool) -> String {
 	}
 }
 
+/// F6 Send Text key: the start of the text, and whether it sends or only types.
+pub fn send_key(text: &str, enter: bool) -> String {
+	let mut lines = text_lines(text, 9);
+	if lines.is_empty() {
+		return key(
+			"#18181b",
+			&["Send".to_owned(), "text".to_owned()],
+			"set text",
+			"#f59e0b",
+		);
+	}
+	if lines.len() > 2 {
+		lines.truncate(2);
+		lines[1] = shorten(&format!("{}…", lines[1]), 9);
+	}
+	key(
+		"#1e1b4b",
+		&lines,
+		if enter { "send" } else { "type" },
+		"#a5b4fc",
+	)
+}
+
 /// Mute state for speaker/mic keys.
 pub fn audio_key(mic: bool, muted: bool) -> String {
 	let name = if mic { "Mic" } else { "Sound" };
@@ -356,5 +379,14 @@ mod tests {
 		let w = wrap("averyveryverylongprojectname");
 		assert_eq!(w.len(), 2);
 		assert!(w.iter().all(|l| l.chars().count() <= 9));
+	}
+
+	#[test]
+	fn send_keys_show_text_and_mode() {
+		let svg = decode(&send_key("run the tests and fix what fails", true));
+		assert!(svg.contains("run the") && svg.contains("send"));
+		assert!(svg.contains("…"), "long text is cut");
+		assert!(decode(&send_key("lgtm", false)).contains("type"));
+		assert!(decode(&send_key("  ", true)).contains("set text"));
 	}
 }

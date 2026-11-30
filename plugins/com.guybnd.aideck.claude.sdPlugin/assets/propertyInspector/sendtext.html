@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<link rel="stylesheet" href="sdpi.css" />
+		<style>
+			.note { font-size: 12px; opacity: 0.8; margin: 6px 0; line-height: 1.4; }
+			textarea { width: 100%; min-height: 70px; box-sizing: border-box; font: inherit; }
+		</style>
+		<script>
+			let save = () => {};
+
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+				const websocket = new WebSocket("ws://127.0.0.1:" + inPort);
+				inActionInfo = JSON.parse(inActionInfo);
+				const settings = inActionInfo.payload?.settings ?? {};
+				const text = document.getElementById("text");
+				const enter = document.getElementById("enter");
+				text.value = settings.text ?? "";
+				enter.checked = settings.enter ?? true;
+				save = () => {
+					websocket.send(JSON.stringify({
+						event: "setSettings",
+						context: inActionInfo.context,
+						payload: { text: text.value, enter: enter.checked },
+					}));
+				};
+				websocket.onopen = () => {
+					websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inPropertyInspectorUUID }));
+				};
+			}
+		</script>
+	</head>
+	<body>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Message</div>
+			<div class="sdpi-item-value">
+				<textarea id="text" oninput="save()" placeholder="e.g. run the tests and fix what fails"></textarea>
+			</div>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Send</div>
+			<div class="sdpi-item-value">
+				<label><input type="checkbox" id="enter" onchange="save()" checked /> Press Enter after typing</label>
+			</div>
+		</div>
+		<p class="note">Pressing the key opens the session picked with the Browse Sessions knob (or the first one), then types this into Claude's message box. New lines become Shift+Enter. Untick Enter to leave the text there to edit.</p>
+	</body>
+</html>

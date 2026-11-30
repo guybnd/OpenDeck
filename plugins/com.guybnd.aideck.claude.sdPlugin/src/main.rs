@@ -36,6 +36,10 @@ const MODE: &str = "com.guybnd.aideck.claude.mode";
 const MODEL: &str = "com.guybnd.aideck.claude.model";
 const EFFORT: &str = "com.guybnd.aideck.claude.effort";
 const TITLE_LINE: &str = "com.guybnd.aideck.claude.titleline";
+const SEND_TEXT: &str = "com.guybnd.aideck.claude.sendtext";
+
+/// F6: how long the desktop app gets to switch session and focus its composer before we type.
+const COMPOSER_DELAY: Duration = Duration::from_millis(400);
 
 /// Volume change per knob tick.
 const VOLUME_STEP: f32 = 0.02;
@@ -615,6 +619,92 @@ impl Action for TitleLineAction {
 	}
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct SendTextSettings {
+	text: String,
+	/// Press Enter after typing (send). Off: leave it in the composer to edit.
+	enter: bool,
+}
+
+impl Default for SendTextSettings {
+	fn default() -> Self {
+		Self {
+			text: String::new(),
+			enter: true,
+		}
+	}
+}
+
+/// F6: type a saved message into the picked session (big knob) and send it.
+struct SendTextAction;
+impl SendTextAction {
+	async fn show(instance: &Instance, settings: &SendTextSettings) {
+		let _ = instance
+			.set_image(Some(render::send_key(&settings.text, settings.enter)), None)
+			.await;
+	}
+}
+
+#[async_trait]
+impl Action for SendTextAction {
+	const UUID: ActionUuid = SEND_TEXT;
+	type Settings = SendTextSettings;
+
+	async fn will_appear(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		Self::show(instance, settings).await;
+		Ok(())
+	}
+
+	async fn did_receive_settings(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		Self::show(instance, settings).await;
+		Ok(())
+	}
+
+	async fn key_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		if settings.text.trim().is_empty() {
+			let _ = instance.show_alert().await;
+			return Ok(());
+		}
+		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		match selected_session(&sessions) {
+			Some(s) => open_session(instance, s.id).await,
+			None => focus_claude(instance).await,
+		}
+		tokio::time::sleep(COMPOSER_DELAY).await;
+		let (text, enter) = (settings.text.clone(), settings.enter);
+		match tokio::task::spawn_blocking(move || system::type_text(&text, enter)).await {
+			Ok(Ok(())) => {}
+			Ok(Err(error)) => {
+				log::warn!("send text: {error:#}");
+				let _ = instance.show_alert().await;
+			}
+			Err(error) => log::error!("send text task failed: {error}"),
+		}
+		Ok(())
+	}
+
+	async fn dial_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		self.key_down(instance, settings).await
+	}
+}
+
 struct FocusAction;
 #[async_trait]
 impl Action for FocusAction {
@@ -822,6 +912,7 @@ async fn main() -> OpenActionResult<()> {
 	register_action(DecisionAction::<2>).await;
 	register_action(ScrollAction).await;
 	register_action(TitleLineAction).await;
+	register_action(SendTextAction).await;
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;
