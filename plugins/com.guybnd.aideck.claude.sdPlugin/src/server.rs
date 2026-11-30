@@ -24,11 +24,14 @@ pub enum Reply {
 }
 
 type McpHandler = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+type TalkHandler = Box<dyn Fn(&[u8]) -> String + Send + Sync>;
 
 pub struct Handlers {
 	pub on_event: Box<dyn Fn(HookEvent) -> String + Send + Sync>,
 	pub status: Box<dyn Fn() -> String + Send + Sync>,
 	pub mcp: McpHandler,
+	/// Push-to-talk reports (talk.rs); returns the JSON reply.
+	pub talk: TalkHandler,
 }
 
 /// Route one request. Split out from the socket loop so it can be tested.
@@ -53,6 +56,7 @@ pub fn route(method: &str, url: &str, origin: Option<&str>, body: &[u8], h: &Han
 			},
 			Err(_) => Reply::BadRequest,
 		},
+		("POST", crate::talk::PATH) => Reply::Json((h.talk)(body)),
 		// No server-to-client stream or sessions to end.
 		(_, crate::mcp::PATH) => Reply::MethodNotAllowed,
 		_ => Reply::NotFound,
@@ -129,6 +133,7 @@ mod tests {
 			}),
 			status: Box::new(|| "[]".to_owned()),
 			mcp: Box::new(|body: &str| body.contains("\"id\"").then(|| "{}".to_owned())),
+			talk: Box::new(|_| r#"{"accepted":false}"#.to_owned()),
 		};
 		let body = br#"{"hook_event_name":"Stop","session_id":"s","cwd":"/x"}"#;
 		assert!(matches!(
@@ -167,6 +172,14 @@ mod tests {
 				body,
 				&h
 			),
+			Reply::Forbidden
+		));
+		assert!(matches!(
+			route("POST", "/claude/talk", None, b"{}", &h),
+			Reply::Json(_)
+		));
+		assert!(matches!(
+			route("POST", "/claude/talk", Some("null"), b"{}", &h),
 			Reply::Forbidden
 		));
 		assert_eq!(*got.lock().unwrap(), ["Stop"]);

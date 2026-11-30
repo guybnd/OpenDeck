@@ -3,6 +3,7 @@
 //! when you press Download in the key's settings.
 
 mod audio;
+mod deck;
 mod model;
 mod transcribe;
 mod typing;
@@ -22,6 +23,8 @@ const TAIL: std::time::Duration = std::time::Duration::from_millis(300);
 static RECORDER: OnceLock<audio::Recorder> = OnceLock::new();
 /// Instance currently recording, if any (one microphone, one recording).
 static RECORDING: Mutex<Option<String>> = Mutex::new(None);
+/// The Claude plugin took this recording (deck UX v2 talk); it gets the text instead of us typing.
+static TO_CLAUDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Download>>> =
 	LazyLock::new(Default::default);
 
@@ -46,6 +49,9 @@ struct Settings {
 	picked: bool,
 	/// Microphone name; empty = the Windows default input.
 	mic: String,
+	/// "auto": send to the selected Claude session while the AI Dock home page is showing, else
+	/// type into the focused window. "focused": always type into the focused window.
+	target: String,
 }
 
 impl Default for Settings {
@@ -56,6 +62,7 @@ impl Default for Settings {
 			words: String::new(),
 			picked: false,
 			mic: String::new(),
+			target: "auto".to_owned(),
 		}
 	}
 }
@@ -131,6 +138,12 @@ async fn start(instance: &Instance, settings: &Settings) {
 		Ok(Ok(())) => {
 			*RECORDING.lock().unwrap() = Some(instance.instance_id.clone());
 			show(instance, Look::Recording).await;
+			let auto = settings.target != "focused";
+			let took = auto
+				&& tokio::task::spawn_blocking(|| deck::report("listening", ""))
+					.await
+					.unwrap_or(false);
+			TO_CLAUDE.store(took, std::sync::atomic::Ordering::Relaxed);
 			// Load the model while you talk, so release is quick.
 			if !transcribe::is_loaded(m) {
 				tokio::task::spawn_blocking(move || {
@@ -160,12 +173,26 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	let m = model::find(&settings.model);
 	let enter = settings.enter;
 	let tuning = transcribe::Tuning::with_words(&settings.words);
+	let to_claude = TO_CLAUDE.swap(false, std::sync::atomic::Ordering::Relaxed);
 	let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
 		// Keep listening briefly after release: the last word often ends right at key-up.
 		std::thread::sleep(TAIL);
 		let samples = recorder().stop();
-		let text = transcribe::transcribe(m, &samples, &tuning)?;
-		if !text.is_empty() {
+		if to_claude {
+			deck::report("transcribing", "");
+		}
+		let text = match transcribe::transcribe(m, &samples, &tuning) {
+			Ok(text) => text,
+			Err(error) => {
+				if to_claude {
+					deck::report("cancel", "");
+				}
+				return Err(error);
+			}
+		};
+		// The Claude plugin shows it, waits 2 s for a cancel, then sends it to the session.
+		let delivered = to_claude && deck::report("text", &text);
+		if !text.is_empty() && !delivered {
 			typing::type_text(&text, enter)?;
 		}
 		Ok(text)

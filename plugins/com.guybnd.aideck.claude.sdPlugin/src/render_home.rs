@@ -1,7 +1,7 @@
 //! Deck UX v2 key images: black keys, colour only in a status bar and the glyph, a strip that
 //! reads across several keys for takeovers. Glyphs are drawn as paths (no font symbols).
 
-use crate::home::{Act, Risk, Takeover, monogram, risk_label};
+use crate::home::{Act, Risk, Takeover, TalkView, monogram, risk_label};
 use crate::render::{data_url, escape, shorten, text_lines, wrap};
 use crate::sessions::{Session, State};
 
@@ -175,6 +175,11 @@ fn act_glyph(act: &Act, colour: &str) -> String {
 			r#"<rect x="46" y="32" width="52" height="46" rx="9" fill="none" stroke="{colour}" stroke-width="6"/><rect x="46" y="32" width="52" height="12" rx="6" fill="{colour}"/>"#
 		),
 		Act::Answer(i, _) => text(72, 74, 52, 700, colour, "middle", &format!("{}", i + 1)),
+		Act::SendNow => {
+			format!(r#"<path d="M 44 76 L 100 56 L 44 36 L 52 56 Z" fill="{colour}"/>"#)
+		}
+		Act::Cancel => stroke("M 54 38 L 90 74 M 90 38 L 54 74", colour, 10),
+		Act::Edit => stroke("M 50 80 L 54 64 L 86 32 L 98 44 L 66 76 Z", colour, 7),
 		Act::Blank => String::new(),
 	}
 }
@@ -194,6 +199,9 @@ fn act_style(act: &Act) -> (&'static str, String) {
 		Act::OpenApp => (IDLE, "Claude".into()),
 		Act::Dismiss => (VIOLET, "Dismiss".into()),
 		Act::Answer(_, o) => (WAIT, o.clone()),
+		Act::SendNow => (DONE, "Send now".into()),
+		Act::Cancel => (ERR, "Cancel".into()),
+		Act::Edit => (WORK, "Edit".into()),
 		Act::Blank => (BG, String::new()),
 	}
 }
@@ -258,6 +266,23 @@ pub fn strip(
 		}
 		Takeover::Question { text, .. } => ("CLAUDE ASKS".to_owned(), WAIT, text.clone(), false),
 		Takeover::Message(text) => ("FROM CLAUDE".to_owned(), VIOLET, text.clone(), false),
+		Takeover::Talk { phase, text } => {
+			let to = session_name.unwrap_or("Claude");
+			let (label, colour) = match phase {
+				TalkView::Listening => (format!("● LISTENING · {to}"), ERR),
+				TalkView::Transcribing => (format!("TRANSCRIBING · {to}"), WORK),
+				TalkView::Sending(n) => (
+					format!("SENDING IN {n} s · {to} · turn a knob to cancel"),
+					WAIT,
+				),
+			};
+			let body = if text.is_empty() {
+				"Speak now…".to_owned()
+			} else {
+				format!("“{text}”")
+			};
+			(label, colour, body, false)
+		}
 		Takeover::None => (String::new(), IDLE, String::new(), false),
 	};
 	let opacity = if dim { 0.45 } else { 1.0 };
@@ -412,6 +437,9 @@ mod tests {
 			Act::Deny,
 			Act::Dismiss,
 			Act::Answer(1, "Merge <now> please".into()),
+			Act::SendNow,
+			Act::Cancel,
+			Act::Edit,
 			Act::Blank,
 		] {
 			let svg = decode(&action_key(&act));
@@ -448,6 +476,17 @@ mod tests {
 			false,
 		);
 		assert!(decode(&q[1]).contains("CLAUDE ASKS"));
+		let t = strip(
+			&Takeover::Talk {
+				phase: TalkView::Sending(2),
+				text: "run it".into(),
+			},
+			Some("woke"),
+			3,
+			false,
+		);
+		let t = decode(&t[0]);
+		assert!(t.contains("SENDING IN 2 s · woke") && t.contains("run it"));
 	}
 
 	#[test]

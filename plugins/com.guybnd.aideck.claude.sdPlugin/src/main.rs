@@ -15,6 +15,7 @@ mod sessions;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod sound;
 mod system;
+mod talk;
 mod usage;
 
 use std::collections::HashMap;
@@ -443,20 +444,76 @@ async fn focus_claude(instance: &Instance) {
 
 /// Open this exact session in the Claude desktop app if it knows it, else just bring the app forward.
 async fn open_session(instance: &Instance, cli_id: String) {
+	if !open_session_id(cli_id).await {
+		focus_claude(instance).await;
+	}
+}
+
+/// Open a session by hook id. Returns false if the app doesn't know it (nothing done).
+async fn open_session_id(cli_id: String) -> bool {
 	let local = tokio::task::spawn_blocking(move || desktop::desktop_session(&cli_id))
 		.await
 		.ok()
 		.flatten();
-	match local {
-		Some(local) => {
-			if let Err(error) = open_url(desktop::continue_url(&local.local_id)).await {
-				log::warn!("open_url failed: {error}");
-			}
-			// The link only switches the app's view; still raise the window.
-			let _ = tokio::task::spawn_blocking(system::focus_claude).await;
-		}
-		None => focus_claude(instance).await,
+	let Some(local) = local else {
+		return false;
+	};
+	if let Err(error) = open_url(desktop::continue_url(&local.local_id)).await {
+		log::warn!("open_url failed: {error}");
 	}
+	// The link only switches the app's view; still raise the window.
+	let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+	true
+}
+
+/// Talk: type the transcript into its session (send = press Enter).
+async fn deliver_talk(serial: Option<u64>, send: bool) {
+	let Some((text, session)) = talk::take_pending(serial) else {
+		return;
+	};
+	redraw().await;
+	let opened = match session {
+		Some(id) => open_session_id(id).await,
+		None => false,
+	};
+	if !opened {
+		let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+	}
+	tokio::time::sleep(COMPOSER_DELAY).await;
+	match tokio::task::spawn_blocking(move || system::type_text(&text, send)).await {
+		Ok(Ok(())) => log::info!("talk: sent to the selected session"),
+		Ok(Err(error)) => log::warn!("talk: {error:#}"),
+		Err(error) => log::error!("talk task failed: {error}"),
+	}
+}
+
+/// `POST /claude/talk` from push-to-talk (runs on a server thread).
+fn on_talk(body: &[u8]) -> String {
+	let declined = r#"{"accepted":false}"#.to_owned();
+	let Ok(msg) = serde_json::from_slice::<talk::Message>(body) else {
+		return declined;
+	};
+	if !talk::token_ok(&msg.token) {
+		log::warn!("talk: bad token");
+		return declined;
+	}
+	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	let selected = home_selected(&sessions).map(|s| s.id);
+	let home = HOME_VISIBLE.load(Ordering::Relaxed);
+	let outcome = talk::update(&msg, home, selected, Instant::now());
+	if let Some(rt) = RUNTIME.get() {
+		rt.spawn(redraw());
+		if let talk::Outcome::SendLater(serial) = outcome {
+			rt.spawn(async move {
+				// Redraw the countdown, then send if nobody cancelled.
+				tokio::time::sleep(talk::SEND_DELAY / 2).await;
+				redraw().await;
+				tokio::time::sleep(talk::SEND_DELAY / 2).await;
+				deliver_talk(Some(serial), true).await;
+			});
+		}
+	}
+	format!(r#"{{"accepted":{}}}"#, outcome != talk::Outcome::Declined)
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -794,6 +851,10 @@ impl Action for ScrollAction {
 		ticks: i16,
 		_: bool,
 	) -> OpenActionResult<()> {
+		if talk::cancel_pending() {
+			redraw().await;
+			return Ok(());
+		}
 		// F4: move the selection through sessions; session keys scroll to keep it in view.
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		if sessions.is_empty() {
@@ -1234,6 +1295,10 @@ impl<const M: bool> Action for AudioAction<M> {
 		ticks: i16,
 		_: bool,
 	) -> OpenActionResult<()> {
+		if talk::cancel_pending() {
+			redraw().await;
+			return Ok(());
+		}
 		audio(instance, move || {
 			system::change_volume(Self::endpoint(), ticks, VOLUME_STEP)
 		})
@@ -1305,6 +1370,25 @@ fn home_selected(sessions: &[sessions::Session]) -> Option<sessions::Session> {
 
 /// What takes over the page right now: a held permission prompt, else Claude's question or message.
 fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<String>) {
+	if let Some(t) = talk::current() {
+		let name = t
+			.session
+			.as_ref()
+			.and_then(|id| sessions.iter().find(|s| &s.id == id))
+			.map(|s| s.name());
+		let view = match &t.phase {
+			talk::Phase::Listening => Some((home::TalkView::Listening, String::new())),
+			talk::Phase::Transcribing => Some((home::TalkView::Transcribing, String::new())),
+			talk::Phase::Pending { text, at } => Some((
+				home::TalkView::Sending(talk::seconds_left(*at, Instant::now()).max(1)),
+				text.clone(),
+			)),
+			talk::Phase::Cancelled => None,
+		};
+		if let Some((phase, text)) = view {
+			return (home::Takeover::Talk { phase, text }, name);
+		}
+	}
 	if let Some((session, tool, detail, queued)) = permissions::oldest_detail() {
 		let name = sessions.iter().find(|s| s.id == session).map(|s| s.name());
 		let risk = home::risk(&tool, &detail);
@@ -1516,6 +1600,12 @@ async fn run_act(instance: &Instance, act: home::Act) {
 		Act::Dismiss => {
 			deck::dismiss();
 		}
+		Act::SendNow => deliver_talk(None, true).await,
+		Act::Edit => deliver_talk(None, false).await,
+		Act::Cancel => {
+			talk::cancel();
+			redraw().await;
+		}
 		Act::Blank => {}
 	}
 }
@@ -1527,7 +1617,9 @@ impl Action for HomeSlotAction {
 	const UUID: ActionUuid = HOME_SLOT;
 	type Settings = NoSettings;
 
-	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+	async fn will_appear(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		// Forget what we last drew: after a profile switch the key may show its default icon.
+		SENT.lock().await.remove(&instance.instance_id);
 		redraw().await;
 		Ok(())
 	}
@@ -1592,7 +1684,9 @@ impl<const K: u8> Action for HomeActAction<K> {
 	};
 	type Settings = NoSettings;
 
-	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+	async fn will_appear(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		// Forget what we last drew: after a profile switch the key may show its default icon.
+		SENT.lock().await.remove(&instance.instance_id);
 		redraw().await;
 		Ok(())
 	}
@@ -1684,6 +1778,10 @@ impl Action for SteerAction {
 		ticks: i16,
 		_: bool,
 	) -> OpenActionResult<()> {
+		if talk::cancel_pending() {
+			redraw().await;
+			return Ok(());
+		}
 		let open = STEER_MENU_UNTIL
 			.lock()
 			.unwrap()
@@ -1875,6 +1973,7 @@ async fn main() -> OpenActionResult<()> {
 		}
 	}
 	let _ = RUNTIME.set(tokio::runtime::Handle::current());
+	talk::init_token();
 	// Hooks from an older plugin version (missing newer events): bring them up to date.
 	if let Some(path) = hooks::settings_path()
 		&& hooks::partly_installed_at(&path)
@@ -1911,6 +2010,7 @@ async fn main() -> OpenActionResult<()> {
 			serde_json::to_string(STORE.lock().unwrap().sessions()).unwrap_or_default()
 		}),
 		mcp: Box::new(|body| mcp::handle(body, &run_deck_call)),
+		talk: Box::new(on_talk),
 	});
 
 	tokio::spawn(async {

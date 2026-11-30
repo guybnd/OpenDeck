@@ -140,6 +140,17 @@ pub enum Takeover {
 	Question { text: String, options: Vec<String> },
 	/// Claude said something through `deck_notify`.
 	Message(String),
+	/// You're talking to the selected session (push-to-talk).
+	Talk { phase: TalkView, text: String },
+}
+
+/// Talk takeover phases, as shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TalkView {
+	Listening,
+	Transcribing,
+	/// Sending in n seconds.
+	Sending(u64),
 }
 
 /// One key on the action row.
@@ -168,6 +179,10 @@ pub enum Act {
 	Answer(usize, String),
 	/// Clear Claude's message.
 	Dismiss,
+	/// Talk: send the transcript now / drop it / put it in the composer without sending.
+	SendNow,
+	Cancel,
+	Edit,
 	/// Nothing on this key.
 	Blank,
 }
@@ -189,6 +204,11 @@ pub fn actions(takeover: &Takeover, selected: Option<&Session>) -> [Act; 3] {
 			[opt(0), opt(1), opt(2)]
 		}
 		Takeover::Message(_) => [Act::Dismiss, Act::Open, Act::Next],
+		Takeover::Talk {
+			phase: TalkView::Sending(_),
+			..
+		} => [Act::SendNow, Act::Cancel, Act::Edit],
+		Takeover::Talk { .. } => [Act::Blank, Act::Cancel, Act::Blank],
 		Takeover::None => match selected.map(|s| s.state) {
 			None => [Act::Launchpad, Act::OpenApp, Act::Blank],
 			Some(State::Waiting) => [Act::Open, Act::GoAhead, Act::Stop],
@@ -403,6 +423,18 @@ mod tests {
 			text: "A or B?".into(),
 			options: vec!["A".into(), "B".into()],
 		};
+		let talk = |phase| Takeover::Talk {
+			phase,
+			text: "x".into(),
+		};
+		assert_eq!(
+			actions(&talk(TalkView::Sending(2)), None),
+			[Act::SendNow, Act::Cancel, Act::Edit]
+		);
+		assert_eq!(
+			actions(&talk(TalkView::Listening), None),
+			[Act::Blank, Act::Cancel, Act::Blank]
+		);
 		assert_eq!(
 			actions(&q, None),
 			[

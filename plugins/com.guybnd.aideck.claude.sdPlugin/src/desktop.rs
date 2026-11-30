@@ -68,7 +68,7 @@ pub fn find_in(dir: &Path, cli_id: &str, depth: usize) -> Option<DesktopSession>
 				.get("title")
 				.and_then(|v| v.as_str())
 				.map(str::trim)
-				.filter(|t| !t.is_empty())
+				.filter(|t| !t.is_empty() && !is_placeholder_title(t))
 				.map(str::to_owned);
 			return Some(DesktopSession {
 				local_id: stem.to_owned(),
@@ -82,6 +82,12 @@ pub fn find_in(dir: &Path, cli_id: &str, depth: usize) -> Option<DesktopSession>
 	subdirs
 		.into_iter()
 		.find_map(|d| find_in(&d, cli_id, depth - 1))
+}
+
+/// The app names sessions "Local session (from …)" until it makes a real title. That tells
+/// sessions apart worse than the project folder, so treat it as no title.
+pub fn is_placeholder_title(title: &str) -> bool {
+	title.starts_with("Local session") || title == "New session" || title == "Untitled"
 }
 
 /// The desktop app's `local_<id>` for a hook session id, if the app knows it.
@@ -277,6 +283,12 @@ mod tests {
 		);
 		assert_eq!(find_in(&root, "uuid-1", 0), None, "depth bound");
 		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn placeholder_titles() {
+		assert!(is_placeholder_title("Local session (from E:\\Git)"));
+		assert!(!is_placeholder_title("Fix Safari export"));
 	}
 
 	#[test]
