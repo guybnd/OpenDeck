@@ -39,6 +39,13 @@ pub const MODELS: &[Model] = &[
 		language: "en",
 	},
 	Model {
+		id: "large-v3-turbo",
+		label: "Large v3 Turbo, full precision (1.6 GB, what Field notes uses; GPU)",
+		sha1: "4af2b29d7ec73d781377bfd1758ca957a807e941",
+		mb: 1624,
+		language: "en",
+	},
+	Model {
 		id: "base",
 		label: "Base, any language (142 MB)",
 		sha1: "465707469ff3a37a2b9b8d8f89f2f99de7299dac",

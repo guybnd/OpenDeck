@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # hot-reload dev build
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prerequisites only
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # local build + lint + tests, run before every PR
-#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop dev OpenDeck builds (any checkout), relaunch this one in its own window
+#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop dev OpenDeck builds (any checkout), relaunch this one hidden (output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log)
 param([switch]$Check, [switch]$Test, [switch]$Restart, [switch]$IncludeInstalled, [int]$Port = 5199)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -33,6 +33,9 @@ if ($rust -lt $minRust) {
 if ($Check) { exit 0 }
 
 if ($Test) {
+	# Builds and tests run below normal priority (child processes inherit it), so the running dev
+	# app, push-to-talk audio and games stay smooth while they compile.
+	try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { }
 	# Same bar as upstream's contribution checklist, plus cargo test. Runs every step and sums up.
 	# KnownUpstream: fails on upstream main too, reported but not blocking.
 	$steps = @(
@@ -121,13 +124,21 @@ if ($Restart) {
 	foreach ($p in $dev) { Write-Host "Stopping dev OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	foreach ($p in $installed) { Write-Host "Stopping installed OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	foreach ($p in $portProcs) { Write-Host "Stopping dev server $($p.Name) $($p.Id) on port $Port"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+	# Launcher shells from earlier -Restart runs (older ones stayed open with -NoExit).
+	$launchers = @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+		Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'deno task tauri dev' })
+	foreach ($p in $launchers) { Write-Host "Closing old dev launcher window $($p.ProcessId)"; Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
 	Start-Sleep -Milliseconds 500
 
-	# Launch in its own window so it keeps running after the caller (e.g. an agent session) returns.
+	# Launch detached in a hidden shell (keeps running after the caller, e.g. an agent session, returns).
+	# Output goes to a log instead of a window; the shell exits with the app.
 	$root = (Get-Location).Path
-	$cmd = "Set-Location '$root'; deno install --frozen; deno task tauri dev --config '$devConfig'"
-	$proc = Start-Process powershell -ArgumentList '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', $cmd -WindowStyle Minimized -PassThru
-	Write-Host "Dev app starting from $root on port $Port (window PID $($proc.Id)). First Rust build can take minutes." -ForegroundColor Green
+	$logDir = Join-Path $env:LOCALAPPDATA 'opendeck\logs'
+	New-Item -ItemType Directory -Force $logDir | Out-Null
+	$log = Join-Path $logDir "dev-$Port.log"
+	$cmd = "Set-Location '$root'; & { deno install --frozen; deno task tauri dev --config '$devConfig' } *> '$log'"
+	$proc = Start-Process powershell -ArgumentList '-ExecutionPolicy', 'Bypass', '-Command', $cmd -WindowStyle Hidden -PassThru
+	Write-Host "Dev app starting from $root on port $Port (hidden, PID $($proc.Id)); output in $log. First Rust build can take minutes." -ForegroundColor Green
 	exit 0
 }
 

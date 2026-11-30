@@ -1,6 +1,7 @@
 //! Microphone capture on its own thread (cpal streams aren't Send everywhere), plus the pure
 //! helpers that turn device audio into the 16 kHz mono f32 Whisper wants.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
@@ -9,6 +10,42 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub const WHISPER_RATE: u32 = 16_000;
 /// Hard cap so a stuck key can't eat memory: 5 minutes of device audio.
 const MAX_SECONDS: usize = 300;
+/// Audio kept from just before the key press while the mic stays open between presses, so the
+/// first word isn't lost (NVIDIA Broadcast and other mics need a moment to wake up).
+pub const PREROLL_MS: usize = 500; // kept: 0.5-1 s
+
+/// Give the audio callback thread top priority, so a busy CPU (builds, games) can't make the
+/// device overrun and drop audio.
+fn boost_this_thread() {
+	#[cfg(windows)]
+	unsafe {
+		use windows::Win32::System::Threading::{
+			GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+		};
+		if let Err(error) = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) {
+			log::warn!("push-to-talk: can't raise the audio thread priority: {error}");
+		}
+	}
+}
+
+/// Add device samples to the buffer. While not recording, keep only the last `keep`..`2*keep`
+/// samples (the pre-roll); while recording, keep everything up to `cap`. Returns the peak of
+/// `data`.
+fn push(buf: &mut Vec<f32>, data: &[f32], recording: bool, keep: usize, cap: usize) -> f32 {
+	let peak = data.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+	if recording {
+		let room = cap.saturating_sub(buf.len());
+		buf.extend_from_slice(&data[..data.len().min(room)]);
+	} else {
+		buf.extend_from_slice(data);
+		// Trim in batches (at 2x) so the audio callback isn't shifting memory every time.
+		if buf.len() > keep * 2 {
+			let extra = buf.len() - keep;
+			buf.drain(..extra);
+		}
+	}
+	peak
+}
 /// Gain cap for quiet microphones in `prepare`.
 pub const MAX_GAIN: f32 = 20.0;
 
@@ -195,9 +232,12 @@ fn keep_recording(mono: &[f32], rate: u32) {
 }
 
 enum Command {
+	/// Open the mic (if needed) without recording, so the next press starts instantly.
+	Warm(String),
 	/// Microphone name ("" = the Windows default input).
 	Start(String, mpsc::Sender<anyhow::Result<()>>),
-	Stop(mpsc::Sender<Vec<f32>>),
+	/// Stop recording; `keep_open` leaves the mic warm for the next press.
+	Stop(bool, mpsc::Sender<Vec<f32>>),
 }
 
 pub struct Recorder {
@@ -207,6 +247,9 @@ pub struct Recorder {
 struct Active {
 	_stream: cpal::Stream,
 	buffer: Arc<Mutex<Vec<f32>>>,
+	recording: Arc<AtomicBool>,
+	/// The mic setting it was opened for.
+	mic: String,
 	rate: u32,
 	channels: usize,
 }
@@ -249,23 +292,32 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 	let rate = config.sample_rate;
 	let channels = config.channels as usize;
 	let buffer = Arc::new(Mutex::new(Vec::<f32>::new()));
+	let recording = Arc::new(AtomicBool::new(false));
 	let cap = rate as usize * channels * MAX_SECONDS;
+	let keep = rate as usize * channels * PREROLL_MS / 1000;
 
 	macro_rules! stream {
 		($t:ty) => {{
 			let buf = buffer.clone();
+			let rec = recording.clone();
+			let mut scratch = Vec::<f32>::new();
+			let mut boosted = false;
 			device.build_input_stream::<$t, _, _>(
 				config,
 				move |data: &[$t], _| {
-					let mut b = buf.lock().unwrap();
-					if b.len() < cap {
-						let start = b.len();
-						b.extend(
-							data.iter()
-								.map(|s| <f32 as cpal::FromSample<$t>>::from_sample_(*s)),
-						);
-						let peak = b[start..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
-						PEAK.fetch_max(peak.to_bits(), std::sync::atomic::Ordering::Relaxed);
+					if !boosted {
+						boosted = true;
+						boost_this_thread();
+					}
+					scratch.clear();
+					scratch.extend(
+						data.iter()
+							.map(|s| <f32 as cpal::FromSample<$t>>::from_sample_(*s)),
+					);
+					let on = rec.load(Ordering::Relaxed);
+					let peak = push(&mut buf.lock().unwrap(), &scratch, on, keep, cap);
+					if on {
+						PEAK.fetch_max(peak.to_bits(), Ordering::Relaxed);
 					}
 				},
 				|error| log::error!("microphone stream error: {error}"),
@@ -282,12 +334,14 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 	};
 	stream.play()?;
 	log::info!(
-		"push-to-talk: recording from {:?} at {rate} Hz, {channels} ch, {format:?}",
+		"push-to-talk: mic open: {:?} at {rate} Hz, {channels} ch, {format:?}",
 		device_name(&device)
 	);
 	Ok(Active {
 		_stream: stream,
 		buffer,
+		recording,
+		mic: mic.to_owned(),
 		rate,
 		channels,
 	})
@@ -298,20 +352,40 @@ impl Recorder {
 		let (tx, rx) = mpsc::channel::<Command>();
 		std::thread::spawn(move || {
 			let mut active: Option<Active> = None;
+			// Reuse the open stream when it's for the same mic setting.
+			let ensure = |active: &mut Option<Active>, mic: &str| -> anyhow::Result<()> {
+				if active.as_ref().is_none_or(|a| a.mic != mic) {
+					*active = None;
+					*active = Some(open(mic)?);
+				}
+				Ok(())
+			};
 			for command in rx {
 				match command {
+					Command::Warm(mic) => {
+						if let Err(error) = ensure(&mut active, &mic) {
+							log::warn!("push-to-talk: can't warm the mic: {error:#}");
+						}
+					}
 					Command::Start(mic, reply) => {
-						active = None;
-						let result = open(&mic).map(|a| active = Some(a));
+						let result = ensure(&mut active, &mic);
+						if let Some(a) = &active {
+							a.recording.store(true, Ordering::Relaxed);
+						}
 						let _ = reply.send(result);
 					}
-					Command::Stop(reply) => {
+					Command::Stop(keep_open, reply) => {
 						let samples = match active.take() {
 							Some(a) => {
 								let (rate, channels) = (a.rate, a.channels);
-								// Drop the stream first so the last callback has finished.
+								a.recording.store(false, Ordering::Relaxed);
 								let buffer = a.buffer.clone();
-								drop(a);
+								if keep_open {
+									active = Some(a);
+								} else {
+									// Drop the stream first so the last callback has finished.
+									drop(a);
+								}
 								let raw = std::mem::take(&mut *buffer.lock().unwrap());
 								let mono = to_mono(&raw, channels);
 								let (peak, rms) = levels(&mono);
@@ -332,16 +406,22 @@ impl Recorder {
 		Self { tx }
 	}
 
+	/// Open the mic now (no recording), so the next press is instant.
+	pub fn warm(&self, mic: &str) {
+		let _ = self.tx.send(Command::Warm(mic.to_owned()));
+	}
+
 	pub fn start(&self, mic: &str) -> anyhow::Result<()> {
 		let (tx, rx) = mpsc::channel();
 		self.tx.send(Command::Start(mic.to_owned(), tx))?;
 		rx.recv()?
 	}
 
-	/// Stop and return 16 kHz mono audio (empty if nothing was recording).
-	pub fn stop(&self) -> Vec<f32> {
+	/// Stop and return 16 kHz mono audio (empty if nothing was recording). `keep_open` leaves
+	/// the mic open (warm) for the next press.
+	pub fn stop(&self, keep_open: bool) -> Vec<f32> {
 		let (tx, rx) = mpsc::channel();
-		if self.tx.send(Command::Stop(tx)).is_err() {
+		if self.tx.send(Command::Stop(keep_open, tx)).is_err() {
 			return Vec::new();
 		}
 		rx.recv().unwrap_or_default()
@@ -510,6 +590,19 @@ mod tests {
 		let out = prepare(&x);
 		let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
 		assert!((peak - 0.9).abs() < 0.02, "boosted: {peak}");
+	}
+
+	#[test]
+	fn preroll_keeps_only_the_last_bit_until_recording() {
+		let mut buf = Vec::new();
+		assert_eq!(push(&mut buf, &[0.1, -0.5, 0.2], false, 2, 10), 0.5);
+		assert_eq!(buf, [0.1, -0.5, 0.2], "trimmed in batches");
+		push(&mut buf, &[0.9, 0.8], false, 2, 10);
+		assert_eq!(buf, [0.9, 0.8], "back to the last 2 once over 2x");
+		push(&mut buf, &[0.3, 0.4, 0.5], true, 2, 6);
+		assert_eq!(buf, [0.9, 0.8, 0.3, 0.4, 0.5]);
+		push(&mut buf, &[0.6, 0.7], true, 2, 6);
+		assert_eq!(buf.len(), 6, "capped");
 	}
 
 	#[test]

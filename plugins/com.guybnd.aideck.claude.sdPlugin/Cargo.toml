@@ -1,6 +1,6 @@
 [package]
 name = "aideck-claude"
-version = "0.12.7"
+version = "0.12.8"
 authors = ["guybnd"]
 license = "GPL-3.0-or-later"
 edition = "2024"

@@ -68,8 +68,8 @@ pub fn preload(model: &'static Model) -> anyhow::Result<()> {
 	load(&mut CONTEXT.lock().unwrap(), model)
 }
 
-/// Words Whisper tends to get wrong when talking to Claude about code. Fed as the initial
-/// prompt, which biases spelling and vocabulary (not a command to the model).
+/// Coding words for `--vocab` comparisons only. As a default prompt it made Whisper invent them
+/// on unclear audio ("testing my input…" came out as "…which I call the OpenDeck").
 pub const VOCAB: &str = "Claude, Claude Code, OpenDeck, AI Dock, GitHub, PR, pull request, commit, merge, branch, \
 	Rust, cargo, clippy, TypeScript, Svelte, Tauri, Deno, npm, JSON, API, async, refactor, \
 	README, CLI, MCP, hooks, repo, worktree, PowerShell, Windows.";
@@ -83,7 +83,7 @@ pub struct Tuning {
 	pub beam: bool,
 	/// Clean up the audio first (audio::prepare).
 	pub prepare: bool,
-	/// Initial prompt: VOCAB plus the user's own words. None = no prompt.
+	/// Initial prompt: the user's own words only. None = no prompt (like Field notes).
 	pub prompt: Option<String>,
 }
 
@@ -92,7 +92,7 @@ impl Tuning {
 		Self {
 			beam: false,
 			prepare: true,
-			prompt: Some(initial_prompt(words)),
+			prompt: initial_prompt(words),
 		}
 	}
 
@@ -105,19 +105,15 @@ impl Tuning {
 	}
 }
 
-/// VOCAB plus the user's comma/line separated words.
-pub fn initial_prompt(words: &str) -> String {
+/// The user's comma/line separated words as a prompt, or None.
+pub fn initial_prompt(words: &str) -> Option<String> {
 	let words = words.replace('\0', "");
 	let extra: Vec<&str> = words
 		.split([',', '\n', ';'])
 		.map(str::trim)
 		.filter(|w| !w.is_empty())
 		.collect();
-	if extra.is_empty() {
-		VOCAB.to_owned()
-	} else {
-		format!("{VOCAB} {}.", extra.join(", "))
-	}
+	(!extra.is_empty()).then(|| format!("{}.", extra.join(", ")))
 }
 
 /// Blocking: load the model if needed and transcribe 16 kHz mono audio.
@@ -199,8 +195,10 @@ mod tests {
 
 	#[test]
 	fn prompt_adds_user_words() {
-		assert_eq!(initial_prompt(" "), VOCAB);
-		let p = initial_prompt("Guy, Event Horizon\nFHOOU;  ");
-		assert!(p.starts_with(VOCAB) && p.ends_with(" Guy, Event Horizon, FHOOU."));
+		assert_eq!(initial_prompt(" \n,"), None);
+		assert_eq!(
+			initial_prompt("Guy, Event Horizon\nFHOOU;  ").as_deref(),
+			Some("Guy, Event Horizon, FHOOU.")
+		);
 	}
 }

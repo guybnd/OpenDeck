@@ -8,7 +8,7 @@ cd E:\Git\aideck
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prints install commands for anything missing
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # closes installed OpenDeck, runs `deno task tauri dev`
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # fmt, clippy, cargo test, deno lint/check, svelte-check
-powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop any dev OpenDeck, relaunch this checkout in its own window
+powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop any dev OpenDeck, relaunch this checkout hidden, output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log
 ```
 
 ### Worktrees (one per task)
@@ -36,8 +36,8 @@ The one way agents (and Guy) restart the dev app. Run it from the checkout/workt
 - Stops every **dev** OpenDeck (an `opendeck.exe` under a cargo `target\debug|release` dir, from any checkout or worktree) and a stale deno/node dev server on the port. Only one OpenDeck can run at a time (single-instance), so a second dev app would just hand off and quit.
 - Leaves the **installed** app alone and refuses to start while it runs; add `-IncludeInstalled` to stop it too.
 - Never touches port 5173 (woke). `-Port 5200` runs on another port (temp config in `%TEMP%`).
-- Launches `deno task tauri dev` in its own minimized PowerShell window, so it keeps running after the caller returns.
-- Closing the window hides OpenDeck to the tray; it's still running. Quit from the tray icon, or just run `-Restart`.
+- Launches `deno task tauri dev` in a hidden PowerShell, with output in `%LOCALAPPDATA%\opendeck\logs\dev-<port>.log`, so it keeps running after the caller returns and leaves no window behind. It also closes launcher windows left by older `-Restart` runs.
+- Closing the OpenDeck window hides it to the tray; it's still running. Quit from the tray icon, or just run `-Restart`.
 
 Run `-Test` before every PR. Upstream has no Rust/TS unit tests yet, so today `cargo test` mainly proves everything compiles; fork features should ship with their own tests.
 

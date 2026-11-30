@@ -63,6 +63,10 @@ struct Settings {
 	/// "auto": send to the selected Claude session while the AI Dock home page is showing, else
 	/// type into the focused window. "focused": always type into the focused window.
 	target: String,
+	/// Keep the mic open between presses: the key reacts instantly and the half second before
+	/// the press is kept, so the first word isn't lost while the mic wakes up. Windows shows its
+	/// microphone-in-use icon while it's open. Audio stays in memory and is only kept on a press.
+	keep_mic: bool,
 }
 
 impl Default for Settings {
@@ -74,7 +78,15 @@ impl Default for Settings {
 			picked: false,
 			mic: String::new(),
 			target: "auto".to_owned(),
+			keep_mic: true,
 		}
+	}
+}
+
+/// Open the mic ahead of the first press (when the key keeps it open).
+fn warm(settings: &Settings) {
+	if settings.keep_mic {
+		recorder().warm(&settings.mic);
 	}
 }
 
@@ -144,11 +156,12 @@ async fn start(instance: &Instance, settings: &Settings) {
 		show(instance, Look::NoModel).await;
 		return;
 	}
+	// Show it's listening straight away, before the mic is (re)opened.
+	show(instance, Look::Recording).await;
 	let mic = settings.mic.clone();
 	match tokio::task::spawn_blocking(move || recorder().start(&mic)).await {
 		Ok(Ok(())) => {
 			*RECORDING.lock().unwrap() = Some(instance.instance_id.clone());
-			show(instance, Look::Recording).await;
 			let auto = settings.target != "focused";
 			let took = auto
 				&& tokio::task::spawn_blocking(|| deck::report("listening", ""))
@@ -172,8 +185,12 @@ async fn start(instance: &Instance, settings: &Settings) {
 		Ok(Err(error)) => {
 			log::error!("push-to-talk: can't record: {error:#}");
 			let _ = instance.show_alert().await;
+			show_idle(instance, settings).await;
 		}
-		Err(error) => log::error!("push-to-talk: {error}"),
+		Err(error) => {
+			log::error!("push-to-talk: {error}");
+			show_idle(instance, settings).await;
+		}
 	}
 }
 
@@ -207,10 +224,11 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	let to_claude = TO_CLAUDE.swap(false, std::sync::atomic::Ordering::Relaxed);
 	let shown = SHOWN.swap(false, std::sync::atomic::Ordering::Relaxed);
 	let kept = settings.clone();
+	let keep_mic = settings.keep_mic;
 	let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
 		// Keep listening briefly after release: the last word often ends right at key-up.
 		std::thread::sleep(TAIL);
-		let samples = recorder().stop();
+		let samples = recorder().stop(keep_mic);
 		if to_claude {
 			deck::report("transcribing", "");
 		} else if shown {
@@ -433,9 +451,11 @@ impl Action for PushToTalk {
 			log::info!("push-to-talk: key moved to default model {}", updated.model);
 			let _ = instance.set_settings(&updated).await;
 			show_idle(instance, &updated).await;
+			warm(&updated);
 			return Ok(());
 		}
 		show_idle(instance, settings).await;
+		warm(settings);
 		Ok(())
 	}
 
@@ -445,6 +465,7 @@ impl Action for PushToTalk {
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
 		show_idle(instance, settings).await;
+		warm(settings);
 		Ok(())
 	}
 
@@ -488,9 +509,9 @@ impl Action for PushToTalk {
 		// Profile switch mid-recording: don't leave the mic open.
 		if RECORDING.lock().unwrap().as_deref() == Some(&instance.instance_id) {
 			*RECORDING.lock().unwrap() = None;
-			let _ = tokio::task::spawn_blocking(|| recorder().stop()).await;
+			let keep = settings.keep_mic;
+			let _ = tokio::task::spawn_blocking(move || recorder().stop(keep)).await;
 		}
-		let _ = settings;
 		Ok(())
 	}
 
@@ -521,12 +542,15 @@ impl Action for PushToTalk {
 }
 
 /// Self-test CLI: `aideck-whisper.exe download [model]` and
-/// `aideck-whisper.exe transcribe-wav <file.wav> [model] [--legacy] [--beam] [--words "a, b"]`
-/// (`--legacy`: the original greedy, no-prompt, no-cleanup, unfiltered-resample setup, for
-/// before/after comparisons; `--beam`: beam search 5 instead of greedy). Returns None when not a CLI call.
+/// `aideck-whisper.exe transcribe-wav <file.wav> [model] [--legacy] [--beam] [--raw] [--vocab]
+/// [--words "a, b"]` (`--legacy`: the original greedy, no-prompt, no-cleanup, unfiltered-resample
+/// setup; `--beam`: beam search 5; `--raw`: skip audio::prepare; `--vocab`: old coding-words
+/// prompt). Returns None when not a CLI call.
 fn cli(args: &[String]) -> Option<i32> {
 	let legacy = args.iter().any(|a| a == "--legacy");
 	let beam = args.iter().any(|a| a == "--beam");
+	let raw = args.iter().any(|a| a == "--raw");
+	let vocab = args.iter().any(|a| a == "--vocab");
 	let words = args
 		.iter()
 		.position(|a| a == "--words")
@@ -541,7 +565,7 @@ fn cli(args: &[String]) -> Option<i32> {
 				skip = false;
 			} else if a == "--words" {
 				skip = true;
-			} else if a != "--legacy" && a != "--beam" {
+			} else if !["--legacy", "--beam", "--raw", "--vocab"].contains(&a.as_str()) {
 				out.push(a.clone());
 			}
 		}
@@ -578,13 +602,22 @@ fn cli(args: &[String]) -> Option<i32> {
 					transcribe::Tuning::legacy(),
 				)
 			} else {
-				(
-					audio::resample(&mono, rate, audio::WHISPER_RATE),
+				(audio::resample(&mono, rate, audio::WHISPER_RATE), {
+					let base = transcribe::Tuning::with_words(&words);
 					transcribe::Tuning {
 						beam,
-						..transcribe::Tuning::with_words(&words)
-					},
-				)
+						prepare: !raw,
+						prompt: if vocab {
+							Some(format!(
+								"{} {}",
+								transcribe::VOCAB,
+								base.prompt.clone().unwrap_or_default()
+							))
+						} else {
+							base.prompt
+						},
+					}
+				})
 			};
 			let started = std::time::Instant::now();
 			let text = transcribe::transcribe(model, &samples, &tuning)?;
