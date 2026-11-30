@@ -2,7 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # hot-reload dev build
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prerequisites only
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # local build + lint + tests, run before every PR
-param([switch]$Check, [switch]$Test)
+#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop dev OpenDeck builds (any checkout), relaunch this one in its own window
+param([switch]$Check, [switch]$Test, [switch]$Restart, [switch]$IncludeInstalled, [int]$Port = 5199)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 
@@ -67,10 +68,51 @@ if ($Test) {
 	exit 0
 }
 
+# 5173 belongs to other Vite apps on Guy's PC (woke); never take it.
+if ($Port -eq 5173) { Write-Host 'Port 5173 is reserved for other apps; pick another -Port.' -ForegroundColor Red; exit 1 }
+
+# Own port + strictPort: upstream's default 5173 clashes with other Vite apps, and
+# without strictPort the window would silently load whatever app holds 5173.
+$devConfig = Join-Path $PSScriptRoot 'tauri.dev.json'
+if ($Port -ne 5199) {
+	$devConfig = Join-Path $env:TEMP "opendeck-dev-$Port.json"
+	@{ build = @{ beforeDevCommand = "deno task dev --port $Port --strictPort"; devUrl = "http://localhost:$Port" } } | ConvertTo-Json -Depth 3 | Set-Content -Encoding ASCII $devConfig
+}
+
+if ($Restart) {
+	# Only one OpenDeck can run (single-instance plugin) and own the deck. Stop dev builds only: an opendeck.exe
+	# under a cargo target dir (any checkout or worktree). The installed app needs -IncludeInstalled.
+	$all = @(Get-Process -Name 'opendeck*' -ErrorAction SilentlyContinue)
+	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck(-[^\\]*)?\.exe$' })
+	$installed = @($all | Where-Object { $dev -notcontains $_ })
+	foreach ($p in $dev) { Write-Host "Stopping dev OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+	if ($installed) {
+		if ($IncludeInstalled) {
+			foreach ($p in $installed) { Write-Host "Stopping installed OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+		} else {
+			Write-Host "Installed OpenDeck is running ($($installed.Path -join ', ')); the dev build would hand off to it and quit. Quit it or pass -IncludeInstalled." -ForegroundColor Red
+			exit 1
+		}
+	}
+	# Stale Vite dev server left on our port by an earlier run (deno/node only).
+	$listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
+	foreach ($procId in $listeners) {
+		$p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+		if ($p -and $p.Name -match '^(deno|node)$') { Write-Host "Stopping dev server $($p.Name) $procId on port $Port"; Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
+		elseif ($p) { Write-Host "Port $Port is held by $($p.Name) ($procId), not a dev server. Pick another -Port." -ForegroundColor Red; exit 1 }
+	}
+	Start-Sleep -Milliseconds 500
+
+	# Launch in its own window so it keeps running after the caller (e.g. an agent session) returns.
+	$root = (Get-Location).Path
+	$cmd = "Set-Location '$root'; deno install --frozen; deno task tauri dev --config '$devConfig'"
+	$proc = Start-Process powershell -ArgumentList '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command', $cmd -WindowStyle Minimized -PassThru
+	Write-Host "Dev app starting from $root on port $Port (window PID $($proc.Id)). First Rust build can take minutes." -ForegroundColor Green
+	exit 0
+}
+
 # Installed OpenDeck holds the deck and shares %APPDATA%\opendeck, so close it first.
 Get-Process | Where-Object Name -match '^opendeck' | Stop-Process -Force -ErrorAction SilentlyContinue
 
 deno install --frozen
-# Own port + strictPort: upstream's default 5173 clashes with other Vite apps, and
-# without strictPort the window would silently load whatever app holds 5173.
-deno task tauri dev --config (Join-Path $PSScriptRoot 'tauri.dev.json')
+deno task tauri dev --config $devConfig
