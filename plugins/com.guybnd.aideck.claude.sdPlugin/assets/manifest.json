@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.12.3",
+	"Version": "0.12.4",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -526,6 +526,22 @@
 			"SupportedInMultiActions": false,
 			"Tooltip": "Select the next session that needs you (waiting first, then done).",
 			"UUID": "com.guybnd.aideck.claude.next"
+		},
+		{
+			"Icon": "icons/stop",
+			"Name": "Stop Selected Session",
+			"States": [
+				{
+					"Image": "icons/stop"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Interrupt the session selected on the AI Dock home page: opens it and presses Esc.",
+			"UUID": "com.guybnd.aideck.claude.stopselected"
 		},
 		{
 			"Icon": "icons/steer",

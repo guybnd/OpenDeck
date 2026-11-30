@@ -63,6 +63,7 @@ const HOME_ACT_2: &str = "com.guybnd.aideck.claude.homeaction2";
 const HOME_ACT_3: &str = "com.guybnd.aideck.claude.homeaction3";
 const HOME_BUTTON: &str = "com.guybnd.aideck.claude.home";
 const NEXT_BUTTON: &str = "com.guybnd.aideck.claude.next";
+const STOP_SELECTED: &str = "com.guybnd.aideck.claude.stopselected";
 const STEER: &str = "com.guybnd.aideck.claude.steer";
 const LAUNCH_ITEM: &str = "com.guybnd.aideck.claude.launchitem";
 
@@ -1882,6 +1883,26 @@ impl Action for NextButtonAction {
 	}
 }
 
+/// Round button Stop: interrupt the selected session (opens it and presses Esc), from any page.
+struct StopSelectedAction;
+#[async_trait]
+impl Action for StopSelectedAction {
+	const UUID: ActionUuid = STOP_SELECTED;
+	type Settings = NoSettings;
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		let name = home_selected(&sessions).map(|s| s.name());
+		in_selected(instance, system::Shortcut::Stop).await;
+		show_hud(home::Hud::new("Stop", name.unwrap_or_else(|| "Claude".to_owned())));
+		Ok(())
+	}
+
+	async fn dial_down(&self, instance: &Instance, s: &Self::Settings) -> OpenActionResult<()> {
+		self.key_down(instance, s).await
+	}
+}
+
 /// How long a menu the steer knob opened counts as open.
 const STEER_MENU: Duration = Duration::from_secs(6);
 
@@ -2189,6 +2210,7 @@ async fn main() -> OpenActionResult<()> {
 	register_action(HomeActAction::<2>).await;
 	register_action(HomeButtonAction).await;
 	register_action(NextButtonAction).await;
+	register_action(StopSelectedAction).await;
 	register_action(SteerAction).await;
 	register_action(LaunchItemAction).await;
 	register_action(FocusAction).await;

@@ -47,6 +47,10 @@ export function describeControl(instance: ActionInstance | null | undefined): st
 			return child ? `${s.glyph} ${child.action.name}` : null;
 		}).filter((x): x is string => x != null);
 	}
+	if (instance.action.uuid == "com.guybnd.aideck.whisper.ptt") {
+		const focused = (instance.settings as { target?: string } | null)?.target == "focused";
+		return [instance.action.name, focused ? "→ where you're typing" : "→ selected session"];
+	}
 	const hint = KNOB_HINTS[instance.action.uuid];
 	// One line per gesture so captions of neighbouring small knobs stay narrow.
 	return hint ? [instance.action.name, ...hint.split(" · ")] : [instance.action.name];

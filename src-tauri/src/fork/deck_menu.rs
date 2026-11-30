@@ -45,7 +45,9 @@ pub async fn prepare(device: &str, profile: &str) {
 }
 
 async fn ensure(device_id: &str) -> anyhow::Result<()> {
-	fill(device_id, PROFILE, &|p, rows, columns| Some(key_action(p, rows, columns)), &|_, _| Some(KNOB)).await.map(|_| ())
+	fill(device_id, PROFILE, &|p, rows, columns| Some(key_action(p, rows, columns)), &|_, _| Some(KNOB), &|_, _, _| None)
+		.await
+		.map(|_| ())
 }
 
 /// Fill an empty profile: `key(position, rows, columns)` and `slider(index, count)` name the
@@ -57,6 +59,7 @@ pub(crate) async fn fill(
 	profile_id: &str,
 	key: &(dyn Fn(u8, u8, u8) -> Option<&'static str> + Sync),
 	slider: &(dyn Fn(u8, usize) -> Option<&'static str> + Sync),
+	settings: &(dyn Fn(u8, u8, u8) -> Option<serde_json::Value> + Sync),
 ) -> anyhow::Result<bool> {
 	let device = DEVICES.get(device_id).ok_or_else(|| anyhow::anyhow!("device {device_id} not found"))?.clone();
 	let actions: Vec<crate::shared::Action> = CATEGORIES.read().await.values().flat_map(|c| c.actions.iter().cloned()).collect();
@@ -75,29 +78,14 @@ pub(crate) async fn fill(
 	if profile.keys.iter().chain(profile.sliders.iter()).any(Option::is_some) {
 		return Ok(false);
 	}
-	let instance = |mut action: crate::shared::Action, controller: &str, position: u8| -> ActionInstance {
-		if controller == "Encoder" {
-			let _ = crate::shared::initialise_encoder_layout(&mut action, None);
-		}
-		ActionInstance {
-			states: action.states.clone(),
-			action,
-			context: ActionContext {
-				device: device.id.clone(),
-				profile: profile_id.to_owned(),
-				controller: controller.to_owned(),
-				position,
-				index: 0,
-			},
-			current_state: 0,
-			settings: serde_json::Value::Object(serde_json::Map::new()),
-			children: None,
-		}
-	};
+	let instance = |action, controller: &str, position: u8| new_instance(&device.id, profile_id, action, controller, position, None);
 	let key_count = device.rows as usize * device.columns as usize;
 	for (position, slot) in profile.keys.iter_mut().enumerate().take(key_count) {
 		match key(position as u8, device.rows, device.columns).map(|uuid| (uuid, find(uuid))) {
-			Some((_, Some(action))) => *slot = Some(instance(action, "Keypad", position as u8)),
+			Some((_, Some(action))) => {
+				let extra = settings(position as u8, device.rows, device.columns);
+				*slot = Some(new_instance(&device.id, profile_id, action, "Keypad", position as u8, extra));
+			}
 			Some((uuid, None)) => log::info!("{profile_id}: {uuid} not installed, key {position} left empty"),
 			None => {}
 		}
@@ -111,6 +99,27 @@ pub(crate) async fn fill(
 	store.save()?;
 	log::info!("built the {profile_id} profile for {device_id}");
 	Ok(true)
+}
+
+/// An action instance for a page we build, with `settings` (default: none).
+pub(crate) fn new_instance(device: &str, profile: &str, mut action: crate::shared::Action, controller: &str, position: u8, settings: Option<serde_json::Value>) -> ActionInstance {
+	if controller == "Encoder" {
+		let _ = crate::shared::initialise_encoder_layout(&mut action, None);
+	}
+	ActionInstance {
+		states: action.states.clone(),
+		action,
+		context: ActionContext {
+			device: device.to_owned(),
+			profile: profile.to_owned(),
+			controller: controller.to_owned(),
+			position,
+			index: 0,
+		},
+		current_state: 0,
+		settings: settings.unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
+		children: None,
+	}
 }
 
 #[cfg(test)]
