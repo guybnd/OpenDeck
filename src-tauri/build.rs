@@ -28,7 +28,7 @@ fn main() {
 					"--lock=target/deno.lock",
 					"--allow-all",
 					"build.ts",
-					fs::canonicalize(out_dir)?.to_string_lossy().as_ref(),
+					fs::canonicalize(&out_dir)?.to_string_lossy().as_ref(),
 					&std::env::var("TARGET").unwrap(),
 				])
 				.current_dir(entry.path())
