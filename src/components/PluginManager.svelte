@@ -187,14 +187,20 @@
 	(async () => (installed = await invoke("list_plugins")))();
 
 	let plugins: { [id: string]: GitHubPlugin };
-	(async () => (plugins = await (await fetch("https://openactionapi.github.io/plugins/catalogue.json")).json()))();
+	// fork: no remote catalogue (or plugin update checks) unless opted in via settings.remotecatalogue
+	$: remoteEnabled = $settings?.remotecatalogue ?? false;
+	let catalogueRequested = false;
+	$: if (remoteEnabled && !catalogueRequested) {
+		catalogueRequested = true;
+		(async () => (plugins = await (await fetch("https://openactionapi.github.io/plugins/catalogue.json")).json()))();
+	}
 
 	let showArchive: boolean = false;
 	let archivePlugins: any[] | null = null;
 
 	let availableUpdates: { [id: string]: string | false } = {};
 	let checkedPlugins = new Set<string>();
-	$: if (showPopup) {
+	$: if (showPopup && remoteEnabled && plugins) {
 		for (const plugin of installed) {
 			if (!checkedPlugins.has(plugin.id)) {
 				checkedPlugins.add(plugin.id);
@@ -218,7 +224,7 @@
 	onOpenUrl((urls: string[]) => {
 		if (!urls[0].includes("installPlugin/")) return;
 		let id = urls[0].split("installPlugin/")[1];
-		if (!plugins[id]) return;
+		if (!plugins?.[id]) return; // fork: catalogue may be off
 		installPluginGitHub(id, plugins[id]);
 	});
 </script>
@@ -330,7 +336,10 @@
 		/>
 	</div>
 
-	{#if !plugins}
+	<!-- fork: remote catalogue sections only when opted in -->
+	{#if !remoteEnabled}
+		<p class="mx-2 mt-6 mb-2 text-sm text-neutral-400">{$t("plugin_manager.remote_disabled")}</p>
+	{:else if !plugins}
 		<h2 class="mx-2 mt-6 mb-2 text-md text-neutral-400">{$t("plugin_manager.loading.open_source")}</h2>
 	{:else}
 		<div class="flex flex-row items-center ml-2 mt-6 mb-2 space-x-2">
@@ -362,11 +371,15 @@
 		</div>
 	{/if}
 
-	<div class="flex flex-row items-center mt-6 mb-2">
-		<h2 class="mx-2 font-semibold text-md text-neutral-400">{$t("plugin_manager.elgato")}</h2>
-		<Tooltip>{$t("plugin_manager.elgato.tooltip")}</Tooltip>
-	</div>
-	{#if !showArchive}
+	{#if remoteEnabled}
+		<div class="flex flex-row items-center mt-6 mb-2">
+			<h2 class="mx-2 font-semibold text-md text-neutral-400">{$t("plugin_manager.elgato")}</h2>
+			<Tooltip>{$t("plugin_manager.elgato.tooltip")}</Tooltip>
+		</div>
+	{/if}
+	{#if !remoteEnabled}
+		<!-- fork: Elgato archive and Tacto hidden while the remote catalogue is off -->
+	{:else if !showArchive}
 		<button
 			class="ml-2 mt-2 mb-2 px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
 			on:click={async () => {
@@ -395,7 +408,7 @@
 		</div>
 	{/if}
 
-	{#if "Tacto Connect".toLowerCase().includes(query.toLowerCase())}
+	{#if remoteEnabled && "Tacto Connect".toLowerCase().includes(query.toLowerCase())}
 		<div class="flex flex-row items-center mt-6 mb-2">
 			<h2 class="mx-2 font-semibold text-md text-neutral-400">Tacto</h2>
 			<Tooltip>{$t("plugin_manager.tacto.tooltip")}</Tooltip>

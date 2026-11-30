@@ -17,5 +17,9 @@ try {
 }
 
 await copy("assets", outDir);
-if (!(await new Deno.Command("cargo", { args: ["install", "--path", ".", "--target", target, "--root", join(outDir, target)] }).spawn().status).success)
+// fork: --locked builds the committed Cargo.lock exactly.
+if (
+	!(await new Deno.Command("cargo", { args: ["install", "--locked", "--path", ".", "--target", target, "--root", join(outDir, target)] }).spawn().status)
+		.success
+)
 	Deno.exit(1);

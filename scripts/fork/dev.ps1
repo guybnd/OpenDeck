@@ -39,8 +39,9 @@ if ($Test) {
 		# newline_style=Auto: Git for Windows defaults to core.autocrlf=true, so checkouts are CRLF;
 		# rustfmt.toml's Unix setting would flag every file. CI (Linux) still enforces LF.
 		@{ Name = 'cargo fmt'; Dir = 'src-tauri'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
-		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --all-targets -- -D warnings } },
-		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test } },
+		# fork: --locked fails if Cargo.lock is stale instead of silently re-resolving deps.
+		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
+		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test --locked } },
 		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
 		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
 		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src }; KnownUpstream = $true },
