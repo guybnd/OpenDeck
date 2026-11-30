@@ -134,7 +134,7 @@ if ($Restart) {
 	$priority = $me.PriorityClass
 	try { $me.PriorityClass = 'BelowNormal' } catch { }
 	Push-Location src-tauri
-	cargo build
+	cargo build --no-default-features # same features as `tauri dev`, so it reuses this build
 	$built = $LASTEXITCODE -eq 0
 	Pop-Location
 	try { $me.PriorityClass = $priority } catch { }
