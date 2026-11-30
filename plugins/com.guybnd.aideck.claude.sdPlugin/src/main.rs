@@ -3,6 +3,7 @@
 
 mod deck;
 mod desktop;
+mod feed;
 mod home;
 mod hooks;
 mod mcp;
@@ -531,6 +532,58 @@ async fn deliver_talk(serial: Option<u64>, send: bool) {
 }
 
 /// `POST /claude/talk` from push-to-talk (runs on a server thread).
+/// Mission Control polls this about once a second while its window is on screen.
+fn on_feed(url: &str) -> String {
+	let (since, watch) = feed::parse_query(url);
+	let now = Instant::now();
+	if watch {
+		permissions::screen_seen(now);
+	}
+	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	feed::build(feed::Snapshot {
+		sessions: &sessions,
+		pending: permissions::snapshot(now),
+		usage: usage::read(),
+		hooks_installed: HOOKS_INSTALLED.load(Ordering::Relaxed),
+		deck_answers: permissions::KEYS_VISIBLE.load(Ordering::Relaxed),
+		now,
+		now_ms: feed::now_ms(),
+		since,
+	})
+	.to_string()
+}
+
+/// Mission Control: answer a prompt, open or dismiss a session, install hooks.
+fn on_act(body: &[u8]) -> Result<String, &'static str> {
+	let command = feed::parse_act(body, talk::token_ok).inspect_err(|e| log::warn!("act: {e}"))?;
+	let ok = match command {
+		feed::Command::Decide(id, decision) => permissions::decide(id, decision),
+		feed::Command::Seen(id) => {
+			let seen = STORE.lock().unwrap().acknowledge(&id);
+			spawn_redraw();
+			seen
+		}
+		feed::Command::Open(id) => {
+			STORE.lock().unwrap().acknowledge(&id);
+			if let Some(rt) = RUNTIME.get() {
+				rt.spawn(async move {
+					if !open_session_id(id).await {
+						let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+					}
+					redraw().await;
+				});
+			}
+			true
+		}
+		feed::Command::InstallHooks => {
+			let done = hooks::settings_path().map(|p| hooks::install(&p));
+			refresh_hooks_installed();
+			matches!(done, Some(Ok(_)))
+		}
+	};
+	Ok(serde_json::json!({ "ok": ok }).to_string())
+}
+
 fn on_talk(body: &[u8]) -> String {
 	let declined = r#"{"accepted":false}"#.to_owned();
 	let Ok(msg) = serde_json::from_slice::<talk::Message>(body) else {
@@ -2173,7 +2226,10 @@ async fn main() -> OpenActionResult<()> {
 				let mut store = STORE.lock().unwrap();
 				let before = store.state_of(&event.session_id);
 				let changed = store.apply(&event, Instant::now());
-				(changed, before, store.state_of(&event.session_id))
+				let after = store.state_of(&event.session_id);
+				let session = store.sessions().iter().find(|s| s.id == event.session_id);
+				feed::record_event(&event, before, after, session);
+				(changed, before, after)
 			};
 			maybe_chime(before, after);
 			if changed {
@@ -2192,6 +2248,8 @@ async fn main() -> OpenActionResult<()> {
 		}),
 		mcp: Box::new(|body| mcp::handle(body, &run_deck_call)),
 		talk: Box::new(on_talk),
+		feed: Box::new(on_feed),
+		act: Box::new(on_act),
 	});
 
 	tokio::spawn(async {

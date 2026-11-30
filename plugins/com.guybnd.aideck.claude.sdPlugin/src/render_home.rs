@@ -460,6 +460,10 @@ mod tests {
 			title: Some("Price & bug".into()),
 			activity: Some("Bash npm test".into()),
 			last_event: Instant::now(),
+			since: Instant::now(),
+			started: Instant::now(),
+			turn_tools: 0,
+			prompt: None,
 		}
 	}
 

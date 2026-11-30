@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -32,13 +32,46 @@ pub struct Pending {
 	pub summary: String,
 	pub detail: String,
 	pub has_suggestions: bool,
+	pub at: Instant,
 	tx: mpsc::Sender<Decision>,
+}
+
+/// A held prompt as Mission Control shows it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PendingView {
+	pub id: u64,
+	pub session_id: String,
+	pub tool: String,
+	pub summary: String,
+	pub detail: String,
+	pub has_suggestions: bool,
+	/// How long it has been held, ms.
+	pub held_ms: u64,
+	/// How long until it is handed back to Claude's own prompt, ms.
+	pub left_ms: u64,
 }
 
 static QUEUE: Mutex<Vec<Pending>> = Mutex::new(Vec::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Set by the plugin when at least one Allow/Deny/Always key is on screen.
 pub static KEYS_VISIBLE: AtomicBool = AtomicBool::new(false);
+/// When the app's Mission Control window last polled the feed while on screen.
+static SCREEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// The window counts as watching for this long after its last poll (it polls every second).
+pub const SCREEN_FRESH: Duration = Duration::from_secs(4);
+
+/// The Mission Control window is on screen (it can answer prompts too).
+pub fn screen_seen(now: Instant) {
+	*SCREEN_AT.lock().unwrap() = Some(now);
+}
+
+pub fn screen_watching(now: Instant) -> bool {
+	SCREEN_AT
+		.lock()
+		.unwrap()
+		.is_some_and(|at| now.saturating_duration_since(at) < SCREEN_FRESH)
+}
+
 /// Called whenever the queue changes (the plugin redraws keys).
 pub static ON_CHANGE: OnceLock<fn()> = OnceLock::new();
 
@@ -105,7 +138,7 @@ pub fn response(decision: Decision, suggestions: Option<&Value>) -> String {
 
 /// Blocking: hold a PermissionRequest until decided. Returns the hook reply body.
 pub fn wait(event: &HookEvent) -> String {
-	if !KEYS_VISIBLE.load(Ordering::Relaxed) {
+	if !KEYS_VISIBLE.load(Ordering::Relaxed) && !screen_watching(Instant::now()) {
 		return response(Decision::Pass, None);
 	}
 	let (tx, rx) = mpsc::channel();
@@ -122,6 +155,7 @@ pub fn wait(event: &HookEvent) -> String {
 			.and_then(Value::as_array)
 			.is_some_and(|s| !s.is_empty()),
 		tool,
+		at: Instant::now(),
 		tx,
 	});
 	changed();
@@ -129,6 +163,14 @@ pub fn wait(event: &HookEvent) -> String {
 	QUEUE.lock().unwrap().retain(|p| p.id != id);
 	changed();
 	log::info!("permission {id}: {decision:?}");
+	crate::feed::record_decision(
+		&event.session_id,
+		decision,
+		&summarize(
+			event.tool_name.as_deref().unwrap_or("tool"),
+			event.tool_input.as_ref(),
+		),
+	);
 	response(decision, event.permission_suggestions.as_ref())
 }
 
@@ -167,6 +209,37 @@ pub fn pending_for(session_id: &str) -> Option<String> {
 		.map(|p| p.tool.clone())
 }
 
+/// Every held prompt, oldest first.
+pub fn snapshot(now: Instant) -> Vec<PendingView> {
+	QUEUE
+		.lock()
+		.unwrap()
+		.iter()
+		.map(|p| {
+			let held = now.saturating_duration_since(p.at);
+			PendingView {
+				id: p.id,
+				session_id: p.session_id.clone(),
+				tool: p.tool.clone(),
+				summary: p.summary.clone(),
+				detail: p.detail.clone(),
+				has_suggestions: p.has_suggestions,
+				held_ms: held.as_millis() as u64,
+				left_ms: WAIT.saturating_sub(held).as_millis() as u64,
+			}
+		})
+		.collect()
+}
+
+/// Answer one prompt by id (Mission Control). Returns false if it is gone.
+pub fn decide(id: u64, decision: Decision) -> bool {
+	let queue = QUEUE.lock().unwrap();
+	match queue.iter().find(|p| p.id == id) {
+		Some(p) => p.tx.send(decision).is_ok(),
+		None => false,
+	}
+}
+
 /// Answer the oldest prompt. Returns false if there was none.
 pub fn decide_oldest(decision: Decision) -> bool {
 	let queue = QUEUE.lock().unwrap();
@@ -194,8 +267,7 @@ pub fn releases(hook_event_name: &str) -> bool {
 		hook_event_name,
 		"PostToolUse"
 			| "PostToolUseFailure"
-			| "Stop"
-			| "StopFailure"
+			| "Stop" | "StopFailure"
 			| "UserPromptSubmit"
 			| "SessionEnd"
 	)
@@ -269,8 +341,7 @@ mod tests {
 		assert!(
 			summarize("Bash", Some(&json!({ "command": "x".repeat(100) })))
 				.chars()
-				.count()
-				<= 40
+				.count() <= 40
 		);
 	}
 
@@ -307,5 +378,22 @@ mod tests {
 		release_session("s2");
 		assert_eq!(waiter.join().unwrap(), "{}");
 		assert!(!decide_oldest(Decision::Allow));
+
+		// Mission Control on screen holds prompts too, and answers one by id.
+		KEYS_VISIBLE.store(false, Ordering::Relaxed);
+		screen_seen(Instant::now());
+		let waiter = std::thread::spawn(|| wait(&request("s3")));
+		while oldest().is_none() {
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		let held = snapshot(Instant::now());
+		assert_eq!(held.len(), 1);
+		assert_eq!(held[0].session_id, "s3");
+		assert!(held[0].left_ms <= WAIT.as_millis() as u64);
+		assert!(!decide(held[0].id + 1000, Decision::Allow));
+		assert!(decide(held[0].id, Decision::Deny));
+		let reply: Value = serde_json::from_str(&waiter.join().unwrap()).unwrap();
+		assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
+		assert!(!screen_watching(Instant::now() + SCREEN_FRESH));
 	}
 }

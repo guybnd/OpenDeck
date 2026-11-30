@@ -25,6 +25,8 @@ pub enum Reply {
 
 type McpHandler = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type TalkHandler = Box<dyn Fn(&[u8]) -> String + Send + Sync>;
+type FeedHandler = Box<dyn Fn(&str) -> String + Send + Sync>;
+type ActHandler = Box<dyn Fn(&[u8]) -> Result<String, &'static str> + Send + Sync>;
 
 pub struct Handlers {
 	pub on_event: Box<dyn Fn(HookEvent) -> String + Send + Sync>,
@@ -32,6 +34,10 @@ pub struct Handlers {
 	pub mcp: McpHandler,
 	/// Push-to-talk reports (talk.rs); returns the JSON reply.
 	pub talk: TalkHandler,
+	/// Mission Control feed (feed.rs); gets the full URL for its query.
+	pub feed: FeedHandler,
+	/// Mission Control actions (feed.rs); Err = refused.
+	pub act: ActHandler,
 }
 
 /// Route one request. Split out from the socket loop so it can be tested.
@@ -57,6 +63,11 @@ pub fn route(method: &str, url: &str, origin: Option<&str>, body: &[u8], h: &Han
 			Err(_) => Reply::BadRequest,
 		},
 		("POST", crate::talk::PATH) => Reply::Json((h.talk)(body)),
+		("GET", crate::feed::FEED_PATH) => Reply::Json((h.feed)(url)),
+		("POST", crate::feed::ACT_PATH) => match (h.act)(body) {
+			Ok(reply) => Reply::Json(reply),
+			Err(_) => Reply::BadRequest,
+		},
 		// No server-to-client stream or sessions to end.
 		(_, crate::mcp::PATH) => Reply::MethodNotAllowed,
 		_ => Reply::NotFound,
@@ -134,6 +145,14 @@ mod tests {
 			status: Box::new(|| "[]".to_owned()),
 			mcp: Box::new(|body: &str| body.contains("\"id\"").then(|| "{}".to_owned())),
 			talk: Box::new(|_| r#"{"accepted":false}"#.to_owned()),
+			feed: Box::new(|url: &str| format!("{{\"url\":\"{url}\"}}")),
+			act: Box::new(|body: &[u8]| {
+				if body == b"ok" {
+					Ok("{}".to_owned())
+				} else {
+					Err("bad token")
+				}
+			}),
 		};
 		let body = br#"{"hook_event_name":"Stop","session_id":"s","cwd":"/x"}"#;
 		assert!(matches!(
@@ -181,6 +200,28 @@ mod tests {
 		assert!(matches!(
 			route("POST", "/claude/talk", Some("null"), b"{}", &h),
 			Reply::Forbidden
+		));
+		assert!(matches!(
+			route("GET", "/claude/feed?since=1", None, b"", &h),
+			Reply::Json(s) if s.contains("since=1")
+		));
+		assert!(matches!(
+			route(
+				"GET",
+				"/claude/feed",
+				Some("http://localhost:5199"),
+				b"",
+				&h
+			),
+			Reply::Forbidden
+		));
+		assert!(matches!(
+			route("POST", "/claude/act", None, b"ok", &h),
+			Reply::Json(_)
+		));
+		assert!(matches!(
+			route("POST", "/claude/act", None, b"bad", &h),
+			Reply::BadRequest
 		));
 		assert_eq!(*got.lock().unwrap(), ["Stop"]);
 	}

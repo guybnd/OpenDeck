@@ -3,5 +3,6 @@
 
 pub mod deck_home;
 pub mod deck_menu;
+pub mod feed;
 pub mod knob;
 pub mod lockdown;
