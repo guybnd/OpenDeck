@@ -27,6 +27,9 @@ static RECORDER: OnceLock<audio::Recorder> = OnceLock::new();
 static RECORDING: Mutex<Option<String>> = Mutex::new(None);
 /// The Claude plugin took this recording (deck UX v2 talk); it gets the text instead of us typing.
 static TO_CLAUDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// This recording types into the focused window; the deck shows its progress (recording,
+/// transcribing, the text) on the home page.
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// What the last push-to-talk did (for the Send / Redo button).
 static LAST: Mutex<Option<send::Last<Settings>>> = Mutex::new(None);
 /// Bumped on every Send / Redo press, so a hold timer knows it's still the same press.
@@ -152,6 +155,10 @@ async fn start(instance: &Instance, settings: &Settings) {
 					.await
 					.unwrap_or(false);
 			TO_CLAUDE.store(took, std::sync::atomic::Ordering::Relaxed);
+			if !took {
+				let _ = tokio::task::spawn_blocking(|| deck::show("listening", "")).await;
+			}
+			SHOWN.store(!took, std::sync::atomic::Ordering::Relaxed);
 			// Load the model while you talk, so release is quick.
 			if !transcribe::is_loaded(m) {
 				tokio::task::spawn_blocking(move || {
@@ -182,6 +189,7 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	let enter = settings.enter;
 	let tuning = transcribe::Tuning::with_words(&settings.words);
 	let to_claude = TO_CLAUDE.swap(false, std::sync::atomic::Ordering::Relaxed);
+	let shown = SHOWN.swap(false, std::sync::atomic::Ordering::Relaxed);
 	let kept = settings.clone();
 	let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
 		// Keep listening briefly after release: the last word often ends right at key-up.
@@ -189,12 +197,16 @@ async fn finish(instance: &Instance, settings: &Settings) {
 		let samples = recorder().stop();
 		if to_claude {
 			deck::report("transcribing", "");
+		} else if shown {
+			deck::show("transcribing", "");
 		}
 		let text = match transcribe::transcribe(m, &samples, &tuning) {
 			Ok(text) => text,
 			Err(error) => {
 				if to_claude {
 					deck::report("cancel", "");
+				} else if shown {
+					deck::show("cancel", "");
 				}
 				return Err(error);
 			}
@@ -203,7 +215,13 @@ async fn finish(instance: &Instance, settings: &Settings) {
 		let delivered = to_claude && deck::report("text", &text);
 		let typed = !text.is_empty() && !delivered;
 		if typed {
-			typing::type_text(&text, enter)?;
+			let result = typing::type_text(&text, enter);
+			if shown {
+				deck::show(if result.is_ok() { "text" } else { "cancel" }, &text);
+			}
+			result?;
+		} else if shown {
+			deck::show("cancel", "");
 		}
 		*LAST.lock().unwrap() = Some(send::Last {
 			settings: kept,

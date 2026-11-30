@@ -27,13 +27,23 @@ pub enum Phase {
 	},
 	/// You cancelled; whatever text arrives is dropped.
 	Cancelled,
+	/// `here` talk: typed into the focused window; shown until `until`.
+	Typed {
+		text: String,
+		until: Instant,
+	},
 }
+
+/// How long a `here` transcript stays on the strip.
+pub const TYPED_SHOWN: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Talk {
 	pub phase: Phase,
 	/// Session it goes to (picked when you started talking).
 	pub session: Option<String>,
+	/// Shown only: push-to-talk types into the focused window itself.
+	pub here: bool,
 	/// Bumped on every change, so a delayed send knows it's still current.
 	pub serial: u64,
 }
@@ -51,6 +61,9 @@ pub struct Message {
 	pub state: String,
 	#[serde(default)]
 	pub text: String,
+	/// Push-to-talk types this itself (Send to: focused window); we only show it.
+	#[serde(default)]
+	pub here: bool,
 }
 
 /// What the caller should do after [`update`].
@@ -64,12 +77,75 @@ pub enum Outcome {
 	SendLater(u64),
 	/// Taken; send the waiting text now (push-to-talk's Send button).
 	SendNow,
+	/// Shown on the deck; push-to-talk still types it (a `here` message). Redraw at the instant.
+	Shown(Option<Instant>),
+}
+
+/// A `here` message: show what push-to-talk is doing while the home page is on the deck.
+fn update_here(
+	talk: &mut Option<Talk>,
+	msg: &Message,
+	home: bool,
+	serial: u64,
+	now: Instant,
+) -> Outcome {
+	if msg.state == "listening" && !home {
+		*talk = None;
+		return Outcome::Declined;
+	}
+	let phase = match msg.state.as_str() {
+		"listening" => Phase::Listening,
+		"transcribing" => Phase::Transcribing,
+		"text" if !msg.text.trim().is_empty() => Phase::Typed {
+			text: msg.text.trim().to_owned(),
+			until: now + TYPED_SHOWN,
+		},
+		_ => {
+			if talk.as_ref().is_some_and(|t| t.here) {
+				*talk = None;
+			}
+			return Outcome::Shown(None);
+		}
+	};
+	if msg.state != "listening" && !talk.as_ref().is_some_and(|t| t.here) {
+		return Outcome::Declined;
+	}
+	let until = match &phase {
+		Phase::Typed { until, .. } => Some(*until),
+		_ => None,
+	};
+	*talk = Some(Talk {
+		phase,
+		session: None,
+		here: true,
+		serial,
+	});
+	Outcome::Shown(until)
+}
+
+/// Drop a `here` transcript whose time on the strip is up. True if it went.
+pub fn expire(now: Instant) -> bool {
+	let mut talk = TALK.lock().unwrap();
+	if matches!(talk.as_ref().map(|t| &t.phase), Some(Phase::Typed { until, .. }) if now >= *until)
+	{
+		*talk = None;
+		true
+	} else {
+		false
+	}
 }
 
 /// Apply a message. `home`: the home page is on the deck; `selected`: its selected session.
 pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant) -> Outcome {
 	let mut talk = TALK.lock().unwrap();
 	let serial = talk.as_ref().map_or(0, |t| t.serial) + 1;
+	if msg.here {
+		return update_here(&mut talk, msg, home, serial, now);
+	}
+	// A shown `here` transcript gives way to anything else.
+	if talk.as_ref().is_some_and(|t| t.here) {
+		*talk = None;
+	}
 	match msg.state.as_str() {
 		"listening" => {
 			if !home {
@@ -79,6 +155,7 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 			*talk = Some(Talk {
 				phase: Phase::Listening,
 				session: selected,
+				here: false,
 				serial,
 			});
 			Outcome::Taken
@@ -102,6 +179,7 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 						at: now + SEND_DELAY,
 					},
 					session: t.session,
+					here: false,
 					serial,
 				});
 				Outcome::SendLater(serial)
@@ -157,6 +235,7 @@ pub fn take_pending(serial: Option<u64>) -> Option<(String, Option<String>)> {
 			phase: Phase::Pending { text, .. },
 			session,
 			serial: s,
+			..
 		}) if serial.is_none_or(|want| want == *s) => {
 			let out = (text.clone(), session.clone());
 			*talk = None;
@@ -223,7 +302,47 @@ mod tests {
 			token: String::new(),
 			state: state.into(),
 			text: text.into(),
+			here: false,
 		}
+	}
+
+	#[test]
+	fn here_is_shown_not_taken() {
+		let now = Instant::now();
+		let mut t = None;
+		let m = |state: &str, text: &str| Message {
+			here: true,
+			..msg(state, text)
+		};
+		assert_eq!(
+			update_here(&mut t, &m("listening", ""), false, 1, now),
+			Outcome::Declined
+		);
+		assert_eq!(
+			update_here(&mut t, &m("listening", ""), true, 1, now),
+			Outcome::Shown(None)
+		);
+		assert!(t.as_ref().unwrap().here);
+		update_here(&mut t, &m("transcribing", ""), true, 2, now);
+		assert_eq!(t.as_ref().unwrap().phase, Phase::Transcribing);
+		assert_eq!(
+			update_here(&mut t, &m("text", " hi "), true, 3, now),
+			Outcome::Shown(Some(now + TYPED_SHOWN))
+		);
+		assert_eq!(
+			t.as_ref().unwrap().phase,
+			Phase::Typed {
+				text: "hi".into(),
+				until: now + TYPED_SHOWN
+			}
+		);
+		update_here(&mut t, &m("cancel", ""), true, 4, now);
+		assert_eq!(t, None);
+		// Not started on the home page: later states aren't shown either.
+		assert_eq!(
+			update_here(&mut t, &m("text", "x"), true, 5, now),
+			Outcome::Declined
+		);
 	}
 
 	// One test walks the shared state through every path, so tests can't interfere.

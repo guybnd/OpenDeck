@@ -140,8 +140,13 @@ pub enum Takeover {
 	Question { text: String, options: Vec<String> },
 	/// Claude said something through `deck_notify`.
 	Message(String),
-	/// You're talking to the selected session (push-to-talk).
-	Talk { phase: TalkView, text: String },
+	/// You're talking (push-to-talk): to the selected session, or (`here`) into the focused
+	/// window, which the deck only shows.
+	Talk {
+		phase: TalkView,
+		text: String,
+		here: bool,
+	},
 }
 
 /// Talk takeover phases, as shown.
@@ -151,6 +156,8 @@ pub enum TalkView {
 	Transcribing,
 	/// Sending in n seconds.
 	Sending(u64),
+	/// Typed into the focused window (shown briefly).
+	Typed,
 }
 
 /// One key on the action row.
@@ -208,6 +215,8 @@ pub fn actions(takeover: &Takeover, selected: Option<&Session>) -> [Act; 3] {
 			phase: TalkView::Sending(_),
 			..
 		} => [Act::SendNow, Act::Cancel, Act::Edit],
+		// Typing into the focused window: nothing on the deck can stop it.
+		Takeover::Talk { here: true, .. } => [Act::Blank, Act::Blank, Act::Blank],
 		Takeover::Talk { .. } => [Act::Blank, Act::Cancel, Act::Blank],
 		Takeover::None => match selected.map(|s| s.state) {
 			None => [Act::Launchpad, Act::OpenApp, Act::Blank],
@@ -469,7 +478,19 @@ mod tests {
 		let talk = |phase| Takeover::Talk {
 			phase,
 			text: "x".into(),
+			here: false,
 		};
+		assert_eq!(
+			actions(
+				&Takeover::Talk {
+					phase: TalkView::Listening,
+					text: String::new(),
+					here: true
+				},
+				None
+			),
+			[Act::Blank, Act::Blank, Act::Blank]
+		);
 		assert_eq!(
 			actions(&talk(TalkView::Sending(2)), None),
 			[Act::SendNow, Act::Cancel, Act::Edit]

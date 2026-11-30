@@ -266,15 +266,20 @@ pub fn strip(
 		}
 		Takeover::Question { text, .. } => ("CLAUDE ASKS".to_owned(), WAIT, text.clone(), false),
 		Takeover::Message(text) => ("FROM CLAUDE".to_owned(), VIOLET, text.clone(), false),
-		Takeover::Talk { phase, text } => {
-			let to = session_name.unwrap_or("Claude");
+		Takeover::Talk { phase, text, here } => {
+			let to = if *here {
+				"→ where you're typing"
+			} else {
+				session_name.unwrap_or("Claude")
+			};
 			let (label, colour) = match phase {
-				TalkView::Listening => (format!("● LISTENING · {to}"), ERR),
+				TalkView::Listening => (format!("● RECORDING · {to}"), ERR),
 				TalkView::Transcribing => (format!("TRANSCRIBING · {to}"), WORK),
 				TalkView::Sending(n) => (
-					format!("SENDING IN {n} s · {to} · turn a knob to cancel"),
+					format!("SENDING IN {n} s · {to} · ▶ now · knob cancels"),
 					WAIT,
 				),
+				TalkView::Typed => ("TYPED · tap ▶ to send · hold ▶ to redo".to_owned(), DONE),
 			};
 			let body = if text.is_empty() {
 				"Speak now…".to_owned()
@@ -512,6 +517,7 @@ mod tests {
 			&Takeover::Talk {
 				phase: TalkView::Sending(2),
 				text: "run it".into(),
+				here: false,
 			},
 			Some("woke"),
 			3,

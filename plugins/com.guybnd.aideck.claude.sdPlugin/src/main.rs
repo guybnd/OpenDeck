@@ -540,6 +540,14 @@ fn on_talk(body: &[u8]) -> String {
 		if outcome == talk::Outcome::SendNow {
 			rt.spawn(deliver_talk(None, true));
 		}
+		if let talk::Outcome::Shown(Some(until)) = outcome {
+			rt.spawn(async move {
+				tokio::time::sleep_until(until.into()).await;
+				if talk::expire(Instant::now()) {
+					redraw().await;
+				}
+			});
+		}
 		if let talk::Outcome::SendLater(serial) = outcome {
 			rt.spawn(async move {
 				// Redraw the countdown, then send if nobody cancelled.
@@ -1466,9 +1474,13 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 				text.clone(),
 			)),
 			talk::Phase::Cancelled => None,
+			talk::Phase::Typed { text, until } => {
+				(Instant::now() < *until).then(|| (home::TalkView::Typed, text.clone()))
+			}
 		};
 		if let Some((phase, text)) = view {
-			return (home::Takeover::Talk { phase, text }, name);
+			let here = t.here;
+			return (home::Takeover::Talk { phase, text, here }, name);
 		}
 	}
 	if let Some((session, tool, detail, queued)) = permissions::oldest_detail() {

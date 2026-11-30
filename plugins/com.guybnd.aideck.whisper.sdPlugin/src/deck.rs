@@ -43,10 +43,20 @@ pub fn accepted(response: &str) -> bool {
 /// Report `state` ("listening", "transcribing", "text", "cancel"). Returns true if the Claude
 /// plugin took it (for "text": it will deliver the words, so don't type them).
 pub fn report(state: &str, text: &str) -> bool {
+	post(state, text, false)
+}
+
+/// Same states for talk we type ourselves (Send to: focused window): the deck only shows it.
+pub fn show(state: &str, text: &str) {
+	post(state, text, true);
+}
+
+fn post(state: &str, text: &str, here: bool) -> bool {
 	let Some(token) = token() else {
 		return false;
 	};
-	let body = serde_json::json!({ "token": token, "state": state, "text": text }).to_string();
+	let body = serde_json::json!({ "token": token, "state": state, "text": text, "here": here })
+		.to_string();
 	let send = || -> std::io::Result<String> {
 		let addr: SocketAddr = ADDR.parse().expect("valid address");
 		let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT)?;
