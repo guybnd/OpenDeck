@@ -11,6 +11,24 @@ powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # fmt, cl
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop any dev OpenDeck, relaunch this checkout in its own window
 ```
 
+### Worktrees (one per task)
+
+Parallel tasks each get their own worktree **inside** the checkout, so sessions started in `E:\Git\aideck` keep its permission allow rules (`.claude\settings.local.json`, not committed) while they work there:
+
+```powershell
+cd E:\Git\aideck
+git fetch origin main
+git worktree add .worktrees\<task> -b <branch> origin/main
+cd .worktrees\<task>
+powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test
+# when merged:
+cd E:\Git\aideck; git worktree remove .worktrees\<task>; git branch -D <branch>
+```
+
+- `.worktrees/` is gitignored. Deno and the main checkout's Vite watcher skip it, so the main checkout's lint, tests and dev server don't pick up worktree files.
+- Each worktree has its own `src-tauri\target`, so its first build is a cold one. Avoid two cold builds at the same time.
+- Old sibling worktrees (`E:\Git\aideck-*`) still work, but new ones go in `.worktrees`.
+
 ### Restarting the dev app (`-Restart`)
 
 The one way agents (and Guy) restart the dev app. Run it from the checkout/worktree you want to show.

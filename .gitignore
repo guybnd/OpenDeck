@@ -5,6 +5,9 @@ node_modules
 **/target
 /src-tauri/gen
 .env
+
+# fork: task worktrees live inside the checkout (see docs/fork/DEV.md)
+/.worktrees
 .env.*
 !.env.example
 vite.config.js.timestamp-*
