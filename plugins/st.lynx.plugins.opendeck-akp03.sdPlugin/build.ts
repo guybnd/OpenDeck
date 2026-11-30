@@ -22,7 +22,10 @@ async function copyDir(from: string, to: string) {
 
 if (import.meta.main) {
 	if (Deno.args.length < 2) Deno.exit(1);
-	const [outDir, target] = Deno.args;
+	// build.rs passes fs::canonicalize output, which on Windows is a verbatim `\\?\E:\...` path.
+	// Verbatim paths reject `/` separators, so drop the prefix before joining with `/`.
+	const outDir = Deno.args[0].replace(/^\\\\\?\\/, "");
+	const target = Deno.args[1];
 
 	await Deno.remove(outDir, { recursive: true }).catch((error) => {
 		if (!(error instanceof Deno.errors.NotFound)) throw error;
@@ -33,7 +36,11 @@ if (import.meta.main) {
 
 	// --locked: build exactly the vendored Cargo.lock (pinned mirajazz etc.), never re-resolve.
 	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", "target"];
-	if (!(await new Deno.Command("cargo", { args }).spawn().status).success) Deno.exit(1);
+	// Under `cargo clippy -D warnings` the clippy wrapper leaks into this nested build via env and
+	// lints vendored upstream code we don't own. Drop it so the plugin builds with plain rustc.
+	const env = Deno.env.toObject();
+	for (const key of ["RUSTC_WORKSPACE_WRAPPER", "CLIPPY_ARGS", "CLIPPY_CONF_DIR"]) delete env[key];
+	if (!(await new Deno.Command("cargo", { args, env, clearEnv: true }).spawn().status).success) Deno.exit(1);
 
 	const { built, shipped } = binaryName(target);
 	await Deno.copyFile(`target/${target}/release/${built}`, `${outDir}/${shipped}`);
