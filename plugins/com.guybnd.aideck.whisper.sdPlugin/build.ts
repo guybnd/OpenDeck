@@ -56,6 +56,69 @@ export async function findLibclang(env: Record<string, string>): Promise<string 
 	return undefined;
 }
 
+async function subdirs(dir: string): Promise<string[]> {
+	const names: string[] = [];
+	try {
+		for await (const e of Deno.readDir(dir)) if (e.isDirectory) names.push(e.name);
+	} catch {
+		// missing folder
+	}
+	return names;
+}
+
+/// Highest dotted version among folder names (e.g. "10.0.26100.0", "14.44.35207").
+export function newest(names: string[]): string | undefined {
+	const parts = (v: string) => v.split(".").map((n) => parseInt(n, 10) || 0);
+	return names
+		.filter((n) => /^\d+(\.\d+)*$/.test(n))
+		.sort((a, b) => {
+			const [x, y] = [parts(a), parts(b)];
+			for (let i = 0; i < Math.max(x.length, y.length); i++) {
+				if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+			}
+			return 0;
+		})
+		.at(-1);
+}
+
+/// Header folders clang needs to parse whisper.h on Windows: its own builtin headers plus the
+/// MSVC and Windows SDK ones. `INCLUDE` (a VS dev shell) wins; otherwise found on disk.
+export async function windowsIncludes(env: Record<string, string>, libclang: string): Promise<string[]> {
+	const dirs: string[] = [];
+	const llvm = `${libclang}\\..\\lib\\clang`;
+	const clangVer = newest(await subdirs(llvm));
+	if (clangVer) dirs.push(`${llvm}\\${clangVer}\\include`);
+	if (env["INCLUDE"]) return [...dirs, ...env["INCLUDE"].split(";").filter(Boolean)];
+	for (const root of [env["ProgramFiles(x86)"], env["ProgramFiles"]]) {
+		if (!root) continue;
+		for (const year of await subdirs(`${root}\\Microsoft Visual Studio`)) {
+			for (const edition of await subdirs(`${root}\\Microsoft Visual Studio\\${year}`)) {
+				const msvc = `${root}\\Microsoft Visual Studio\\${year}\\${edition}\\VC\\Tools\\MSVC`;
+				const ver = newest(await subdirs(msvc));
+				if (ver && !dirs.some((d) => d.includes("\\VC\\Tools\\MSVC\\"))) dirs.push(`${msvc}\\${ver}\\include`);
+			}
+		}
+	}
+	const kits = `${env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)"}\\Windows Kits\\10\\Include`;
+	const sdk = newest(await subdirs(kits));
+	if (sdk) for (const part of ["ucrt", "um", "shared"]) dirs.push(`${kits}\\${sdk}\\${part}`);
+	return dirs;
+}
+
+/// BINDGEN_EXTRA_CLANG_ARGS value: quoted `-I` flags with forward slashes (bindgen splits it
+/// shell-style, and backslashes or spaces would break that).
+export function clangArgs(dirs: string[]): string {
+	return dirs.map((d) => `"-I${d.replaceAll("\\", "/").replace(/\/+$/, "")}"`).join(" ");
+}
+
+if (import.meta.main && Deno.args[0] === "--clang-args") {
+	// For dev.ps1, which runs this plugin's cargo steps directly.
+	const env = Deno.env.toObject();
+	const libclang = await findLibclang(env);
+	if (libclang) console.log(clangArgs(await windowsIncludes(env, libclang)));
+	Deno.exit(0);
+}
+
 if (import.meta.main) {
 	if (Deno.args.length < 2) Deno.exit(1);
 	// build.rs passes a verbatim `\\?\E:\...` path on Windows, which rejects `/` separators.
@@ -83,6 +146,11 @@ if (import.meta.main) {
 			Deno.exit(0);
 		}
 		env["LIBCLANG_PATH"] = libclang;
+		// Without these, clang can't find stdbool.h / stdio.h and bindgen falls back to the
+		// (wrong-layout) bundled bindings.
+		if (!env["BINDGEN_EXTRA_CLANG_ARGS"]) {
+			env["BINDGEN_EXTRA_CLANG_ARGS"] = clangArgs(await windowsIncludes(env, libclang));
+		}
 	} else {
 		env["WHISPER_DONT_GENERATE_BINDINGS"] = "1";
 	}
