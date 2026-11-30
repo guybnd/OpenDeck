@@ -54,10 +54,10 @@ pub const MODELS: &[Model] = &[
 	},
 ];
 
-/// small.en on CPU and GPU. On Guy's clips it was the cleanest; Turbo q5_0 invented a phrase on
-/// a quiet clip. The GPU makes it fast (~1.7 s per CLI call including load, less with the model
-/// kept loaded) where his busy CPU took ~9 s.
-pub const DEFAULT: &str = "small.en";
+/// GPU builds: full-precision Large v3 Turbo (Field notes' model): fewest errors on Guy's real
+/// clips (10 vs small.en's 12 over 84 words), ~1 s with the model kept loaded. CPU builds:
+/// small.en (Turbo takes 12+ s on his CPU).
+pub const DEFAULT: &str = if GPU { "large-v3-turbo" } else { "small.en" };
 
 /// Built with CUDA (see build.ts).
 pub const GPU: bool = cfg!(feature = "cuda");
