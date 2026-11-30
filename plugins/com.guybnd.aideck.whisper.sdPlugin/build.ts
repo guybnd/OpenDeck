@@ -38,6 +38,24 @@ export async function findCmake(env: Record<string, string>): Promise<string | u
 	return undefined;
 }
 
+async function exists(path: string): Promise<boolean> {
+	try {
+		await Deno.stat(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/// Folder holding libclang.dll: $LIBCLANG_PATH, or the default LLVM install.
+export async function findLibclang(env: Record<string, string>): Promise<string | undefined> {
+	const candidates = [env["LIBCLANG_PATH"], `${env["ProgramFiles"] ?? "C:\\Program Files"}\\LLVM\\bin`];
+	for (const dir of candidates) {
+		if (dir && (await exists(`${dir}\\libclang.dll`))) return dir;
+	}
+	return undefined;
+}
+
 if (import.meta.main) {
 	if (Deno.args.length < 2) Deno.exit(1);
 	// build.rs passes a verbatim `\\?\E:\...` path on Windows, which rejects `/` separators.
@@ -51,12 +69,22 @@ if (import.meta.main) {
 	const env = Deno.env.toObject();
 	// Under `cargo clippy` the wrapper leaks into this nested build via env; build with plain rustc.
 	for (const key of ["RUSTC_WORKSPACE_WRAPPER", "CLIPPY_ARGS", "CLIPPY_CONF_DIR"]) delete env[key];
-	// Use whisper-rs-sys's bundled bindings: no libclang needed.
-	env["WHISPER_DONT_GENERATE_BINDINGS"] = "1";
 	const cmake = await findCmake(env);
 	if (!cmake) {
 		console.warn("aideck-whisper: CMake not found, skipping the push-to-talk plugin.");
 		Deno.exit(0);
+	}
+	// whisper-rs-sys's bundled bindings are generated on Linux and have the wrong layouts on
+	// Windows, so there we generate them, which needs libclang (LLVM).
+	if (target.includes("windows")) {
+		const libclang = await findLibclang(env);
+		if (!libclang) {
+			console.warn("aideck-whisper: libclang (LLVM) not found, skipping the push-to-talk plugin. Install: winget install LLVM.LLVM");
+			Deno.exit(0);
+		}
+		env["LIBCLANG_PATH"] = libclang;
+	} else {
+		env["WHISPER_DONT_GENERATE_BINDINGS"] = "1";
 	}
 	if (cmake !== "cmake") env["PATH"] = `${cmake};${env["PATH"] ?? env["Path"] ?? ""}`;
 

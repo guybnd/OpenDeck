@@ -56,13 +56,17 @@ if ($Test) {
 		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src }; KnownUpstream = $true },
 		@{ Name = 'svelte-check'; Dir = '.'; Cmd = { deno task check } }
 	)
-	# fork: whisper.cpp (push-to-talk plugin) builds with CMake and bundled bindings (no libclang).
-	$env:WHISPER_DONT_GENERATE_BINDINGS = '1'
+	# fork: whisper.cpp (push-to-talk plugin) needs CMake, and libclang to generate Windows bindings.
+	# Without them build.ts skips the plugin, so its test steps are skipped too.
+	$skipWhisper = $false
+	if (-not $env:LIBCLANG_PATH -and (Test-Path "$env:ProgramFiles\LLVM\bin\libclang.dll")) { $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin" }
+	if (-not $env:LIBCLANG_PATH) { $skipWhisper = $true; Write-Warning 'libclang (LLVM) not found: skipping push-to-talk plugin steps (install: winget install LLVM.LLVM).' }
 	if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 		$vsCmake = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe", "$env:ProgramFiles\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
 		if ($vsCmake) { $env:PATH = "$($vsCmake.DirectoryName);$env:PATH" }
-		else { Write-Warning 'CMake not found: the push-to-talk plugin steps will fail (install: winget install Kitware.CMake).' }
+		else { $skipWhisper = $true; Write-Warning 'CMake not found: skipping push-to-talk plugin steps (install: winget install Kitware.CMake).' }
 	}
+	if ($skipWhisper) { $steps = @($steps | Where-Object { $_.Name -notlike 'whisper plugin*' }) }
 	$root = Get-Location
 	$failed = @(); $known = @()
 	foreach ($s in $steps) {
