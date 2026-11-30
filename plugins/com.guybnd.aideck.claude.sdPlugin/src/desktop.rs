@@ -32,8 +32,17 @@ fn roots() -> Vec<PathBuf> {
 	roots.into_iter().filter(|r| r.is_dir()).collect()
 }
 
+/// A Code session as the desktop app knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopSession {
+	/// `local_<id>`, for [`continue_url`].
+	pub local_id: String,
+	/// The title the app shows in its sidebar.
+	pub title: Option<String>,
+}
+
 /// Search `dir` (recursively, bounded) for `local_*.json` whose `cliSessionId` is `cli_id`.
-pub fn find_in(dir: &Path, cli_id: &str, depth: usize) -> Option<String> {
+pub fn find_in(dir: &Path, cli_id: &str, depth: usize) -> Option<DesktopSession> {
 	let entries = std::fs::read_dir(dir).ok()?;
 	let mut subdirs = Vec::new();
 	for entry in entries.flatten() {
@@ -55,7 +64,16 @@ pub fn find_in(dir: &Path, cli_id: &str, depth: usize) -> Option<String> {
 			continue;
 		};
 		if value.get("cliSessionId").and_then(|v| v.as_str()) == Some(cli_id) {
-			return Some(stem.to_owned());
+			let title = value
+				.get("title")
+				.and_then(|v| v.as_str())
+				.map(str::trim)
+				.filter(|t| !t.is_empty())
+				.map(str::to_owned);
+			return Some(DesktopSession {
+				local_id: stem.to_owned(),
+				title,
+			});
 		}
 	}
 	if depth == 0 {
@@ -67,7 +85,7 @@ pub fn find_in(dir: &Path, cli_id: &str, depth: usize) -> Option<String> {
 }
 
 /// The desktop app's `local_<id>` for a hook session id, if the app knows it.
-pub fn desktop_session(cli_id: &str) -> Option<String> {
+pub fn desktop_session(cli_id: &str) -> Option<DesktopSession> {
 	if cli_id.is_empty() {
 		return None;
 	}
@@ -102,8 +120,17 @@ mod tests {
 		std::fs::write(dir.join("local_bad.json"), "not json").unwrap();
 
 		assert_eq!(
-			find_in(&root, "uuid-2", MAX_DEPTH).as_deref(),
-			Some("local_def")
+			find_in(&root, "uuid-2", MAX_DEPTH),
+			Some(DesktopSession {
+				local_id: "local_def".into(),
+				title: None
+			})
+		);
+		assert_eq!(
+			find_in(&root, "uuid-1", MAX_DEPTH)
+				.and_then(|d| d.title)
+				.as_deref(),
+			Some("x")
 		);
 		assert_eq!(
 			find_in(&root, "uuid-3", MAX_DEPTH),

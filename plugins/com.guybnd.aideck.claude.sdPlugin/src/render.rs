@@ -74,7 +74,21 @@ fn data_url(svg: &str) -> String {
 }
 
 fn key(background: &str, lines: &[String], sub: &str, sub_colour: &str) -> String {
+	key_with(background, lines, sub, sub_colour, false)
+}
+
+/// `selected`: white frame (the big knob's current session).
+fn key_with(
+	background: &str,
+	lines: &[String],
+	sub: &str,
+	sub_colour: &str,
+	selected: bool,
+) -> String {
 	let mut text = String::new();
+	if selected {
+		text.push_str(r##"<rect x="4" y="4" width="136" height="136" rx="16" fill="none" stroke="#ffffff" stroke-width="8"/>"##);
+	}
 	let top = if lines.len() > 1 { 56 } else { 72 };
 	for (i, line) in lines.iter().enumerate() {
 		text.push_str(&format!(
@@ -99,7 +113,7 @@ fn shorten(text: &str, max: usize) -> String {
 }
 
 /// `pending_tool`: a permission prompt is waiting on this session for that tool.
-pub fn session_key(session: &Session, pending_tool: Option<&str>) -> String {
+pub fn session_key(session: &Session, pending_tool: Option<&str>, selected: bool) -> String {
 	let text_colour = if session.state == State::Waiting {
 		"#1c1917"
 	} else {
@@ -109,12 +123,67 @@ pub fn session_key(session: &Session, pending_tool: Option<&str>) -> String {
 		Some(tool) => format!("allow {}?", shorten(tool, 6)),
 		None => label(session.state).to_owned(),
 	};
-	key(
+	key_with(
 		colour(session.state),
 		&wrap(&session.name()),
 		&sub,
 		text_colour,
+		selected,
 	)
+}
+
+/// Break text into key lines of at most `width` chars, at word boundaries where possible.
+pub fn text_lines(text: &str, width: usize) -> Vec<String> {
+	let mut lines: Vec<String> = Vec::new();
+	let mut current = String::new();
+	for word in text.split_whitespace() {
+		let mut word: Vec<char> = word.chars().collect();
+		while word.len() > width {
+			if !current.is_empty() {
+				lines.push(std::mem::take(&mut current));
+			}
+			lines.push(word.drain(..width).collect());
+		}
+		let word: String = word.into_iter().collect();
+		if word.is_empty() {
+			continue;
+		}
+		let len = current.chars().count();
+		if len > 0 && len + 1 + word.chars().count() > width {
+			lines.push(std::mem::take(&mut current));
+		}
+		if !current.is_empty() {
+			current.push(' ');
+		}
+		current.push_str(&word);
+	}
+	if !current.is_empty() {
+		lines.push(current);
+	}
+	lines
+}
+
+/// F4 title line: spread `text` over `keys` keys (two lines each), in order.
+pub fn title_line(text: &str, keys: usize, colour_of: &str) -> Vec<String> {
+	const PER_KEY: usize = 2;
+	let mut lines = text_lines(text, 9);
+	let capacity = keys * PER_KEY;
+	if lines.len() > capacity && capacity > 0 {
+		lines.truncate(capacity);
+		let last = lines.last_mut().unwrap();
+		*last = shorten(&format!("{last}…"), 9);
+	}
+	(0..keys)
+		.map(|k| {
+			let chunk: Vec<String> = lines
+				.iter()
+				.skip(k * PER_KEY)
+				.take(PER_KEY)
+				.cloned()
+				.collect();
+			key(colour_of, &chunk, "", "#000")
+		})
+		.collect()
 }
 
 /// "Who needs me" key: how many sessions are waiting / done.
@@ -221,10 +290,12 @@ mod tests {
 			id: "x".into(),
 			cwd: "E:\\Git\\a<b>&c".into(),
 			state: State::Waiting,
+			title: None,
 			last_event: Instant::now(),
 		};
-		let svg = decode(&session_key(&s, None));
-		assert!(decode(&session_key(&s, Some("Bash"))).contains("allow Bash?"));
+		let svg = decode(&session_key(&s, None, false));
+		assert!(decode(&session_key(&s, None, true)).contains("stroke-width"));
+		assert!(decode(&session_key(&s, Some("Bash"), false)).contains("allow Bash?"));
 		assert!(svg.starts_with("<svg"));
 		assert!(svg.contains(colour(State::Waiting)));
 		assert!(svg.contains("a&lt;b&gt;&amp;c"));
@@ -236,6 +307,29 @@ mod tests {
 		let url = empty_key(true);
 		let body = url.strip_prefix("data:image/svg+xml,").unwrap();
 		assert!(!body.contains('#') && !body.contains('"') && !body.contains('<'));
+	}
+
+	#[test]
+	fn text_lines_wrap_words() {
+		assert_eq!(
+			text_lines("Fix the login page tests", 9),
+			["Fix the", "login", "page", "tests"]
+		);
+		assert_eq!(
+			text_lines("averyveryverylongword x", 9),
+			["averyvery", "verylongw", "ord x"]
+		);
+		assert!(text_lines("", 9).is_empty());
+	}
+
+	#[test]
+	fn title_line_spreads_over_keys() {
+		let keys = title_line("Fix the login page tests and more words here", 2, "#111");
+		assert_eq!(keys.len(), 2);
+		let second = decode(&keys[1]);
+		assert!(second.contains("page") && second.contains("…"));
+		assert!(decode(&keys[0]).contains("Fix the"));
+		assert_eq!(title_line("hi", 3, "#111").len(), 3);
 	}
 
 	#[test]

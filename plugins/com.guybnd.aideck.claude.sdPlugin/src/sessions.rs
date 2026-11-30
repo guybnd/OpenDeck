@@ -39,14 +39,18 @@ pub struct Session {
 	pub id: String,
 	pub cwd: String,
 	pub state: State,
+	/// Title from the Claude desktop app, when it knows this session.
+	pub title: Option<String>,
 	#[serde(skip)]
 	pub last_event: Instant,
 }
 
 impl Session {
-	/// Short label for a key: the last folder of the working directory.
+	/// Short label for a key: the app's title, else the last folder of the working directory.
 	pub fn name(&self) -> String {
-		project_name(&self.cwd)
+		self.title
+			.clone()
+			.unwrap_or_else(|| project_name(&self.cwd))
 	}
 }
 
@@ -91,6 +95,7 @@ impl Store {
 					id: event.session_id.clone(),
 					cwd: event.cwd.clone(),
 					state: State::Idle,
+					title: None,
 					last_event: now,
 				});
 				self.sessions.len() - 1
@@ -106,6 +111,17 @@ impl Store {
 			session.state = next;
 		}
 		is_new || before != (session.state, session.cwd.clone())
+	}
+
+	/// Set a session's desktop title. Returns true if it changed.
+	pub fn set_title(&mut self, id: &str, title: Option<String>) -> bool {
+		match self.sessions.iter_mut().find(|s| s.id == id) {
+			Some(s) if s.title != title => {
+				s.title = title;
+				true
+			}
+			_ => false,
+		}
 	}
 
 	/// You looked at it: a finished session goes back to idle.

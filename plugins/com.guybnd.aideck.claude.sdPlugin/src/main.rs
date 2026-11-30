@@ -35,6 +35,7 @@ const NEW: &str = "com.guybnd.aideck.claude.new";
 const MODE: &str = "com.guybnd.aideck.claude.mode";
 const MODEL: &str = "com.guybnd.aideck.claude.model";
 const EFFORT: &str = "com.guybnd.aideck.claude.effort";
+const TITLE_LINE: &str = "com.guybnd.aideck.claude.titleline";
 
 /// Volume change per knob tick.
 const VOLUME_STEP: f32 = 0.02;
@@ -43,6 +44,11 @@ static STORE: LazyLock<Mutex<Store>> = LazyLock::new(Default::default);
 /// How many sessions the session keys are scrolled by (big knob).
 static OFFSET: AtomicUsize = AtomicUsize::new(0);
 static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+/// F4: session picked with the big knob (its id).
+static SELECTED: Mutex<Option<String>> = Mutex::new(None);
+/// Sessions we already looked up in the desktop app's files.
+static TITLES_TRIED: LazyLock<Mutex<std::collections::HashSet<String>>> =
+	LazyLock::new(Default::default);
 static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 /// Last image sent per instance, so we only send changes.
 static SENT: LazyLock<tokio::sync::Mutex<HashMap<String, String>>> =
@@ -93,13 +99,25 @@ async fn redraw() {
 	);
 	let offset = OFFSET.load(Ordering::Relaxed);
 	let hooks = HOOKS_INSTALLED.load(Ordering::Relaxed);
+	let selected = {
+		let mut sel = SELECTED.lock().unwrap();
+		if sel
+			.as_ref()
+			.is_some_and(|id| !sessions.iter().any(|s| &s.id == id))
+		{
+			*sel = None;
+		}
+		sel.clone()
+	};
 	let mut sent = SENT.lock().await;
 	for keys in groups {
 		for (i, instance) in keys.iter().enumerate() {
 			let image = match sessions.get(offset + i) {
-				Some(session) => {
-					render::session_key(session, permissions::pending_for(&session.id).as_deref())
-				}
+				Some(session) => render::session_key(
+					session,
+					permissions::pending_for(&session.id).as_deref(),
+					selected.as_deref() == Some(session.id.as_str()),
+				),
 				None => render::empty_key(hooks || i > 0),
 			};
 			if sent.get(&instance.instance_id) != Some(&image) {
@@ -158,6 +176,75 @@ async fn redraw() {
 			sent.insert(instance.instance_id.clone(), image.clone());
 		}
 	}
+	redraw_title_line(&sessions, &mut sent).await;
+}
+
+/// F4: the big knob's session (or the first), for the title line and a knob press.
+fn selected_session(sessions: &[sessions::Session]) -> Option<sessions::Session> {
+	let sel = SELECTED.lock().unwrap().clone();
+	sel.and_then(|id| sessions.iter().find(|s| s.id == id).cloned())
+		.or_else(|| sessions.first().cloned())
+}
+
+async fn redraw_title_line(sessions: &[sessions::Session], sent: &mut HashMap<String, String>) {
+	let mut by_device: HashMap<String, Vec<Arc<Instance>>> = HashMap::new();
+	for instance in visible_instances(TITLE_LINE).await {
+		by_device
+			.entry(instance.device_id.clone())
+			.or_default()
+			.push(instance);
+	}
+	let session = selected_session(sessions);
+	let (text, colour) = match &session {
+		Some(s) => (
+			format!("{} · {}", s.name(), render::label(s.state)),
+			render::colour(s.state),
+		),
+		None => ("No Claude sessions".to_owned(), "#111113"),
+	};
+	for (_, mut keys) in by_device {
+		keys.sort_by_key(|i| i.coordinates.map(|c| (c.row, c.column)));
+		for (instance, image) in keys
+			.iter()
+			.zip(render::title_line(&text, keys.len(), colour))
+		{
+			if sent.get(&instance.instance_id) != Some(&image)
+				&& instance.set_image(Some(image.clone()), None).await.is_ok()
+			{
+				sent.insert(instance.instance_id.clone(), image);
+			}
+		}
+	}
+}
+
+/// Look up desktop titles for sessions we haven't tried yet (or `retry` all untitled ones).
+fn refresh_titles(retry: bool) {
+	let todo: Vec<String> = {
+		let store = STORE.lock().unwrap();
+		let mut tried = TITLES_TRIED.lock().unwrap();
+		let ids: Vec<String> = store
+			.sessions()
+			.iter()
+			.filter(|s| s.title.is_none() && (retry || !tried.contains(&s.id)))
+			.map(|s| s.id.clone())
+			.collect();
+		tried.extend(ids.iter().cloned());
+		ids
+	};
+	if todo.is_empty() {
+		return;
+	}
+	std::thread::spawn(move || {
+		let mut changed = false;
+		for id in todo {
+			if let Some(found) = desktop::desktop_session(&id) {
+				changed |= STORE.lock().unwrap().set_title(&id, found.title);
+			}
+		}
+		if changed {
+			spawn_redraw();
+		}
+	});
 }
 
 /// Successive "who needs me" presses walk through everyone who's waiting.
@@ -188,7 +275,7 @@ async fn open_session(instance: &Instance, cli_id: String) {
 		.flatten();
 	match local {
 		Some(local) => {
-			if let Err(error) = open_url(desktop::continue_url(&local)).await {
+			if let Err(error) = open_url(desktop::continue_url(&local.local_id)).await {
 				log::warn!("open_url failed: {error}");
 			}
 			// The link only switches the app's view; still raise the window.
@@ -445,19 +532,85 @@ impl Action for ScrollAction {
 		ticks: i16,
 		_: bool,
 	) -> OpenActionResult<()> {
-		let current = OFFSET.load(Ordering::Relaxed) as i64;
-		OFFSET.store((current + ticks as i64).max(0) as usize, Ordering::Relaxed);
+		// F4: move the selection through sessions; session keys scroll to keep it in view.
+		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		if sessions.is_empty() {
+			return Ok(());
+		}
+		let current = {
+			let sel = SELECTED.lock().unwrap();
+			sel.as_ref()
+				.and_then(|id| sessions.iter().position(|s| &s.id == id))
+		};
+		let next = match current {
+			Some(i) => (i as i64 + ticks as i64).clamp(0, sessions.len() as i64 - 1) as usize,
+			None => 0,
+		};
+		*SELECTED.lock().unwrap() = Some(sessions[next].id.clone());
+		let keys = session_keys().await.iter().map(Vec::len).max().unwrap_or(0);
+		let offset = OFFSET.load(Ordering::Relaxed);
+		if keys > 0 {
+			if next < offset {
+				OFFSET.store(next, Ordering::Relaxed);
+			} else if next >= offset + keys {
+				OFFSET.store(next + 1 - keys, Ordering::Relaxed);
+			}
+		}
 		redraw().await;
 		Ok(())
 	}
 
 	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
-		focus_claude(instance).await;
+		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		match selected_session(&sessions) {
+			Some(s) => {
+				if STORE.lock().unwrap().acknowledge(&s.id) {
+					redraw().await;
+				}
+				open_session(instance, s.id).await;
+			}
+			None => focus_claude(instance).await,
+		}
+		Ok(())
+	}
+
+	async fn key_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		self.dial_down(instance, settings).await
+	}
+}
+
+/// F4: a row of keys that reads as one line: the big knob's session title and state.
+struct TitleLineAction;
+#[async_trait]
+impl Action for TitleLineAction {
+	const UUID: ActionUuid = TITLE_LINE;
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		redraw().await;
 		Ok(())
 	}
 
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
-		focus_claude(instance).await;
+		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		match selected_session(&sessions) {
+			Some(s) => open_session(instance, s.id).await,
+			None => focus_claude(instance).await,
+		}
 		Ok(())
 	}
 }
@@ -632,6 +785,7 @@ async fn main() -> OpenActionResult<()> {
 			}
 			let changed = STORE.lock().unwrap().apply(&event, Instant::now());
 			if changed {
+				refresh_titles(false);
 				spawn_redraw();
 			}
 			// Runs on its own server thread, so holding it doesn't block other hooks.
@@ -649,6 +803,7 @@ async fn main() -> OpenActionResult<()> {
 		loop {
 			tick.tick().await;
 			STORE.lock().unwrap().expire(Instant::now());
+			refresh_titles(true);
 			refresh_hooks_installed();
 			redraw().await;
 		}
@@ -666,6 +821,7 @@ async fn main() -> OpenActionResult<()> {
 	register_action(DecisionAction::<1>).await;
 	register_action(DecisionAction::<2>).await;
 	register_action(ScrollAction).await;
+	register_action(TitleLineAction).await;
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;
