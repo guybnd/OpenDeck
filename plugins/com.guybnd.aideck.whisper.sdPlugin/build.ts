@@ -156,11 +156,25 @@ if (import.meta.main) {
 	}
 	if (cmake !== "cmake") env["PATH"] = `${cmake};${env["PATH"] ?? env["Path"] ?? ""}`;
 
-	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", "target"];
+	const targetDir = await whisperTargetDir(env, target);
+	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", targetDir];
 	if (!(await new Deno.Command("cargo", { args, env, clearEnv: true }).spawn().status).success) Deno.exit(1);
 
 	await copyDir("assets", outDir);
 	const exe = target.includes("windows") ? "aideck-whisper.exe" : "aideck-whisper";
 	await Deno.mkdir(`${outDir}/${target}/bin`, { recursive: true });
-	await Deno.copyFile(`target/${target}/release/${exe}`, `${outDir}/${target}/bin/${exe}`);
+	await Deno.copyFile(`${targetDir}/${target}/release/${exe}`, `${outDir}/${target}/bin/${exe}`);
+}
+
+// whisper.cpp's CMake try-compile nests deep under the target dir, and MSBuild's FileTracker
+// fails past MAX_PATH (FTK1011). From a worktree (`.worktrees\<name>\...`) the path is too long,
+// so on Windows long checkouts build in a short per-checkout dir under %LOCALAPPDATA%.
+// AIDECK_WHISPER_TARGET_DIR overrides.
+async function whisperTargetDir(env: Record<string, string>, target: string): Promise<string> {
+	if (env["AIDECK_WHISPER_TARGET_DIR"]) return env["AIDECK_WHISPER_TARGET_DIR"];
+	const local = env["LOCALAPPDATA"];
+	if (!target.includes("windows") || !local || Deno.cwd().length <= 60) return "target";
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(Deno.cwd().toLowerCase()));
+	const hash = Array.from(new Uint8Array(digest).slice(0, 4), (b) => b.toString(16).padStart(2, "0")).join("");
+	return `${local}\\aideck-whisper\\${hash}`;
 }
