@@ -15,6 +15,7 @@
 	import ProfileManager from "../components/ProfileManager.svelte";
 	import PropertyInspectorView from "../components/PropertyInspectorView.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
+	import ForkBadge from "../components/fork/ForkBadge.svelte"; // fork: AI Dock branding
 
 	let devices: { [id: string]: DeviceInfo } = {};
 	let selectedDevice: string;
@@ -38,6 +39,7 @@
 			</div>
 
 			<div class="flex flex-row items-center space-x-2" class:mr-4={Object.keys(devices).length > 0}>
+				<ForkBadge /><!-- fork: AI Dock branding -->
 				<PluginManager />
 				<SettingsView />
 			</div>

@@ -7,6 +7,7 @@
 	import Star from "phosphor-svelte/lib/Star";
 	import Popup from "./Popup.svelte";
 	import Tooltip from "./Tooltip.svelte";
+	import ForkAbout from "./fork/ForkAbout.svelte"; // fork: AI Dock branding
 
 	import { t } from "$lib/i18n";
 	import { settings } from "$lib/settings";
@@ -148,6 +149,13 @@
 			<input type="checkbox" bind:checked={$settings.statistics} id="settings-statistics" />
 		</div>
 
+		<!-- fork: opt-in for the remote plugin catalogue (off by default) -->
+		<div class="flex flex-row items-center m-2 space-x-2">
+			<label for="settings-remotecatalogue" class="text-neutral-400">{$t("settings.remotecatalogue")}</label>
+			<input type="checkbox" bind:checked={$settings.remotecatalogue} id="settings-remotecatalogue" />
+			<Tooltip>{$t("settings.remotecatalogue.tooltip")}</Tooltip>
+		</div>
+
 		{#if !buildInfo?.split("</summary>")[0]?.includes("windows")}
 			<div class="flex flex-row items-center m-2 space-x-2">
 				<label for="settings-separatewine" class="text-neutral-400">{$t("settings.separatewine")}</label>
@@ -208,6 +216,7 @@
 		<span class="text-xs text-neutral-400">
 			{@html buildInfo}
 		</span>
+		<ForkAbout /><!-- fork: AI Dock branding -->
 	</div>
 
 	<svelte:fragment slot="footer">
