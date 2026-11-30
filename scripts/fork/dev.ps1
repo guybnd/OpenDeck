@@ -1,7 +1,7 @@
-# fork: fast local dev loop on Windows. Run from the repo root:
-#   pwsh -File scripts/fork/dev.ps1          # hot-reload dev build
-#   pwsh -File scripts/fork/dev.ps1 -Check   # prerequisites only
-#   pwsh -File scripts/fork/dev.ps1 -Test    # local build + lint + tests, run before every PR
+# fork: fast local dev loop on Windows (Windows PowerShell 5.1 compatible). Run from the repo root:
+#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # hot-reload dev build
+#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prerequisites only
+#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # local build + lint + tests, run before every PR
 param([switch]$Check, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')

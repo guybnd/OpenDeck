@@ -5,9 +5,9 @@
 ```powershell
 git clone https://github.com/guybnd/OpenDeck.git E:\Git\aideck
 cd E:\Git\aideck
-pwsh -File scripts/fork/dev.ps1 -Check   # prints install commands for anything missing
-pwsh -File scripts/fork/dev.ps1          # closes installed OpenDeck, runs `deno task tauri dev`
-pwsh -File scripts/fork/dev.ps1 -Test    # fmt, clippy, cargo test, deno lint/check, svelte-check
+powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prints install commands for anything missing
+powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # closes installed OpenDeck, runs `deno task tauri dev`
+powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # fmt, clippy, cargo test, deno lint/check, svelte-check
 ```
 
 Run `-Test` before every PR. Upstream has no Rust/TS unit tests yet, so today `cargo test` mainly proves everything compiles; fork features should ship with their own tests.
