@@ -47,7 +47,7 @@ Living doc. Update it when decisions change.
 - **F3 Who Needs Me** key: count of waiting (amber) / done (green) sessions; press walks through them (waiting first) and opens each exact session. **F8 control keys:** Stop (Esc), New Session (Ctrl+N), Permission Mode (Ctrl+Shift+M), Model (Ctrl+Shift+I), Effort (Ctrl+Shift+E): focus the app, then SendInput.
 - **F4 session browser (0.5):** big knob (Browse Sessions) moves a selection through sessions (white frame on its key; session keys scroll to keep it visible); press opens it. **Title Line** keys placed in a row show the selected session's title + state as one line (Guy's idea). Session keys use the desktop app's session title when found.
 - **F6 send text (0.6):** **Send Text** key (or knob press) with a saved message: opens the picked session, waits 400 ms for the composer, types it (new lines = Shift+Enter) and presses Enter unless turned off. No HTTP endpoint for typing on purpose: any local web page could POST to it.
-- **F5 launch keys (0.7):** **New Session** key opens `claude://code/new?folder=&q=` (documented route) with a saved folder and prompt. Optional "send right away" presses Enter after 1.5 s (harmless if the route already sent it).
+- **F5 launch keys (0.7):** **Launch Session** key opens `claude://code/new?folder=&q=` (documented route) with a saved folder and prompt. Optional "send right away" presses Enter after 1.5 s (harmless if the route already sent it).
 - Format with the same rustfmt as Guy's PC (`cargo +1.100.1 fmt`): older rustfmt formats differently and fails `-Test`.
 
 #### Push-to-talk (`plugins/com.guybnd.aideck.whisper.sdPlugin`, AIDECK-13)

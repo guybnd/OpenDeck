@@ -285,7 +285,7 @@
 		},
 		{
 			"Icon": "icons/launch",
-			"Name": "New Session",
+			"Name": "Launch Session",
 			"States": [
 				{
 					"Image": "icons/launch"
