@@ -33,6 +33,18 @@ history:
     date: '2026-11-30T09:33:54.975Z'
     selfAttested: true
     id: c-2026-11-30t09-33-54-975z
+  - type: comment
+    user: Agent
+    comment: >-
+      PR #23 (whisper 0.3.0, https://github.com/guybnd/OpenDeck/pull/23) follows
+      up on Guy's real recordings, which showed 3-9 s of latency, a quiet mic
+      (about -41 dBFS RMS) and possibly clipped endings. It defaults to greedy
+      decoding (--beam stays available in the CLI), adds a 300 ms tail after
+      release, a 20x gain cap, a Mic picker, and device/level logging. Testing
+      on Guy's PC now.
+    date: '2026-11-30T10:03:39.868Z'
+    selfAttested: true
+    id: c-2026-11-30t10-03-39-868z
 ---
 > **TL;DR:** Whisper 0.2 makes push-to-talk hear coding words better. Merged in https://github.com/guybnd/OpenDeck/pull/20 (e331a96); small.en becomes the default in whisper 0.2.1.
 
