@@ -1,7 +1,7 @@
 ---
 id: AIDECK-13
 title: Push-to-talk on a round button
-status: Backlog
+status: In Progress
 priority: Medium
 effort: None
 assignee: unassigned
@@ -63,6 +63,19 @@ history:
     to: Backlog
     user: Agent
     date: '2026-11-30T06:13:41.989Z'
+  - type: comment
+    user: Agent
+    comment: >-
+      This thread is on it now: branch claude/project-thread-uagqxr (bed5249)
+      adds the push-to-talk plugin (local Whisper). Testing it on Guy's PC
+      before merging.
+    date: '2026-11-30T06:54:55.367Z'
+    id: c-2026-11-30t06-54-55-367z
+  - type: status_change
+    from: Backlog
+    to: In Progress
+    user: Agent
+    date: '2026-11-30T06:54:55.367Z'
 swimlane: null
 needsAction: null
 ---

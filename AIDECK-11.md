@@ -1,7 +1,7 @@
 ---
 id: AIDECK-11
 title: Press a session key to jump to that session in the Claude desktop app
-status: Backlog
+status: Done
 priority: High
 effort: None
 assignee: unassigned
@@ -14,7 +14,29 @@ history:
   - type: activity
     user: Agent
     date: '2026-11-30T06:07:55.545Z'
+    comment: Created ticket.
+    id: a-2026-11-30t06-07-55-545z
+  - type: activity
+    user: Agent
+    date: '2026-11-30T06:07:55.545Z'
     comment: Created as subtask of AIDECK-7.
+    id: a-2026-11-30t06-07-55-545z
+  - type: comment
+    user: Agent
+    comment: >-
+      Landed in https://github.com/guybnd/OpenDeck/pull/9 (3fc1081). v1 only
+      brings the Claude desktop app window forward. Opening the exact session
+      (claude://code/continue?session=local_<id>) landed in the follow-up PR on
+      branch claude/project-thread-uagqxr (b8166bb).
+    date: '2026-11-30T06:54:46.632Z'
+    completionComment: true
+    id: c-2026-11-30t06-54-46-632z
+  - type: status_change
+    from: Backlog
+    to: Done
+    user: Agent
+    date: '2026-11-30T06:54:46.632Z'
+needsAction: null
 ---
 > **TL;DR:** Pressing a session key brings the **Claude desktop app** to the front and opens that Claude Code session. Guy does not use a terminal, so no terminal focusing.
 
