@@ -36,6 +36,16 @@ history:
     to: Done
     user: Agent
     date: '2026-11-30T06:54:46.632Z'
+  - type: comment
+    user: Agent
+    comment: >-
+      Opening the exact session (claude://code/continue?session=local_<id>)
+      merged in https://github.com/guybnd/OpenDeck/pull/10 (9b6e1b8). Checked on
+      Guy's PC: all 4 live hook session ids matched a local_*.json via
+      cliSessionId.
+    date: '2026-11-30T07:10:56.980Z'
+    selfAttested: true
+    id: c-2026-11-30t07-10-56-980z
 needsAction: null
 ---
 > **TL;DR:** Pressing a session key brings the **Claude desktop app** to the front and opens that Claude Code session. Guy does not use a terminal, so no terminal focusing.

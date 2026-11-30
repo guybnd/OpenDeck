@@ -76,6 +76,16 @@ history:
     to: In Progress
     user: Agent
     date: '2026-11-30T06:54:55.367Z'
+  - type: comment
+    user: Agent
+    comment: >-
+      Code merged in https://github.com/guybnd/OpenDeck/pull/10 (9b6e1b8).
+      Windows build pending LLVM (libclang): without it the whisper plugin is
+      skipped and not bundled. Next: install LLVM, run the whisper tests and
+      transcription self-test.
+    date: '2026-11-30T07:10:58.326Z'
+    selfAttested: true
+    id: c-2026-11-30t07-10-58-326z
 swimlane: null
 needsAction: null
 ---
