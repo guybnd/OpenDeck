@@ -332,8 +332,53 @@ impl<const M: bool> Action for AudioAction<M> {
 	}
 }
 
+/// `aideck-claude.exe install-hooks | uninstall-hooks | hooks-status`: same installer as the
+/// Session key's buttons, for scripts and debugging. Returns None when not a CLI call.
+fn cli(args: &[String]) -> Option<i32> {
+	let command = args.get(1)?.as_str();
+	if !matches!(
+		command,
+		"install-hooks" | "uninstall-hooks" | "hooks-status"
+	) {
+		return None;
+	}
+	let Some(path) = hooks::settings_path() else {
+		eprintln!("can't find your home folder");
+		return Some(1);
+	};
+	let result = match command {
+		"install-hooks" => hooks::install(&path).map(Some),
+		"uninstall-hooks" => hooks::uninstall(&path).map(Some),
+		_ => Ok(None),
+	};
+	match result {
+		Ok(outcome) => {
+			if let Some(o) = outcome {
+				println!("changed: {}", o.changed);
+				if let Some(b) = o.backup {
+					println!("backup: {}", b.display());
+				}
+			}
+			println!(
+				"{}: hooks installed: {}",
+				path.display(),
+				hooks::installed_at(&path)
+			);
+			Some(0)
+		}
+		Err(error) => {
+			eprintln!("{error:#}");
+			Some(1)
+		}
+	}
+}
+
 #[tokio::main]
 async fn main() -> OpenActionResult<()> {
+	let args: Vec<String> = std::env::args().collect();
+	if let Some(code) = cli(&args) {
+		std::process::exit(code);
+	}
 	{
 		use simplelog::*;
 		if let Err(error) = TermLogger::init(
@@ -374,5 +419,5 @@ async fn main() -> OpenActionResult<()> {
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;
 
-	run(std::env::args().collect()).await
+	run(args).await
 }
