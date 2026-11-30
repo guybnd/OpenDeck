@@ -23,8 +23,17 @@ pub const EVENTS: &[&str] = &[
 	"PermissionRequest",
 	"Notification",
 	"Stop",
+	"StopFailure",
+	"SubagentStart",
+	"SubagentStop",
 	"SessionEnd",
 ];
+
+/// Seconds Claude waits for us. PermissionRequest is held while the deck can answer
+/// (permissions::WAIT), so it gets longer; everything else must never slow Claude down.
+pub fn timeout_for(event: &str) -> u64 {
+	if event == "PermissionRequest" { 40 } else { 2 }
+}
 
 pub fn hook_url() -> String {
 	format!("http://127.0.0.1:{PORT}{HOOK_PATH}")
@@ -89,7 +98,9 @@ pub fn add(settings: &mut Value) -> anyhow::Result<()> {
 		let Some(groups) = groups.as_array_mut() else {
 			bail!("\"hooks.{event}\" in settings.json is not a list");
 		};
-		groups.push(json!({ "hooks": [{ "type": "http", "url": hook_url(), "timeout": 2 }] }));
+		groups.push(
+			json!({ "hooks": [{ "type": "http", "url": hook_url(), "timeout": timeout_for(event) }] }),
+		);
 	}
 	Ok(())
 }
@@ -122,7 +133,22 @@ pub fn partly_installed(settings: &Value) -> bool {
 				.flatten()
 				.any(is_ours)
 		});
-	has_any && !is_installed(settings)
+	has_any && (!is_installed(settings) || !timeouts_current(settings))
+}
+
+/// Our entries carry the timeouts this version wants.
+fn timeouts_current(settings: &Value) -> bool {
+	EVENTS.iter().all(|event| {
+		settings
+			.pointer(&format!("/hooks/{event}"))
+			.and_then(Value::as_array)
+			.into_iter()
+			.flatten()
+			.filter_map(|g| g.get("hooks").and_then(Value::as_array))
+			.flatten()
+			.filter(|h| is_ours(h))
+			.all(|h| h.get("timeout").and_then(Value::as_u64) == Some(timeout_for(event)))
+	})
 }
 
 pub fn partly_installed_at(path: &Path) -> bool {
@@ -283,7 +309,14 @@ mod tests {
 			.remove("PermissionRequest");
 		assert!(partly_installed(&v) && !is_installed(&v));
 		add(&mut v).unwrap();
-		assert!(is_installed(&v));
+		assert!(is_installed(&v) && !partly_installed(&v));
+		assert_eq!(
+			v["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
+			40
+		);
+		// Same events but an old timeout also counts as needing an upgrade.
+		v["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"] = json!(2);
+		assert!(partly_installed(&v));
 	}
 
 	#[test]

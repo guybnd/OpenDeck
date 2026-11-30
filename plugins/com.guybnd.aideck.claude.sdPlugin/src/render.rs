@@ -90,18 +90,56 @@ fn key(background: &str, lines: &[String], sub: &str, sub_colour: &str) -> Strin
 	data_url(&svg)
 }
 
-pub fn session_key(session: &Session) -> String {
+fn shorten(text: &str, max: usize) -> String {
+	if text.chars().count() > max {
+		text.chars().take(max - 1).collect::<String>() + "…"
+	} else {
+		text.to_owned()
+	}
+}
+
+/// `pending_tool`: a permission prompt is waiting on this session for that tool.
+pub fn session_key(session: &Session, pending_tool: Option<&str>) -> String {
 	let text_colour = if session.state == State::Waiting {
 		"#1c1917"
 	} else {
 		"#e5e7eb"
 	};
+	let sub = match pending_tool {
+		Some(tool) => format!("allow {}?", shorten(tool, 6)),
+		None => label(session.state).to_owned(),
+	};
 	key(
 		colour(session.state),
 		&wrap(&session.name()),
-		label(session.state),
+		&sub,
 		text_colour,
 	)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DecisionKind {
+	Allow,
+	Deny,
+	Always,
+}
+
+/// Allow / Deny / Always keys. `pending`: (session name, what it wants to do).
+pub fn decision_key(kind: DecisionKind, pending: Option<(&str, &str)>) -> String {
+	let (title, colour) = match kind {
+		DecisionKind::Allow => ("Allow", "#16a34a"),
+		DecisionKind::Deny => ("Deny", "#dc2626"),
+		DecisionKind::Always => ("Always", "#0d9488"),
+	};
+	match pending {
+		Some((session, what)) => key(
+			colour,
+			&[title.to_owned(), shorten(session, 9)],
+			&shorten(what, 12),
+			"#f8fafc",
+		),
+		None => key("#111113", &[title.to_owned()], "nothing asked", "#52525b"),
+	}
 }
 
 pub fn empty_key(hooks_installed: bool) -> String {
@@ -160,7 +198,8 @@ mod tests {
 			state: State::Waiting,
 			last_event: Instant::now(),
 		};
-		let svg = decode(&session_key(&s));
+		let svg = decode(&session_key(&s, None));
+		assert!(decode(&session_key(&s, Some("Bash"))).contains("allow Bash?"));
 		assert!(svg.starts_with("<svg"));
 		assert!(svg.contains(colour(State::Waiting)));
 		assert!(svg.contains("a&lt;b&gt;&amp;c"));
@@ -172,6 +211,16 @@ mod tests {
 		let url = empty_key(true);
 		let body = url.strip_prefix("data:image/svg+xml,").unwrap();
 		assert!(!body.contains('#') && !body.contains('"') && !body.contains('<'));
+	}
+
+	#[test]
+	fn decision_keys_show_what_is_asked() {
+		let svg = decode(&decision_key(
+			DecisionKind::Deny,
+			Some(("aideck", "rm -rf build && cargo")),
+		));
+		assert!(svg.contains("Deny") && svg.contains("aideck") && svg.contains("rm -rf buil…"));
+		assert!(decode(&decision_key(DecisionKind::Allow, None)).contains("nothing asked"));
 	}
 
 	#[test]

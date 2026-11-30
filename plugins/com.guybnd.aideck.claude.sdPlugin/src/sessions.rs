@@ -29,6 +29,9 @@ pub struct HookEvent {
 	pub cwd: String,
 	pub notification_type: Option<String>,
 	pub message: Option<String>,
+	pub tool_name: Option<String>,
+	pub tool_input: Option<serde_json::Value>,
+	pub permission_suggestions: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -130,7 +133,7 @@ fn next_state(current: State, event: &HookEvent) -> Option<State> {
 		"SessionStart" => Some(State::Idle),
 		"UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
 		| "SubagentStart" => Some(State::Working),
-		"Stop" => Some(State::Done),
+		"Stop" | "StopFailure" => Some(State::Done),
 		"PermissionRequest" => Some(State::Waiting),
 		"Notification" => match event.notification_type.as_deref() {
 			// Fires a while after Stop; "done" already says Claude is waiting for you.

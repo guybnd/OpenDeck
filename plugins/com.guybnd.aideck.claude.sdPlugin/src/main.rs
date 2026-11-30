@@ -3,6 +3,7 @@
 
 mod desktop;
 mod hooks;
+mod permissions;
 mod render;
 mod server;
 mod sessions;
@@ -25,6 +26,9 @@ const SCROLL: &str = "com.guybnd.aideck.claude.scroll";
 const FOCUS: &str = "com.guybnd.aideck.claude.focus";
 const VOLUME: &str = "com.guybnd.aideck.claude.volume";
 const MIC: &str = "com.guybnd.aideck.claude.mic";
+const ALLOW: &str = "com.guybnd.aideck.claude.allow";
+const DENY: &str = "com.guybnd.aideck.claude.deny";
+const ALWAYS: &str = "com.guybnd.aideck.claude.always";
 
 /// Volume change per knob tick.
 const VOLUME_STEP: f32 = 0.02;
@@ -87,7 +91,9 @@ async fn redraw() {
 	for keys in groups {
 		for (i, instance) in keys.iter().enumerate() {
 			let image = match sessions.get(offset + i) {
-				Some(session) => render::session_key(session),
+				Some(session) => {
+					render::session_key(session, permissions::pending_for(&session.id).as_deref())
+				}
 				None => render::empty_key(hooks || i > 0),
 			};
 			if sent.get(&instance.instance_id) != Some(&image) {
@@ -99,6 +105,36 @@ async fn redraw() {
 			}
 		}
 	}
+
+	// Allow / Deny / Always keys show the oldest waiting prompt.
+	let pending = permissions::oldest().map(|(_, session, _, summary, _)| {
+		let name = sessions
+			.iter()
+			.find(|s| s.id == session)
+			.map(|s| s.name())
+			.unwrap_or_else(|| "Claude".to_owned());
+		(name, summary)
+	});
+	let mut any = false;
+	for (uuid, kind) in [
+		(ALLOW, render::DecisionKind::Allow),
+		(DENY, render::DecisionKind::Deny),
+		(ALWAYS, render::DecisionKind::Always),
+	] {
+		for instance in visible_instances(uuid).await {
+			any = true;
+			let image = render::decision_key(
+				kind,
+				pending.as_ref().map(|(n, w)| (n.as_str(), w.as_str())),
+			);
+			if sent.get(&instance.instance_id) != Some(&image)
+				&& instance.set_image(Some(image.clone()), None).await.is_ok()
+			{
+				sent.insert(instance.instance_id.clone(), image);
+			}
+		}
+	}
+	permissions::KEYS_VISIBLE.store(any, Ordering::Relaxed);
 }
 
 fn spawn_redraw() {
@@ -138,6 +174,52 @@ async fn open_session(instance: &Instance, cli_id: String) {
 
 #[derive(Serialize, Deserialize, Default)]
 struct NoSettings {}
+
+/// Allow (0) / Deny (1) / Always allow (2) for the oldest waiting permission prompt.
+struct DecisionAction<const K: u8>;
+impl<const K: u8> DecisionAction<K> {
+	fn decision() -> permissions::Decision {
+		match K {
+			0 => permissions::Decision::Allow,
+			1 => permissions::Decision::Deny,
+			_ => permissions::Decision::Always,
+		}
+	}
+}
+
+#[async_trait]
+impl<const K: u8> Action for DecisionAction<K> {
+	const UUID: ActionUuid = match K {
+		0 => ALLOW,
+		1 => DENY,
+		_ => ALWAYS,
+	};
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		redraw().await;
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		if permissions::decide_oldest(Self::decision()) {
+			let _ = instance.show_ok().await;
+		} else {
+			let _ = instance.show_alert().await;
+		}
+		Ok(())
+	}
+}
 
 struct SessionAction;
 #[async_trait]
@@ -420,9 +502,18 @@ async fn main() -> OpenActionResult<()> {
 
 	server::spawn(
 		|event| {
+			if permissions::releases(&event.hook_event_name) {
+				permissions::release_session(&event.session_id);
+			}
 			let changed = STORE.lock().unwrap().apply(&event, Instant::now());
 			if changed {
 				spawn_redraw();
+			}
+			// Runs on its own server thread, so holding it doesn't block other hooks.
+			if event.hook_event_name == "PermissionRequest" {
+				permissions::wait(&event)
+			} else {
+				"{}".to_owned()
 			}
 		},
 		|| serde_json::to_string(STORE.lock().unwrap().sessions()).unwrap_or_default(),
@@ -438,7 +529,11 @@ async fn main() -> OpenActionResult<()> {
 		}
 	});
 
+	let _ = permissions::ON_CHANGE.set(spawn_redraw);
 	register_action(SessionAction).await;
+	register_action(DecisionAction::<0>).await;
+	register_action(DecisionAction::<1>).await;
+	register_action(DecisionAction::<2>).await;
 	register_action(ScrollAction).await;
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
