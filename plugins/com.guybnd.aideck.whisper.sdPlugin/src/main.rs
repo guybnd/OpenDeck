@@ -3,7 +3,9 @@
 //! when you press Download in the key's settings.
 
 mod audio;
+mod deck;
 mod model;
+mod send;
 mod transcribe;
 mod typing;
 
@@ -15,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 const PTT: &str = "com.guybnd.aideck.whisper.ptt";
+const SEND: &str = "com.guybnd.aideck.whisper.send";
 
 /// Extra recording after the key is released.
 const TAIL: std::time::Duration = std::time::Duration::from_millis(300);
@@ -22,6 +25,17 @@ const TAIL: std::time::Duration = std::time::Duration::from_millis(300);
 static RECORDER: OnceLock<audio::Recorder> = OnceLock::new();
 /// Instance currently recording, if any (one microphone, one recording).
 static RECORDING: Mutex<Option<String>> = Mutex::new(None);
+/// The Claude plugin took this recording (deck UX v2 talk); it gets the text instead of us typing.
+static TO_CLAUDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// This recording types into the focused window; the deck shows its progress (recording,
+/// transcribing, the text) on the home page.
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What the last push-to-talk did (for the Send / Redo button).
+static LAST: Mutex<Option<send::Last<Settings>>> = Mutex::new(None);
+/// Bumped on every Send / Redo press, so a hold timer knows it's still the same press.
+/// Settings of the recording a held Send / Redo started (its release finishes it).
+static LAST_REDO_SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
+static PRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Download>>> =
 	LazyLock::new(Default::default);
 
@@ -46,6 +60,9 @@ struct Settings {
 	picked: bool,
 	/// Microphone name; empty = the Windows default input.
 	mic: String,
+	/// "auto": send to the selected Claude session while the AI Dock home page is showing, else
+	/// type into the focused window. "focused": always type into the focused window.
+	target: String,
 }
 
 impl Default for Settings {
@@ -56,6 +73,7 @@ impl Default for Settings {
 			words: String::new(),
 			picked: false,
 			mic: String::new(),
+			target: "auto".to_owned(),
 		}
 	}
 }
@@ -131,6 +149,17 @@ async fn start(instance: &Instance, settings: &Settings) {
 		Ok(Ok(())) => {
 			*RECORDING.lock().unwrap() = Some(instance.instance_id.clone());
 			show(instance, Look::Recording).await;
+			let auto = settings.target != "focused";
+			let took = auto
+				&& tokio::task::spawn_blocking(|| deck::report("listening", ""))
+					.await
+					.unwrap_or(false);
+			TO_CLAUDE.store(took, std::sync::atomic::Ordering::Relaxed);
+			if !took {
+				let _ = tokio::task::spawn_blocking(|| deck::show("listening", "")).await;
+			}
+			SHOWN.store(!took, std::sync::atomic::Ordering::Relaxed);
+			spawn_meter(instance.instance_id.clone(), !took);
 			// Load the model while you talk, so release is quick.
 			if !transcribe::is_loaded(m) {
 				tokio::task::spawn_blocking(move || {
@@ -148,6 +177,21 @@ async fn start(instance: &Instance, settings: &Settings) {
 	}
 }
 
+/// While `id` records, send the mic level to the deck's strip about 8 times a second.
+fn spawn_meter(id: String, here: bool) {
+	let _ = audio::take_peak();
+	tokio::spawn(async move {
+		loop {
+			tokio::time::sleep(std::time::Duration::from_millis(125)).await;
+			if RECORDING.lock().unwrap().as_deref() != Some(id.as_str()) {
+				break;
+			}
+			let level = format!("{:.2}", audio::meter(audio::take_peak()));
+			let _ = tokio::task::spawn_blocking(move || deck::level(&level, here)).await;
+		}
+	});
+}
+
 async fn finish(instance: &Instance, settings: &Settings) {
 	{
 		let mut rec = RECORDING.lock().unwrap();
@@ -160,14 +204,51 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	let m = model::find(&settings.model);
 	let enter = settings.enter;
 	let tuning = transcribe::Tuning::with_words(&settings.words);
+	let to_claude = TO_CLAUDE.swap(false, std::sync::atomic::Ordering::Relaxed);
+	let shown = SHOWN.swap(false, std::sync::atomic::Ordering::Relaxed);
+	let kept = settings.clone();
 	let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
 		// Keep listening briefly after release: the last word often ends right at key-up.
 		std::thread::sleep(TAIL);
 		let samples = recorder().stop();
-		let text = transcribe::transcribe(m, &samples, &tuning)?;
-		if !text.is_empty() {
-			typing::type_text(&text, enter)?;
+		if to_claude {
+			deck::report("transcribing", "");
+		} else if shown {
+			deck::show("transcribing", "");
 		}
+		let text = match transcribe::transcribe(m, &samples, &tuning) {
+			Ok(text) => text,
+			Err(error) => {
+				if to_claude {
+					deck::report("cancel", "");
+				} else if shown {
+					deck::show("cancel", "");
+				}
+				return Err(error);
+			}
+		};
+		// The Claude plugin shows it, waits 2 s for a cancel, then sends it to the session.
+		let delivered = to_claude && deck::report("text", &text);
+		let typed = !text.is_empty() && !delivered;
+		if typed {
+			let result = typing::type_text(&text, enter);
+			if shown {
+				deck::show(if result.is_ok() { "text" } else { "cancel" }, &text);
+			}
+			result?;
+		} else if shown {
+			deck::show("cancel", "");
+		}
+		*LAST.lock().unwrap() = Some(send::Last {
+			settings: kept,
+			typed: if typed && !enter {
+				typing::units(&text).len()
+			} else {
+				0
+			},
+			to_claude: delivered,
+			at: std::time::Instant::now(),
+		});
 		Ok(text)
 	})
 	.await;
@@ -180,6 +261,97 @@ async fn finish(instance: &Instance, settings: &Settings) {
 		Err(error) => log::error!("push-to-talk: {error}"),
 	}
 	show_idle(instance, settings).await;
+}
+
+/// Send / Redo, tap: send the last push-to-talk text.
+async fn send_last() {
+	let delivered = tokio::task::spawn_blocking(|| deck::report("send", ""))
+		.await
+		.unwrap_or(false);
+	if delivered {
+		return;
+	}
+	if let Some(last) = LAST.lock().unwrap().as_mut() {
+		last.typed = 0;
+	}
+	match tokio::task::spawn_blocking(|| typing::press(true, 1)).await {
+		Ok(Err(error)) => log::warn!("send: {error:#}"),
+		Err(error) => log::error!("send: {error}"),
+		Ok(Ok(())) => {}
+	}
+}
+
+/// Send / Redo, held: take back the last text and record again with the same settings.
+async fn redo(instance: &Instance) {
+	let last = LAST.lock().unwrap().take();
+	let settings = last
+		.as_ref()
+		.map(|l| l.settings.clone())
+		.unwrap_or_default();
+	if let Some(last) = last {
+		let erase = last.erase(std::time::Instant::now());
+		let to_claude = last.to_claude;
+		let _ = tokio::task::spawn_blocking(move || {
+			if to_claude {
+				deck::report("cancel", "");
+			}
+			if erase > 0
+				&& let Err(error) = typing::press(false, erase)
+			{
+				log::warn!("redo: {error:#}");
+			}
+		})
+		.await;
+	}
+	*LAST_REDO_SETTINGS.lock().unwrap() = Some(settings.clone());
+	start(instance, &settings).await;
+}
+
+struct SendRedo;
+#[async_trait]
+impl Action for SendRedo {
+	const UUID: ActionUuid = SEND;
+	type Settings = serde_json::Value;
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let press = PRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+		let id = instance.instance_id.clone();
+		tokio::spawn(async move {
+			tokio::time::sleep(send::HOLD).await;
+			if PRESS.load(std::sync::atomic::Ordering::SeqCst) == press
+				&& let Some(instance) = get_instance(id).await
+			{
+				// Still held: redo. Bump so the release finishes the recording instead of sending.
+				PRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+				redo(&instance).await;
+			}
+		});
+		Ok(())
+	}
+
+	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		if RECORDING.lock().unwrap().as_deref() == Some(&instance.instance_id) {
+			let settings = LAST_REDO_SETTINGS
+				.lock()
+				.unwrap()
+				.clone()
+				.unwrap_or_default();
+			finish(instance, &settings).await;
+			return Ok(());
+		}
+		// Released before the hold: a tap. Stop the hold timer and send.
+		PRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+		send_last().await;
+		Ok(())
+	}
+
+	async fn dial_down(&self, instance: &Instance, s: &Self::Settings) -> OpenActionResult<()> {
+		self.key_down(instance, s).await
+	}
+
+	async fn dial_up(&self, instance: &Instance, s: &Self::Settings) -> OpenActionResult<()> {
+		self.key_up(instance, s).await
+	}
 }
 
 /// `mics`: also list the microphones (asked once when the panel opens, not on every poll).
@@ -466,6 +638,7 @@ async fn main() -> OpenActionResult<()> {
 		}
 	}
 	register_action(PushToTalk).await;
+	register_action(SendRedo).await;
 	run(args).await
 }
 
