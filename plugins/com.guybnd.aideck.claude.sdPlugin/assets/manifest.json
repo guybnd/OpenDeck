@@ -1,0 +1,72 @@
+{
+	"Name": "AI Dock: Claude Code",
+	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
+	"Author": "guybnd",
+	"Version": "0.1.0",
+	"CodePaths": {
+		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
+		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
+		"aarch64-apple-darwin": "aarch64-apple-darwin/bin/aideck-claude",
+		"x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/aideck-claude",
+		"aarch64-unknown-linux-gnu": "aarch64-unknown-linux-gnu/bin/aideck-claude"
+	},
+	"CodePathWin": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
+	"CodePathMac": "x86_64-apple-darwin/bin/aideck-claude",
+	"CodePathLin": "x86_64-unknown-linux-gnu/bin/aideck-claude",
+	"Icon": "icons/plugin",
+	"Category": "Claude Code",
+	"CategoryIcon": "icons/plugin",
+	"OS": [
+		{ "Platform": "windows", "MinimumVersion": "10" },
+		{ "Platform": "mac", "MinimumVersion": "10.11" },
+		{ "Platform": "linux" }
+	],
+	"Actions": [
+		{
+			"Icon": "icons/session",
+			"Name": "Claude Session",
+			"States": [{ "Image": "icons/session" }],
+			"Controllers": ["Keypad"],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Shows one Claude Code session: blue working, amber needs you, green done. Press to jump to the Claude app. Session keys fill in reading order.",
+			"UUID": "com.guybnd.aideck.claude.session",
+			"PropertyInspectorPath": "propertyInspector/session.html"
+		},
+		{
+			"Icon": "icons/scroll",
+			"Name": "Scroll Sessions",
+			"States": [{ "Image": "icons/scroll" }],
+			"Controllers": ["Encoder", "Keypad"],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Turn to scroll the session keys when there are more sessions than keys. Press to jump to the Claude app.",
+			"UUID": "com.guybnd.aideck.claude.scroll"
+		},
+		{
+			"Icon": "icons/focus",
+			"Name": "Open Claude",
+			"States": [{ "Image": "icons/focus" }],
+			"Controllers": ["Keypad", "Encoder"],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Bring the Claude desktop app to the front",
+			"UUID": "com.guybnd.aideck.claude.focus"
+		},
+		{
+			"Icon": "icons/volume",
+			"Name": "Speaker Volume",
+			"States": [{ "Image": "icons/volume" }],
+			"Controllers": ["Encoder", "Keypad"],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Turn for volume, press to mute",
+			"UUID": "com.guybnd.aideck.claude.volume"
+		},
+		{
+			"Icon": "icons/mic",
+			"Name": "Microphone",
+			"States": [{ "Image": "icons/mic" }],
+			"Controllers": ["Encoder", "Keypad"],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Turn for mic level, press to mute the mic",
+			"UUID": "com.guybnd.aideck.claude.mic"
+		}
+	]
+}

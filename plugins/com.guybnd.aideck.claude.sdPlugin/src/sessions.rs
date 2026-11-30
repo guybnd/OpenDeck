@@ -1,0 +1,264 @@
+//! Claude Code session tracking. Pure state machine fed by hook events; no I/O.
+
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+/// Sessions with no hook event for this long are dropped (app closed without SessionEnd).
+pub const STALE_AFTER: Duration = Duration::from_secs(12 * 60 * 60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+	/// Started or acknowledged, nothing happening.
+	Idle,
+	/// Claude is thinking or running tools.
+	Working,
+	/// Claude needs you (permission prompt, question).
+	Waiting,
+	/// Claude finished its turn; not looked at yet.
+	Done,
+}
+
+/// The parts of a Claude Code hook payload we use. Everything else is ignored.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct HookEvent {
+	pub hook_event_name: String,
+	pub session_id: String,
+	pub cwd: String,
+	pub notification_type: Option<String>,
+	pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Session {
+	pub id: String,
+	pub cwd: String,
+	pub state: State,
+	#[serde(skip)]
+	pub last_event: Instant,
+}
+
+impl Session {
+	/// Short label for a key: the last folder of the working directory.
+	pub fn name(&self) -> String {
+		project_name(&self.cwd)
+	}
+}
+
+pub fn project_name(cwd: &str) -> String {
+	let trimmed = cwd.trim_end_matches(['/', '\\']);
+	let name = trimmed.rsplit(['/', '\\']).next().unwrap_or("");
+	if name.is_empty() {
+		"Claude".to_owned()
+	} else {
+		name.to_owned()
+	}
+}
+
+/// Sessions in first-seen order, so a session keeps its key while it lives.
+#[derive(Default, Debug)]
+pub struct Store {
+	sessions: Vec<Session>,
+}
+
+impl Store {
+	pub fn sessions(&self) -> &[Session] {
+		&self.sessions
+	}
+
+	/// Apply one hook event. Returns true if anything visible changed.
+	pub fn apply(&mut self, event: &HookEvent, now: Instant) -> bool {
+		if event.session_id.is_empty() {
+			return false;
+		}
+		if event.hook_event_name == "SessionEnd" {
+			let before = self.sessions.len();
+			self.sessions.retain(|s| s.id != event.session_id);
+			return self.sessions.len() != before;
+		}
+
+		let mut is_new = false;
+		let index = match self.sessions.iter().position(|s| s.id == event.session_id) {
+			Some(i) => i,
+			None => {
+				is_new = true;
+				self.sessions.push(Session {
+					id: event.session_id.clone(),
+					cwd: event.cwd.clone(),
+					state: State::Idle,
+					last_event: now,
+				});
+				self.sessions.len() - 1
+			}
+		};
+		let session = &mut self.sessions[index];
+		let before = (session.state, session.cwd.clone());
+		session.last_event = now;
+		if !event.cwd.is_empty() {
+			session.cwd = event.cwd.clone();
+		}
+		if let Some(next) = next_state(session.state, event) {
+			session.state = next;
+		}
+		is_new || before != (session.state, session.cwd.clone())
+	}
+
+	/// You looked at it: a finished session goes back to idle.
+	pub fn acknowledge(&mut self, id: &str) -> bool {
+		match self.sessions.iter_mut().find(|s| s.id == id) {
+			Some(s) if s.state == State::Done => {
+				s.state = State::Idle;
+				true
+			}
+			_ => false,
+		}
+	}
+
+	/// Drop sessions that went quiet. Returns true if any were dropped.
+	pub fn expire(&mut self, now: Instant) -> bool {
+		let before = self.sessions.len();
+		self.sessions
+			.retain(|s| now.saturating_duration_since(s.last_event) < STALE_AFTER);
+		self.sessions.len() != before
+	}
+}
+
+fn next_state(current: State, event: &HookEvent) -> Option<State> {
+	match event.hook_event_name.as_str() {
+		"SessionStart" => Some(State::Idle),
+		"UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+		| "SubagentStart" => Some(State::Working),
+		"Stop" => Some(State::Done),
+		"Notification" => match event.notification_type.as_deref() {
+			// Fires a while after Stop; "done" already says Claude is waiting for you.
+			Some("idle_prompt") => {
+				(current != State::Done && current != State::Idle).then_some(State::Waiting)
+			}
+			Some("auth_success") => None,
+			Some(_) => Some(State::Waiting),
+			// Older payloads have only a message.
+			None => {
+				let msg = event.message.as_deref().unwrap_or("").to_lowercase();
+				let asks = msg.contains("permission") || msg.contains("needs your");
+				(asks || current == State::Working).then_some(State::Waiting)
+			}
+		},
+		_ => None,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn ev(name: &str, id: &str) -> HookEvent {
+		HookEvent {
+			hook_event_name: name.into(),
+			session_id: id.into(),
+			cwd: "E:\\Git\\aideck".into(),
+			..Default::default()
+		}
+	}
+
+	fn notif(id: &str, kind: &str) -> HookEvent {
+		HookEvent {
+			notification_type: Some(kind.into()),
+			..ev("Notification", id)
+		}
+	}
+
+	fn state(store: &Store, id: &str) -> State {
+		store.sessions().iter().find(|s| s.id == id).unwrap().state
+	}
+
+	#[test]
+	fn lifecycle_working_waiting_done() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		assert!(s.apply(&ev("UserPromptSubmit", "a"), now));
+		assert_eq!(state(&s, "a"), State::Working);
+		assert!(s.apply(&notif("a", "permission_prompt"), now));
+		assert_eq!(state(&s, "a"), State::Waiting);
+		assert!(s.apply(&ev("PostToolUse", "a"), now));
+		assert_eq!(state(&s, "a"), State::Working);
+		assert!(!s.apply(&ev("PreToolUse", "a"), now), "no visible change");
+		assert!(s.apply(&ev("Stop", "a"), now));
+		assert_eq!(state(&s, "a"), State::Done);
+		assert!(s.apply(&ev("SessionEnd", "a"), now));
+		assert!(s.sessions().is_empty());
+	}
+
+	#[test]
+	fn idle_prompt_does_not_override_done() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("Stop", "a"), now);
+		assert!(!s.apply(&notif("a", "idle_prompt"), now));
+		assert_eq!(state(&s, "a"), State::Done);
+	}
+
+	#[test]
+	fn new_session_counts_as_change_even_if_idle() {
+		let mut s = Store::default();
+		assert!(s.apply(&ev("SessionStart", "a"), Instant::now()));
+		assert_eq!(state(&s, "a"), State::Idle);
+	}
+
+	#[test]
+	fn keeps_first_seen_order() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		for id in ["a", "b", "c"] {
+			s.apply(&ev("UserPromptSubmit", id), now);
+		}
+		s.apply(&ev("Stop", "a"), now);
+		let ids: Vec<_> = s.sessions().iter().map(|x| x.id.as_str()).collect();
+		assert_eq!(ids, ["a", "b", "c"]);
+	}
+
+	#[test]
+	fn acknowledge_only_clears_done() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("UserPromptSubmit", "a"), now);
+		assert!(!s.acknowledge("a"));
+		s.apply(&ev("Stop", "a"), now);
+		assert!(s.acknowledge("a"));
+		assert_eq!(state(&s, "a"), State::Idle);
+	}
+
+	#[test]
+	fn expire_drops_stale() {
+		let mut s = Store::default();
+		let then = Instant::now();
+		s.apply(&ev("Stop", "a"), then);
+		assert!(!s.expire(then + Duration::from_secs(60)));
+		assert!(s.expire(then + STALE_AFTER + Duration::from_secs(1)));
+		assert!(s.sessions().is_empty());
+	}
+
+	#[test]
+	fn ignores_events_without_session() {
+		let mut s = Store::default();
+		assert!(!s.apply(&ev("Stop", ""), Instant::now()));
+	}
+
+	#[test]
+	fn project_names() {
+		assert_eq!(project_name("E:\\Git\\aideck"), "aideck");
+		assert_eq!(project_name("/home/guy/proj/"), "proj");
+		assert_eq!(project_name(""), "Claude");
+	}
+
+	#[test]
+	fn parses_real_payload_and_ignores_extra_fields() {
+		let json = r#"{"session_id":"abc","transcript_path":"x","cwd":"C:\\w\\demo","hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash","permission_mode":"default"}"#;
+		let e: HookEvent = serde_json::from_str(json).unwrap();
+		let mut s = Store::default();
+		s.apply(&e, Instant::now());
+		assert_eq!(state(&s, "abc"), State::Waiting);
+		assert_eq!(s.sessions()[0].name(), "demo");
+	}
+}

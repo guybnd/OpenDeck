@@ -43,6 +43,10 @@ if ($Test) {
 		# fork: --locked fails if Cargo.lock is stale instead of silently re-resolving deps.
 		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
 		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test --locked } },
+		# fork: our own plugins carry their own tests.
+		@{ Name = 'claude plugin fmt'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
+		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
+		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo test --locked } },
 		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
 		@{ Name = 'deno test (fork)'; Dir = '.'; Cmd = { deno test --no-check scripts/fork/tests } },
 		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
@@ -82,7 +86,7 @@ if ($Port -ne 5199) {
 if ($Restart) {
 	# Only one OpenDeck can run (single-instance plugin) and own the deck. Stop dev builds only: an opendeck.exe
 	# under a cargo target dir (any checkout or worktree). The installed app needs -IncludeInstalled.
-	# Exact name: plugin processes (opendeck-akp03-win, opendeck-starterpack) exit with their host.
+	# Exact name: plugin processes (opendeck-akp03-win, opendeck-starterpack, aideck-claude) exit with their host.
 	$all = @(Get-Process -Name 'opendeck' -ErrorAction SilentlyContinue)
 	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck\.exe$' })
 	$installed = @($all | Where-Object { $dev -notcontains $_ })

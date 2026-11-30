@@ -1,0 +1,378 @@
+//! AI Dock: Claude Code on the deck. Session status keys fed by Claude Code hooks, a knob to
+//! scroll sessions, speaker/mic knobs, and a key to bring the Claude desktop app forward.
+
+mod hooks;
+mod render;
+mod server;
+mod sessions;
+mod system;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use openaction::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use sessions::Store;
+use system::Endpoint;
+
+const SESSION: &str = "com.guybnd.aideck.claude.session";
+const SCROLL: &str = "com.guybnd.aideck.claude.scroll";
+const FOCUS: &str = "com.guybnd.aideck.claude.focus";
+const VOLUME: &str = "com.guybnd.aideck.claude.volume";
+const MIC: &str = "com.guybnd.aideck.claude.mic";
+
+/// Volume change per knob tick.
+const VOLUME_STEP: f32 = 0.02;
+
+static STORE: LazyLock<Mutex<Store>> = LazyLock::new(Default::default);
+/// How many sessions the session keys are scrolled by (big knob).
+static OFFSET: AtomicUsize = AtomicUsize::new(0);
+static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+/// Last image sent per instance, so we only send changes.
+static SENT: LazyLock<tokio::sync::Mutex<HashMap<String, String>>> =
+	LazyLock::new(Default::default);
+
+fn refresh_hooks_installed() {
+	let installed = hooks::settings_path().is_some_and(|p| hooks::installed_at(&p));
+	HOOKS_INSTALLED.store(installed, Ordering::Relaxed);
+}
+
+/// Session keys grouped per device, in reading order (row, then column).
+async fn session_keys() -> Vec<Vec<Arc<Instance>>> {
+	let mut by_device: HashMap<String, Vec<Arc<Instance>>> = HashMap::new();
+	for instance in visible_instances(SESSION).await {
+		if instance.is_in_multi_action || instance.coordinates.is_none() {
+			continue;
+		}
+		by_device
+			.entry(instance.device_id.clone())
+			.or_default()
+			.push(instance);
+	}
+	let mut groups: Vec<_> = by_device.into_values().collect();
+	for keys in &mut groups {
+		keys.sort_by_key(|i| i.coordinates.map(|c| (c.row, c.column)));
+	}
+	groups
+}
+
+/// Which session index a key shows, given its device's keys.
+fn slot_of(keys: &[Arc<Instance>], instance_id: &str) -> Option<usize> {
+	keys.iter()
+		.position(|i| i.instance_id == instance_id)
+		.map(|i| i + OFFSET.load(Ordering::Relaxed))
+}
+
+fn clamp_offset(sessions: usize, keys: usize) {
+	let max = sessions.saturating_sub(keys.max(1));
+	let _ = OFFSET.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |o| Some(o.min(max)));
+}
+
+async fn redraw() {
+	let groups = session_keys().await;
+	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	clamp_offset(
+		sessions.len(),
+		groups.iter().map(Vec::len).max().unwrap_or(0),
+	);
+	let offset = OFFSET.load(Ordering::Relaxed);
+	let hooks = HOOKS_INSTALLED.load(Ordering::Relaxed);
+	let mut sent = SENT.lock().await;
+	for keys in groups {
+		for (i, instance) in keys.iter().enumerate() {
+			let image = match sessions.get(offset + i) {
+				Some(session) => render::session_key(session),
+				None => render::empty_key(hooks || i > 0),
+			};
+			if sent.get(&instance.instance_id) != Some(&image) {
+				if let Err(error) = instance.set_image(Some(image.clone()), None).await {
+					log::warn!("set_image failed: {error}");
+					continue;
+				}
+				sent.insert(instance.instance_id.clone(), image);
+			}
+		}
+	}
+}
+
+fn spawn_redraw() {
+	if let Some(rt) = RUNTIME.get() {
+		rt.spawn(redraw());
+	}
+}
+
+async fn focus_claude(instance: &Instance) {
+	match tokio::task::spawn_blocking(system::focus_claude).await {
+		Ok(Ok(())) => {}
+		Ok(Err(error)) => {
+			log::warn!("{error}");
+			let _ = instance.show_alert().await;
+		}
+		Err(error) => log::error!("focus task failed: {error}"),
+	}
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct NoSettings {}
+
+struct SessionAction;
+#[async_trait]
+impl Action for SessionAction {
+	const UUID: ActionUuid = SESSION;
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		redraw().await;
+		Ok(())
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+	) -> OpenActionResult<()> {
+		SENT.lock().await.remove(&instance.instance_id);
+		redraw().await;
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		let groups = session_keys().await;
+		let slot = groups
+			.iter()
+			.find_map(|keys| slot_of(keys, &instance.instance_id));
+		let id = slot.and_then(|s| {
+			STORE
+				.lock()
+				.unwrap()
+				.sessions()
+				.get(s)
+				.map(|x| x.id.clone())
+		});
+		if let Some(id) = id {
+			if STORE.lock().unwrap().acknowledge(&id) {
+				redraw().await;
+			}
+			// TODO(AIDECK-11): open this exact session once the desktop app exposes a way to.
+			focus_claude(instance).await;
+		} else if !HOOKS_INSTALLED.load(Ordering::Relaxed) {
+			let _ = instance.show_alert().await;
+		}
+		Ok(())
+	}
+
+	async fn send_to_plugin(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+		payload: &serde_json::Value,
+	) -> OpenActionResult<()> {
+		let request = payload
+			.get("request")
+			.and_then(|v| v.as_str())
+			.unwrap_or("status");
+		let Some(path) = hooks::settings_path() else {
+			return instance
+				.send_to_property_inspector(
+					json!({ "installed": false, "error": "Can't find your home folder." }),
+				)
+				.await;
+		};
+		let result = match request {
+			"install" => hooks::install(&path).map(Some),
+			"uninstall" => hooks::uninstall(&path).map(Some),
+			_ => Ok(None),
+		};
+		refresh_hooks_installed();
+		redraw().await;
+		let mut reply = json!({
+			"installed": HOOKS_INSTALLED.load(Ordering::Relaxed),
+			"path": path.display().to_string(),
+			"sessions": STORE.lock().unwrap().sessions().len(),
+		});
+		match result {
+			Ok(Some(outcome)) => {
+				reply["changed"] = json!(outcome.changed);
+				reply["backup"] = json!(outcome.backup.map(|b| b.display().to_string()));
+			}
+			Ok(None) => {}
+			Err(error) => reply["error"] = json!(format!("{error:#}")),
+		}
+		instance.send_to_property_inspector(reply).await
+	}
+}
+
+struct ScrollAction;
+#[async_trait]
+impl Action for ScrollAction {
+	const UUID: ActionUuid = SCROLL;
+	type Settings = NoSettings;
+
+	async fn dial_rotate(
+		&self,
+		_: &Instance,
+		_: &Self::Settings,
+		ticks: i16,
+		_: bool,
+	) -> OpenActionResult<()> {
+		let current = OFFSET.load(Ordering::Relaxed) as i64;
+		OFFSET.store((current + ticks as i64).max(0) as usize, Ordering::Relaxed);
+		redraw().await;
+		Ok(())
+	}
+
+	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		focus_claude(instance).await;
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		focus_claude(instance).await;
+		Ok(())
+	}
+}
+
+struct FocusAction;
+#[async_trait]
+impl Action for FocusAction {
+	const UUID: ActionUuid = FOCUS;
+	type Settings = NoSettings;
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		focus_claude(instance).await;
+		Ok(())
+	}
+
+	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		focus_claude(instance).await;
+		Ok(())
+	}
+}
+
+async fn audio<T: Send + 'static>(
+	instance: &Instance,
+	f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Option<T> {
+	match tokio::task::spawn_blocking(f).await {
+		Ok(Ok(v)) => Some(v),
+		Ok(Err(error)) => {
+			log::warn!("audio: {error:#}");
+			let _ = instance.show_alert().await;
+			None
+		}
+		Err(error) => {
+			log::error!("audio task failed: {error}");
+			None
+		}
+	}
+}
+
+struct AudioAction<const MIC_ACTION: bool>;
+impl<const M: bool> AudioAction<M> {
+	fn endpoint() -> Endpoint {
+		if M {
+			Endpoint::Microphone
+		} else {
+			Endpoint::Speakers
+		}
+	}
+	async fn show_mute(instance: &Instance) {
+		if instance.controller == "Keypad"
+			&& let Some(muted) = audio(instance, || system::is_muted(Self::endpoint())).await
+		{
+			let _ = instance
+				.set_image(Some(render::audio_key(M, muted)), None)
+				.await;
+		}
+	}
+}
+
+#[async_trait]
+impl<const M: bool> Action for AudioAction<M> {
+	const UUID: ActionUuid = if M { MIC } else { VOLUME };
+	type Settings = NoSettings;
+
+	async fn will_appear(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		Self::show_mute(instance).await;
+		Ok(())
+	}
+
+	async fn dial_rotate(
+		&self,
+		instance: &Instance,
+		_: &Self::Settings,
+		ticks: i16,
+		_: bool,
+	) -> OpenActionResult<()> {
+		audio(instance, move || {
+			system::change_volume(Self::endpoint(), ticks, VOLUME_STEP)
+		})
+		.await;
+		Ok(())
+	}
+
+	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		audio(instance, || system::toggle_mute(Self::endpoint())).await;
+		Ok(())
+	}
+
+	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		if audio(instance, || system::toggle_mute(Self::endpoint()))
+			.await
+			.is_some()
+		{
+			Self::show_mute(instance).await;
+		}
+		Ok(())
+	}
+}
+
+#[tokio::main]
+async fn main() -> OpenActionResult<()> {
+	{
+		use simplelog::*;
+		if let Err(error) = TermLogger::init(
+			LevelFilter::Info,
+			Config::default(),
+			TerminalMode::Stdout,
+			ColorChoice::Never,
+		) {
+			eprintln!("Logger initialization failed: {}", error);
+		}
+	}
+	let _ = RUNTIME.set(tokio::runtime::Handle::current());
+	refresh_hooks_installed();
+
+	server::spawn(
+		|event| {
+			let changed = STORE.lock().unwrap().apply(&event, Instant::now());
+			if changed {
+				spawn_redraw();
+			}
+		},
+		|| serde_json::to_string(STORE.lock().unwrap().sessions()).unwrap_or_default(),
+	);
+
+	tokio::spawn(async {
+		let mut tick = tokio::time::interval(Duration::from_secs(60));
+		loop {
+			tick.tick().await;
+			STORE.lock().unwrap().expire(Instant::now());
+			refresh_hooks_installed();
+			redraw().await;
+		}
+	});
+
+	register_action(SessionAction).await;
+	register_action(ScrollAction).await;
+	register_action(FocusAction).await;
+	register_action(AudioAction::<false>).await;
+	register_action(AudioAction::<true>).await;
+
+	run(std::env::args().collect()).await
+}

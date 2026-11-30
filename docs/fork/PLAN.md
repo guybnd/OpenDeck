@@ -10,11 +10,11 @@ Living doc. Update it when decisions change.
 - Guy runs Claude Code in the **Claude desktop app**, not a terminal. "Jump to session" targets that app.
 - N3 knob layout in the editor is correct.
 - Work is tracked on the Event Horizon board (project AIDECK); this doc holds the plan, the board holds the tickets.
+- Push-to-talk = local Whisper, shipped as a separate optional plugin (AIDECK-13, last).
 
 ## Open questions for Guy
 
-1. Push-to-talk engine: Windows dictation (simple, cloud) or local Whisper (private, ~few hundred MB model)? (AIDECK-13)
-2. Confirm v1 scope below.
+1. Confirm v1 scope below.
 
 ## Roadmap
 
@@ -33,6 +33,13 @@ Living doc. Update it when decisions change.
 - **Push-to-talk:** hold a round button to dictate into the focused window.
 - **Knobs:** big knob scrolls sessions; small knobs default to volume and mic.
 - Hook installer: adds/removes hooks in `%USERPROFILE%\.claude\settings.json` safely (backup first).
+
+#### Claude plugin v1 as built (`plugins/com.guybnd.aideck.claude.sdPlugin`, Rust, builtin)
+- Plugin listens on `127.0.0.1:47392`. Claude Code `http` hooks (UserPromptSubmit, Pre/PostToolUse, Notification, Stop, SessionEnd) POST to `/claude/hook`; `GET /claude/status` dumps sessions for debugging. SessionStart is skipped (command hooks only); a session appears on its first prompt.
+- Hook installer: Install/Remove buttons on the Session key's settings. Only touches entries whose URL starts with `http://127.0.0.1:47392/claude/`, keeps key order, backs up to `settings.json.aideck-<unix>.bak`, atomic replace, refuses invalid JSON.
+- Actions: **Claude Session** (key; fills in reading order, oldest session first; press = acknowledge "done" + focus app), **Scroll Sessions** (knob), **Open Claude**, **Speaker Volume**, **Microphone** (knob turn = level, press = mute; on a key press = mute toggle with state image).
+- Focus = biggest visible `claude.exe` window (Win32). The desktop app has no documented deep link to a Code session, so v1 just brings the app forward.
+- Sessions with no hook event for 12 h are dropped.
 
 ### Phase 3: later
 - Approve/deny permission prompts from the deck.

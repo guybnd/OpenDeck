@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<link rel="stylesheet" href="sdpi.css" />
+		<style>
+			.note { font-size: 12px; opacity: 0.8; margin: 6px 0; line-height: 1.4; }
+			.ok { color: #22c55e; }
+			.warn { color: #f59e0b; }
+			.err { color: #ef4444; }
+			button { margin-right: 6px; padding: 4px 10px; }
+			code { font-size: 11px; word-break: break-all; }
+		</style>
+		<script>
+			let send = () => {};
+
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+				const websocket = new WebSocket("ws://127.0.0.1:" + inPort);
+				inActionInfo = JSON.parse(inActionInfo);
+				send = (request) => {
+					document.getElementById("status").textContent = "Working…";
+					websocket.send(JSON.stringify({
+						event: "sendToPlugin",
+						action: inActionInfo.action,
+						context: inActionInfo.context,
+						payload: { request },
+					}));
+				};
+				websocket.onopen = () => {
+					websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inPropertyInspectorUUID }));
+					send("status");
+				};
+				websocket.onmessage = (msg) => {
+					const data = JSON.parse(msg.data);
+					if (data.event !== "sendToPropertyInspector") return;
+					render(data.payload);
+				};
+			}
+
+			function render(p) {
+				const status = document.getElementById("status");
+				if (p.error) {
+					status.className = "err";
+					status.textContent = p.error;
+				} else if (p.installed) {
+					status.className = "ok";
+					status.textContent = "Hooks installed. " + p.sessions + " session(s) seen since OpenDeck started.";
+				} else {
+					status.className = "warn";
+					status.textContent = "Hooks not installed: keys can't see Claude Code yet.";
+				}
+				document.getElementById("path").textContent = p.path ?? "";
+				document.getElementById("backup").textContent = p.backup ? "Backup: " + p.backup : "";
+			}
+		</script>
+	</head>
+	<body>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Claude hooks</div>
+			<div class="sdpi-item-value">
+				<button onclick="send('install')">Install</button>
+				<button onclick="send('uninstall')">Remove</button>
+			</div>
+		</div>
+		<p id="status" class="note">Connecting…</p>
+		<p class="note">Edits <code id="path"></code>. Only adds AI Dock's own entries; everything else stays. A backup is saved next to it on every change. New Claude Code sessions pick it up; restart running ones.</p>
+		<p id="backup" class="note"></p>
+		<p class="note">Put several Session keys on the deck: they fill in reading order, oldest session first. Use a Scroll Sessions knob when you have more sessions than keys.</p>
+	</body>
+</html>
