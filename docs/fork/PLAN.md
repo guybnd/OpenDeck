@@ -11,10 +11,11 @@ Living doc. Update it when decisions change.
 - N3 knob layout in the editor is correct.
 - Work is tracked on the Event Horizon board (project AIDECK); this doc holds the plan, the board holds the tickets.
 
+- Push-to-talk uses **local Whisper**, shipped as an optional plugin for the app (not bundled by default). (AIDECK-13)
+
 ## Open questions for Guy
 
-1. Push-to-talk engine: Windows dictation (simple, cloud) or local Whisper (private, ~few hundred MB model)? (AIDECK-13)
-2. Confirm v1 scope below.
+1. Confirm v1 scope below.
 
 ## Roadmap
 
@@ -30,7 +31,7 @@ Living doc. Update it when decisions change.
 ### Phase 2: Claude integration (v1)
 - Bundled plugin (working name: "AI Deck"), Rust or TS, OpenAction / Stream Deck SDK compatible.
 - **Session keys:** Claude Code hooks (`SessionStart`, `Notification`, `Stop`, `UserPromptSubmit`, …) post to a local endpoint; each live session gets a key: blue = working, amber = waiting for you, green = done. Press = bring the Claude desktop app forward and open that session (via a deep link if the app has one for Code sessions, else just focus the app).
-- **Push-to-talk:** hold a round button to dictate into the focused window.
+- **Push-to-talk:** hold a round button to dictate into the focused window, via local Whisper in an optional plugin (model downloads only when enabled).
 - **Knobs:** big knob scrolls sessions; small knobs default to volume and mic.
 - Hook installer: adds/removes hooks in `%USERPROFILE%\.claude\settings.json` safely (backup first).
 
