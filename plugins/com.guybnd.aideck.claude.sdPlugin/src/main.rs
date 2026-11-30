@@ -95,6 +95,8 @@ static HOME_ACTS: Mutex<Option<[home::Act; 3]>> = Mutex::new(None);
 static HOME_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Breathing phase for "needs you" (true = dim).
 static BREATH: AtomicBool = AtomicBool::new(false);
+/// Knob feedback over the action row, until the instant.
+static HUD: Mutex<Option<(home::Hud, Instant)>> = Mutex::new(None);
 static LAST_CHIME: Mutex<Option<Instant>> = Mutex::new(None);
 /// Steer knob: a Claude menu it opened stays "open" until this time.
 static STEER_MENU_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
@@ -903,6 +905,10 @@ impl Action for ScrollAction {
 			None => 0,
 		};
 		*SELECTED.lock().unwrap() = Some(sessions[next].id.clone());
+		show_hud(home::Hud::new(
+			format!("Session {}/{} · ● open", next + 1, sessions.len()),
+			sessions[next].name(),
+		));
 		let keys = session_keys().await.iter().map(Vec::len).max().unwrap_or(0);
 		let offset = OFFSET.load(Ordering::Relaxed);
 		if keys > 0 {
@@ -1301,6 +1307,13 @@ impl<const M: bool> AudioAction<M> {
 			Endpoint::Speakers
 		}
 	}
+	fn hud_title() -> &'static str {
+		if M {
+			"Mic · ● mute"
+		} else {
+			"Volume · ● mute"
+		}
+	}
 	async fn show_mute(instance: &Instance) {
 		if instance.controller == "Keypad"
 			&& let Some(muted) = audio(instance, || system::is_muted(Self::endpoint())).await
@@ -1333,15 +1346,24 @@ impl<const M: bool> Action for AudioAction<M> {
 			redraw().await;
 			return Ok(());
 		}
-		audio(instance, move || {
-			system::change_volume(Self::endpoint(), ticks, VOLUME_STEP)
+		if let Some((level, muted)) = audio(instance, move || {
+			let level = system::change_volume(Self::endpoint(), ticks, VOLUME_STEP)?;
+			Ok((level, system::is_muted(Self::endpoint()).unwrap_or(false)))
 		})
-		.await;
+		.await
+		{
+			show_hud(home::Hud::level(Self::hud_title(), level, muted));
+		}
 		Ok(())
 	}
 
 	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
-		audio(instance, || system::toggle_mute(Self::endpoint())).await;
+		if let Some(muted) = audio(instance, || system::toggle_mute(Self::endpoint())).await {
+			show_hud(home::Hud::new(
+				Self::hud_title(),
+				if muted { "Muted" } else { "On" },
+			));
+		}
 		Ok(())
 	}
 
@@ -1494,13 +1516,53 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 	}
 	*HOME_SLOTS.lock().unwrap() = slot_map;
 	let acts = home::actions(&takeover, selected.as_ref());
+	let hud = current_hud().filter(|_| home::hud_allowed(&takeover));
+	let hud_images = hud.as_ref().map(|h| render_home::hud(h, 3));
 	for (k, uuid) in [HOME_ACT_1, HOME_ACT_2, HOME_ACT_3].into_iter().enumerate() {
-		let image = render_home::action_key(&acts[k]);
+		let image = match &hud_images {
+			Some(images) => images[k].clone(),
+			None => render_home::action_key(&acts[k]),
+		};
 		for instance in visible_instances(uuid).await {
 			put(&instance, image.clone(), sent).await;
 		}
 	}
 	*HOME_ACTS.lock().unwrap() = Some(acts);
+}
+
+fn current_hud() -> Option<home::Hud> {
+	let mut hud = HUD.lock().unwrap();
+	if hud
+		.as_ref()
+		.is_some_and(|(_, until)| Instant::now() >= *until)
+	{
+		*hud = None;
+	}
+	hud.as_ref().map(|(h, _)| h.clone())
+}
+
+/// Show knob feedback on the home page's action row for [`home::HUD_TIME`].
+fn show_hud(hud: home::Hud) {
+	if !HOME_VISIBLE.load(Ordering::Relaxed) {
+		return;
+	}
+	*HUD.lock().unwrap() = Some((hud, Instant::now() + home::HUD_TIME));
+	spawn_redraw();
+	if let Some(rt) = RUNTIME.get() {
+		rt.spawn(async {
+			tokio::time::sleep(home::HUD_TIME + Duration::from_millis(30)).await;
+			if HUD.lock().unwrap().is_some() && current_hud().is_none() {
+				spawn_redraw();
+			}
+		});
+	}
+}
+
+/// A press on the action row while knob feedback shows just clears it.
+fn dismiss_hud() -> bool {
+	let shown = current_hud().is_some();
+	*HUD.lock().unwrap() = None;
+	shown
 }
 
 /// "Needs you" breathing: flip the phase while something waits on the home page.
@@ -1737,6 +1799,10 @@ impl<const K: u8> Action for HomeActAction<K> {
 
 	// On release, like Who Needs Me: a page switch mustn't hand this press's key-up to a new key.
 	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		if dismiss_hud() {
+			redraw().await;
+			return Ok(());
+		}
 		let act = HOME_ACTS
 			.lock()
 			.unwrap()
@@ -1821,6 +1887,7 @@ impl Action for SteerAction {
 			.unwrap()
 			.is_some_and(|t| Instant::now() < t);
 		*STEER_MENU_UNTIL.lock().unwrap() = Some(Instant::now() + STEER_MENU);
+		show_hud(home::Hud::new("Mode menu · ● pick", "↺ up  ↻ down"));
 		if !open {
 			in_selected(instance, system::Shortcut::Mode).await;
 			return Ok(());
@@ -1850,8 +1917,10 @@ impl Action for SteerAction {
 		if open {
 			let _ = tokio::task::spawn_blocking(|| system::send_shortcut(system::Shortcut::Enter))
 				.await;
+			show_hud(home::Hud::new("Steer", "Mode picked"));
 		} else {
 			in_selected(instance, system::Shortcut::Stop).await;
+			show_hud(home::Hud::new("Steer · ↻ mode menu", "Stop sent"));
 		}
 		Ok(())
 	}

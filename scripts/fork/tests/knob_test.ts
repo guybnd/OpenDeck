@@ -35,3 +35,17 @@ Deno.test("parents are not allowed in slots", () => {
 	assert.ok(isKnob(knob));
 	assert.ok(!isKnob(null));
 });
+
+Deno.test("describeControl: slots, whole-knob hints, plain names", async () => {
+	const { describeControl } = await import("../../../src/lib/fork/knob.ts");
+	// deno-lint-ignore no-explicit-any
+	const named = (uuid: string, name: string, extra: any = {}): any => inst(uuid, { action: { uuid, name }, ...extra });
+	const k = named(KNOB_UUID, "Knob", {
+		settings: { slots: ["cw", "ccw"] },
+		children: [named("a.vol", "Volume up"), named("a.vol2", "Volume down")],
+	});
+	assert.deepEqual(describeControl(k), ["↺ Volume down", "↻ Volume up"]);
+	assert.deepEqual(describeControl(named("com.guybnd.aideck.claude.steer", "Steer")), ["Steer", "↻ mode menu · ● pick / stop"]);
+	assert.deepEqual(describeControl(named("x.y", "Home")), ["Home"]);
+	assert.deepEqual(describeControl(null), []);
+});

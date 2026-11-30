@@ -1,7 +1,7 @@
 //! Deck UX v2 key images: black keys, colour only in a status bar and the glyph, a strip that
 //! reads across several keys for takeovers. Glyphs are drawn as paths (no font symbols).
 
-use crate::home::{Act, Risk, Takeover, TalkView, monogram, risk_label};
+use crate::home::{Act, Hud, Risk, Takeover, TalkView, monogram, risk_label};
 use crate::render::{data_url, escape, shorten, text_lines, wrap};
 use crate::sessions::{Session, State};
 
@@ -322,6 +322,38 @@ pub fn strip(
 		.collect()
 }
 
+/// Knob feedback across the action row: label, big value, optional level bar.
+pub fn hud(hud: &Hud, keys: usize) -> Vec<String> {
+	let keys = keys.max(1);
+	let width = 144 * keys as i32;
+	let chars = (width as usize - 28) / 14;
+	let mut content = format!(
+		r#"<text x="16" y="34" font-size="20" font-weight="700" fill="{MUTED}" font-family="{FONT}">{}</text>"#,
+		escape(&shorten(&hud.title.to_uppercase(), chars + 6))
+	);
+	let value_chars = (width as usize - 28) / 24;
+	content.push_str(&format!(
+		r#"<text x="16" y="92" font-size="44" font-weight="700" fill="{FG}" font-family="{FONT}">{}</text>"#,
+		escape(&shorten(&hud.value, value_chars))
+	));
+	if let Some(level) = hud.level {
+		let full = width - 32;
+		let filled = (full as f32 * level.clamp(0.0, 1.0)).round() as i32;
+		content.push_str(&format!(
+			r#"<rect x="16" y="110" width="{full}" height="10" rx="5" fill="{IDLE}" opacity="0.5"/><rect x="16" y="110" width="{filled}" height="10" rx="5" fill="{WORK}"/>"#
+		));
+	}
+	(0..keys)
+		.map(|k| {
+			let svg = format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="{} 0 144 144"><rect x="0" y="0" width="{width}" height="144" fill="{BG}"/>{content}</svg>"#,
+				k * 144
+			);
+			data_url(&svg)
+		})
+		.collect()
+}
+
 const PALETTE: [&str; 6] = [
 	"#4c8dff", "#2fcf7f", "#ffb02e", "#a78bfa", "#2dd4bf", "#ff7a3d",
 ];
@@ -494,5 +526,18 @@ mod tests {
 		let svg = decode(&launch_tile("E:\\Git\\aideck", Some("1/2")));
 		assert!(svg.contains(">AI<") && svg.contains(">aideck<") && svg.contains("1/2"));
 		assert!(decode(&launch_empty(true)).contains("No recent"));
+	}
+
+	#[test]
+	fn hud_strip() {
+		let images = hud(&Hud::level("Volume", 0.5, false), 3);
+		assert_eq!(images.len(), 3);
+		let first = decode(&images[0]);
+		assert!(first.contains("VOLUME") && first.contains("50%"));
+		assert!(first.contains(r#"width="200""#), "half of a 400px bar");
+		assert!(decode(&images[2]).contains(r#"viewBox="288 0 144 144""#));
+		let plain = decode(&hud(&Hud::new("Session 2/4", "Fix <bug>"), 3)[0]);
+		assert!(plain.contains("SESSION 2/4") && plain.contains("Fix &lt;bug&gt;"));
+		assert!(!plain.contains("rx=\"5\""));
 	}
 }

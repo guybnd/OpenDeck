@@ -9,6 +9,8 @@
 
 	import Key from "../Key.svelte";
 
+	import { describeControl } from "$lib/fork/knob";
+
 	import { t } from "$lib/i18n";
 
 	export let device: DeviceInfo;
@@ -36,6 +38,13 @@
 	function label(item: LayoutItem): string {
 		if (item.controller == "Encoder") return `${$t("device_view.encoder")} ${item.position + 1}`;
 		return `${$t("device_view.key")} ${String.fromCharCode(65 + item.navRow)}${item.navCol + 1}`;
+	}
+
+	// Knobs and round buttons have no screen: say what they do under them.
+	function caption(item: LayoutItem, profile: Profile): string[] {
+		if (item.shape == "lcd") return [];
+		const instance = item.controller == "Encoder" ? profile.sliders[item.position] : profile.keys[item.position];
+		return describeControl(instance);
 	}
 
 	function place(item: LayoutItem): string {
@@ -79,6 +88,13 @@
 							tabindex={focusedRow === item.navRow && focusedCol === item.navCol ? 0 : -1}
 						/>
 					{/if}
+					{#if caption(item, profile).length}
+						<div class="hw-caption" style={`top: ${BOX / 2 + item.size / 2 + 2}px;`}>
+							{#each caption(item, profile) as line}
+								<div>{line}</div>
+							{/each}
+						</div>
+					{/if}
 				</div>
 			{/each}
 		</div>
@@ -86,6 +102,17 @@
 </div>
 
 <style>
+	.hw-caption {
+		position: absolute;
+		left: 50%;
+		transform: translateX(-50%);
+		width: 150px;
+		text-align: center;
+		font-size: 11px;
+		line-height: 1.25;
+		color: rgb(163 163 163);
+		pointer-events: none;
+	}
 	/* Buttons without a screen are round on the hardware. */
 	.hw-button :global(canvas) {
 		border-radius: 9999px;

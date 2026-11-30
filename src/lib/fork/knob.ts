@@ -28,3 +28,25 @@ export function slotChild(instance: ActionInstance | null | undefined, slot: Kno
 	const index = slots.indexOf(slot);
 	return index >= 0 && index < instance!.children.length ? instance!.children[index] : null;
 }
+
+/** What turning and pressing does, for actions that use the whole knob (AI Dock's own). */
+const KNOB_HINTS: Record<string, string> = {
+	"com.guybnd.aideck.claude.scroll": "↺↻ pick session · ● open",
+	"com.guybnd.aideck.claude.steer": "↻ mode menu · ● pick / stop",
+	"com.guybnd.aideck.claude.volume": "↺↻ volume · ● mute",
+	"com.guybnd.aideck.claude.mic": "↺↻ mic level · ● mute",
+	"com.guybnd.aideck.claude.menuknob": "↺↻ page · ● back",
+};
+
+/** Caption lines for a knob or round button on the deck picture: what it does at a glance. */
+export function describeControl(instance: ActionInstance | null | undefined): string[] {
+	if (!instance) return [];
+	if (isKnob(instance)) {
+		return KNOB_SLOTS.map((s) => {
+			const child = slotChild(instance, s.id);
+			return child ? `${s.glyph} ${child.action.name}` : null;
+		}).filter((x): x is string => x != null);
+	}
+	const hint = KNOB_HINTS[instance.action.uuid];
+	return hint ? [instance.action.name, hint] : [instance.action.name];
+}
