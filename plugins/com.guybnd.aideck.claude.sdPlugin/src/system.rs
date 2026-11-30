@@ -30,6 +30,35 @@ impl Shortcut {
 	}
 }
 
+/// F6: one step of typing text into the Claude composer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stroke {
+	/// A UTF-16 unit, sent as a unicode key press.
+	Unit(u16),
+	/// Shift+Enter: a new line in the composer (plain Enter would send).
+	NewLine,
+	/// Enter: send the message.
+	Send,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// What to press for `text`. Newlines become Shift+Enter; `send` adds Enter at the end.
+pub fn strokes(text: &str, send: bool) -> Vec<Stroke> {
+	let text = text.replace("\r\n", "\n").replace('\r', "\n");
+	let text = text.trim_end_matches('\n');
+	let mut out = Vec::new();
+	for (i, line) in text.split('\n').enumerate() {
+		if i > 0 {
+			out.push(Stroke::NewLine);
+		}
+		out.extend(line.encode_utf16().map(Stroke::Unit));
+	}
+	if send {
+		out.push(Stroke::Send);
+	}
+	out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Endpoint {
 	Speakers,
@@ -182,6 +211,53 @@ mod imp {
 		Ok(())
 	}
 
+	/// F6: type `text` into the focused window (the Claude composer), then Enter if `send`.
+	pub fn type_text(text: &str, send: bool) -> anyhow::Result<()> {
+		use super::Stroke;
+		use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_UNICODE, VK_RETURN};
+		let key = |vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS| INPUT {
+			r#type: INPUT_KEYBOARD,
+			Anonymous: INPUT_0 {
+				ki: KEYBDINPUT {
+					wVk: vk,
+					wScan: scan,
+					dwFlags: flags,
+					time: 0,
+					dwExtraInfo: 0,
+				},
+			},
+		};
+		let none = KEYBD_EVENT_FLAGS(0);
+		let mut inputs = Vec::new();
+		for stroke in super::strokes(text, send) {
+			match stroke {
+				Stroke::Unit(u) => {
+					inputs.push(key(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE));
+					inputs.push(key(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+				}
+				Stroke::NewLine => {
+					inputs.push(key(VK_SHIFT, 0, none));
+					inputs.push(key(VK_RETURN, 0, none));
+					inputs.push(key(VK_RETURN, 0, KEYEVENTF_KEYUP));
+					inputs.push(key(VK_SHIFT, 0, KEYEVENTF_KEYUP));
+				}
+				Stroke::Send => {
+					inputs.push(key(VK_RETURN, 0, none));
+					inputs.push(key(VK_RETURN, 0, KEYEVENTF_KEYUP));
+				}
+			}
+		}
+		// Small batches: Electron apps can drop input when flooded.
+		for chunk in inputs.chunks(64) {
+			let sent = unsafe { SendInput(chunk, std::mem::size_of::<INPUT>() as i32) };
+			if sent as usize != chunk.len() {
+				anyhow::bail!("Windows blocked the typed text");
+			}
+			std::thread::sleep(std::time::Duration::from_millis(5));
+		}
+		Ok(())
+	}
+
 	fn endpoint(which: Endpoint) -> anyhow::Result<IAudioEndpointVolume> {
 		unsafe {
 			let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -233,6 +309,9 @@ mod imp {
 	pub fn send_shortcut(_: super::Shortcut) -> anyhow::Result<()> {
 		anyhow::bail!("shortcuts are only implemented on Windows")
 	}
+	pub fn type_text(_: &str, _: bool) -> anyhow::Result<()> {
+		anyhow::bail!("typing is only implemented on Windows")
+	}
 	pub fn change_volume(_: Endpoint, _: i16, _: f32) -> anyhow::Result<f32> {
 		anyhow::bail!("volume control is only implemented on Windows")
 	}
@@ -255,6 +334,16 @@ mod tests {
 		assert_eq!(Shortcut::Stop.chord(), (false, false, 0x1B));
 		assert_eq!(Shortcut::Mode.chord(), (true, true, b'M' as u16));
 		assert_eq!(Shortcut::New.chord(), (true, false, b'N' as u16));
+	}
+
+	#[test]
+	fn strokes_use_shift_enter_for_new_lines() {
+		use Stroke::*;
+		let u = |c: char| Unit(c as u16);
+		assert_eq!(strokes("hi", true), [u('h'), u('i'), Send]);
+		assert_eq!(strokes("a\r\nb\n", false), [u('a'), NewLine, u('b')]);
+		assert_eq!(strokes("😀", false).len(), 2, "surrogate pair");
+		assert_eq!(strokes("", true), [Send]);
 	}
 
 	#[test]
