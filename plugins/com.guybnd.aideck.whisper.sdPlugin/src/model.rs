@@ -47,13 +47,10 @@ pub const MODELS: &[Model] = &[
 	},
 ];
 
-/// GPU builds: Large v3 Turbo (~1 s on Guy's RTX 3090, most accurate). CPU builds: small.en,
-/// best accuracy for the wait on Guy's i9-12900F (~3-9 s per clip; Turbo takes 12+ s there).
-pub const DEFAULT: &str = if GPU {
-	"large-v3-turbo-q5_0"
-} else {
-	"small.en"
-};
+/// small.en on CPU and GPU. On Guy's clips it was the cleanest; Turbo q5_0 invented a phrase on
+/// a quiet clip. The GPU makes it fast (~1.7 s per CLI call including load, less with the model
+/// kept loaded) where his busy CPU took ~9 s.
+pub const DEFAULT: &str = "small.en";
 
 /// Built with CUDA (see build.ts).
 pub const GPU: bool = cfg!(feature = "cuda");
