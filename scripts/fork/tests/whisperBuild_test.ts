@@ -1,6 +1,6 @@
 // fork: tests for the push-to-talk plugin's build helpers. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { clangArgs, newest } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
+import { clangArgs, newest, targetDir } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
 
 Deno.test("newest picks the highest dotted version", () => {
 	assert.equal(newest(["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"]), "10.0.26100.0");
@@ -15,4 +15,15 @@ Deno.test("clang args are quoted, forward-slashed -I flags", () => {
 		'"-IC:/Program Files/LLVM/bin/../lib/clang/23/include" "-IC:/Kits/um"',
 	);
 	assert.equal(clangArgs([]), "");
+});
+
+Deno.test("windows builds go to a short per-checkout target dir", async () => {
+	const local = "C:\\Users\\Guy\\AppData\\Local";
+	const a = await targetDir("E:\\Git\\aideck\\.worktrees\\a\\plugins\\w", true, local);
+	const b = await targetDir("E:\\Git\\aideck\\.worktrees\\b\\plugins\\w", true, local);
+	assert.match(a, /^C:\\Users\\Guy\\AppData\\Local\\aideck\\t\\[0-9a-f]{8}$/);
+	assert.notEqual(a, b);
+	assert.equal(a, await targetDir("e:\\git\\aideck\\.worktrees\\a\\plugins\\w", true, local));
+	assert.equal(await targetDir("/home/guy/aideck", false, local), "target");
+	assert.equal(await targetDir("E:\\x", true, undefined), "target");
 });
