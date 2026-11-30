@@ -6,7 +6,9 @@
 	import type { CopiedItem } from "$lib/propertyInspector";
 
 	import Key from "./Key.svelte";
+	import HardwareLayout from "./fork/HardwareLayout.svelte"; // fork: per-device hardware layouts
 
+	import { findLayout } from "$lib/fork/deviceLayouts"; // fork
 	import { t } from "$lib/i18n";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 
@@ -74,6 +76,9 @@
 			profile = profile;
 		}
 	}
+
+	// fork: draw known decks like the real hardware; null keeps upstream's grid.
+	$: hardwareLayout = findLayout(device);
 
 	$: overflowsX = Math.max(device.columns, device.encoders, device.touchpoints) > 8;
 	$: overflowsY = device.rows + Math.min(device.encoders, 1) + Math.min(device.touchpoints, 1) > 4;
@@ -177,6 +182,10 @@
 		on:keydown|capture={handleGridKeydown}
 		on:focusin={handleGridFocusin}
 	>
+		<!-- fork: hardware layout for known decks, upstream grid otherwise -->
+		{#if hardwareLayout}
+			<HardwareLayout {device} bind:profile layout={hardwareLayout} {focusedRow} {focusedCol} {handleDragOver} {handleDrop} {handleDragStart} {handlePaste} />
+		{:else}
 		<div class="flex flex-col" role="rowgroup">
 			{#each { length: device.rows } as _, r}
 				<div class="flex flex-row" role="row">
@@ -247,6 +256,7 @@
 				/>
 			{/each}
 		</div>
+		{/if}
 	</div>
 {/key}
 
