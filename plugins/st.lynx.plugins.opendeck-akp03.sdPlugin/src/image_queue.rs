@@ -42,8 +42,15 @@ fn coalesce(queue: &mut Vec<SetImageEvent>, evt: SetImageEvent) {
     queue.push(evt);
 }
 
+/// Keys 0-5 have screens; 6-8 (the bottom row) are plain buttons on every device this plugin
+/// supports, so an image for them is a USB write that shows nothing.
+const SCREEN_KEYS: u8 = 6;
+
 /// Queue an image for the device's writer task. Returns at once.
 pub fn push(evt: SetImageEvent) {
+    if evt.position.is_some_and(|p| p >= SCREEN_KEYS) {
+        return;
+    }
     let device = evt.device.clone();
     coalesce(
         QUEUES.lock().unwrap().entry(device.clone()).or_default(),
