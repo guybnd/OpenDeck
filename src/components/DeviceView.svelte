@@ -9,6 +9,7 @@
 	import HardwareLayout from "./fork/HardwareLayout.svelte"; // fork: per-device hardware layouts
 
 	import { findLayout } from "$lib/fork/deviceLayouts"; // fork
+	import { isKnob } from "$lib/fork/knob"; // fork
 	import { t } from "$lib/i18n";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 
@@ -38,6 +39,11 @@
 		let array = controller == "Encoder" ? profile.sliders : controller == "Infobar" ? profile.infobars : profile.keys;
 		if (dataTransfer?.getData("action")) {
 			let action = JSON.parse(dataTransfer?.getData("action"));
+			// fork: a whole-knob action dropped on a three-slot knob replaces it (the slot panel has its own drop targets)
+			if (isKnob(array[position]) && action.controllers?.includes("Encoder")) {
+				await invoke("remove_instance", { context: array[position]!.context });
+				array[position] = null;
+			}
 			if (array[position]) {
 				return;
 			}
