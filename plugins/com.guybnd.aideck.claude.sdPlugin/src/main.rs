@@ -537,6 +537,9 @@ fn on_talk(body: &[u8]) -> String {
 	let outcome = talk::update(&msg, home, selected, Instant::now());
 	if let Some(rt) = RUNTIME.get() {
 		rt.spawn(redraw());
+		if outcome == talk::Outcome::SendNow {
+			rt.spawn(deliver_talk(None, true));
+		}
 		if let talk::Outcome::SendLater(serial) = outcome {
 			rt.spawn(async move {
 				// Redraw the countdown, then send if nobody cancelled.

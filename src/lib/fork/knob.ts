@@ -36,6 +36,7 @@ const KNOB_HINTS: Record<string, string> = {
 	"com.guybnd.aideck.claude.volume": "↺↻ volume · ● mute",
 	"com.guybnd.aideck.claude.mic": "↺↻ mic level · ● mute",
 	"com.guybnd.aideck.claude.menuknob": "↺↻ page · ● back",
+	"com.guybnd.aideck.whisper.send": "tap: send · hold: say again",
 };
 
 /** Caption lines for a knob or round button on the deck picture: what it does at a glance. */

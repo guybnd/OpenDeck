@@ -73,6 +73,40 @@ pub async fn device_task(candidate: CandidateDevice, token: CancellationToken) {
     }
 
     log::info!("Device task finished for {:?}", candidate);
+
+    // fork: an error (not an unplug: that removes the token) ended the task. The watcher only
+    // reacts to plug events, so with the deck still plugged in nothing would reconnect it.
+    let errored = TOKENS
+        .read()
+        .await
+        .get(&candidate.id)
+        .is_some_and(|t| t.is_cancelled());
+    if errored {
+        let tracker = crate::TRACKER.lock().await.clone();
+        tracker.spawn(reconnect(candidate));
+    }
+}
+
+/// fork: try the deck again a few seconds after an error dropped it.
+fn reconnect(candidate: CandidateDevice) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+    Box::pin(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let unplugged = !TOKENS
+            .read()
+            .await
+            .get(&candidate.id)
+            .is_some_and(|t| t.is_cancelled());
+        if unplugged || DEVICES.read().await.contains_key(&candidate.id) {
+            return;
+        }
+        log::info!("Reconnecting {} after an error", candidate.id);
+        let token = CancellationToken::new();
+        TOKENS
+            .write()
+            .await
+            .insert(candidate.id.clone(), token.clone());
+        device_task(candidate, token).await;
+    })
 }
 
 /// Handles errors, returning true if should continue, returning false if an error is fatal
@@ -153,10 +187,41 @@ async fn device_events_task(candidate: &CandidateDevice) -> Result<(), MirajazzE
 
     log::info!("Reader is ready for {}", candidate.id);
 
-    loop {
-        log::info!("Reading updates...");
+    // fork: read on a long-lived thread of its own. HID reads are overlapped I/O, which Windows
+    // cancels when the thread that started them exits. mirajazz converts images inside
+    // `block_in_place`, which retires that tokio worker to the blocking pool, where it exits
+    // after 10 s idle: a read started on it then failed with "I/O operation has been aborted
+    // because of either a thread exit", and the deck dropped off.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let thread_reader = reader.clone();
+    let spawned = std::thread::Builder::new()
+        .name(format!("hid-read-{}", candidate.id))
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async move {
+                loop {
+                    log::debug!("Reading updates...");
+                    if tx.send(thread_reader.read(None).await).is_err() {
+                        break; // device task gone
+                    }
+                }
+            });
+        });
+    if let Err(error) = spawned {
+        log::error!("can't start the reader thread: {error}");
+        return Ok(());
+    }
 
-        let updates = match reader.read(None).await {
+    loop {
+        let Some(read) = rx.recv().await else {
+            break;
+        };
+        let updates = match read {
             Ok(updates) => updates,
             Err(e) => {
                 if !handle_error(&candidate.id, e).await {
@@ -204,7 +269,10 @@ pub async fn device_keep_alive_task(candidate: &CandidateDevice) -> Result<(), M
 
         let devices_lock = DEVICES.read().await;
         match devices_lock.get(&candidate.id) {
-            Some(device) => device.keep_alive().await?,
+            Some(device) => {
+                let _write = crate::image_queue::WRITE.lock().await; // fork
+                device.keep_alive().await?
+            }
             None => return Ok(()),
         };
         drop(devices_lock);
