@@ -257,6 +257,49 @@ pub fn should_chime(
 		&& last.is_none_or(|l| now.saturating_duration_since(l) >= gap)
 }
 
+/// Knob feedback shown briefly over the action row when you turn or press a knob.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hud {
+	/// Small label, e.g. "VOLUME" or "SESSION 3/5".
+	pub title: String,
+	/// Big text, e.g. "42%" or the session's name.
+	pub value: String,
+	/// 0..=1 for a level bar (volume, mic).
+	pub level: Option<f32>,
+}
+
+/// How long knob feedback stays up.
+pub const HUD_TIME: std::time::Duration = std::time::Duration::from_millis(1500);
+
+impl Hud {
+	pub fn new(title: impl Into<String>, value: impl Into<String>) -> Self {
+		Hud {
+			title: title.into(),
+			value: value.into(),
+			level: None,
+		}
+	}
+
+	/// Volume/mic level ("42%" plus a bar), or "Muted".
+	pub fn level(title: &str, level: f32, muted: bool) -> Self {
+		let level = level.clamp(0.0, 1.0);
+		Hud {
+			title: title.to_owned(),
+			value: if muted {
+				"Muted".to_owned()
+			} else {
+				format!("{}%", (level * 100.0).round() as u32)
+			},
+			level: Some(if muted { 0.0 } else { level }),
+		}
+	}
+}
+
+/// Knob feedback may cover the action row only when that row isn't answering something.
+pub fn hud_allowed(takeover: &Takeover) -> bool {
+	matches!(takeover, Takeover::None | Takeover::Message(_))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -480,5 +523,21 @@ mod tests {
 			now + gap,
 			gap
 		));
+	}
+
+	#[test]
+	fn hud() {
+		let h = Hud::level("VOLUME", 0.416, false);
+		assert_eq!(h.value, "42%");
+		assert_eq!(h.level, Some(0.416));
+		let m = Hud::level("MIC", 0.8, true);
+		assert_eq!((m.value.as_str(), m.level), ("Muted", Some(0.0)));
+		assert_eq!(Hud::level("V", 3.0, false).value, "100%");
+		assert!(hud_allowed(&Takeover::None));
+		assert!(hud_allowed(&Takeover::Message("hi".into())));
+		assert!(!hud_allowed(&Takeover::Question {
+			text: "q".into(),
+			options: vec![]
+		}));
 	}
 }
