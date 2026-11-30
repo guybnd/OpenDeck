@@ -1894,7 +1894,10 @@ impl Action for StopSelectedAction {
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		let name = home_selected(&sessions).map(|s| s.name());
 		in_selected(instance, system::Shortcut::Stop).await;
-		show_hud(home::Hud::new("Stop", name.unwrap_or_else(|| "Claude".to_owned())));
+		show_hud(home::Hud::new(
+			"Stop",
+			name.unwrap_or_else(|| "Claude".to_owned()),
+		));
 		Ok(())
 	}
 

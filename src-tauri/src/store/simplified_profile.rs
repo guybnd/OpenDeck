@@ -108,7 +108,9 @@ impl From<ActionInstance> for DiskActionInstance {
 					};
 					data
 				} else {
-					image.split_once(',').unwrap().1.as_bytes().to_vec()
+					// fork: non-base64 data URLs are percent-encoded; write the decoded bytes, or the file
+					// on disk (e.g. a plugin's `data:image/svg+xml,%3Csvg…`) isn't a valid image after a reload.
+					urlencoding::decode_binary(image.split_once(',').unwrap().1.as_bytes()).into_owned()
 				};
 
 				let filename = format!("{}{}.{}", index, suffix, extension);
