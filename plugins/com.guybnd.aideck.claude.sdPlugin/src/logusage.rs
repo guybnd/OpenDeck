@@ -17,8 +17,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 /// Length of a Claude plan usage window.
@@ -80,24 +79,68 @@ const PRICES: &[(&str, f64, f64, f64)] = &[
 	("haiku", 0.80, 4.0, 0.08),
 ];
 
+/// `message.usage` as Claude Code logs it. Typed (not `Value`) so the rest of a big line,
+/// e.g. tool output, is skipped without building it: the first scan reads ~1 GB.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct LineUsage {
+	#[serde(default)]
+	input_tokens: u64,
+	#[serde(default)]
+	output_tokens: u64,
+	#[serde(default)]
+	cache_creation_input_tokens: u64,
+	#[serde(default)]
+	cache_read_input_tokens: u64,
+	#[serde(default)]
+	cache_creation: Option<CacheSplit>,
+	#[serde(default)]
+	speed: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct CacheSplit {
+	#[serde(default)]
+	ephemeral_1h_input_tokens: u64,
+}
+
+#[derive(Deserialize)]
+struct LineMessage {
+	#[serde(default)]
+	id: Option<String>,
+	#[serde(default)]
+	model: Option<String>,
+	usage: Option<LineUsage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Line {
+	timestamp: Option<String>,
+	request_id: Option<String>,
+	uuid: Option<String>,
+	message: Option<LineMessage>,
+}
+
 /// API list price of one response. Unknown models (and Claude Code's `<synthetic>`) cost 0.
-pub fn cost(model: &str, usage: &Value) -> f64 {
+pub fn cost(model: &str, usage: &LineUsage) -> f64 {
 	let model = model.to_ascii_lowercase();
 	let Some(&(_, input, output, read)) = PRICES.iter().find(|(name, ..)| model.contains(name))
 	else {
 		return 0.0;
 	};
-	let n = |v: Option<&Value>| v.and_then(Value::as_u64).unwrap_or(0) as f64;
-	let write_total = n(usage.get("cache_creation_input_tokens"));
-	let split = usage.get("cache_creation");
-	let write_1h = n(split.and_then(|s| s.get("ephemeral_1h_input_tokens"))).min(write_total);
+	let write_total = usage.cache_creation_input_tokens as f64;
+	let write_1h = usage
+		.cache_creation
+		.as_ref()
+		.map_or(0.0, |c| c.ephemeral_1h_input_tokens as f64)
+		.min(write_total);
 	let write_5m = write_total - write_1h;
-	let mut usd = n(usage.get("input_tokens")) * input
-		+ n(usage.get("output_tokens")) * output
+	let mut usd = usage.input_tokens as f64 * input
+		+ usage.output_tokens as f64 * output
 		+ write_5m * input * 1.25
 		+ write_1h * input * 2.0
-		+ n(usage.get("cache_read_input_tokens")) * read;
-	if usage.get("speed").and_then(Value::as_str) == Some("fast") {
+		+ usage.cache_read_input_tokens as f64 * read;
+	if usage.speed.as_deref() == Some("fast") {
 		usd *= 2.0;
 	}
 	usd / 1_000_000.0
@@ -161,36 +204,27 @@ pub fn parse_line(line: &str) -> Option<(String, Entry)> {
 	if !line.contains("\"usage\"") {
 		return None;
 	}
-	let v: Value = serde_json::from_str(line).ok()?;
-	let message = v.get("message")?;
-	let usage = message.get("usage")?;
-	let at_ms = parse_timestamp(v.get("timestamp")?.as_str()?)?;
-	let model = message
-		.get("model")
-		.and_then(Value::as_str)
-		.unwrap_or("")
-		.to_owned();
-	let n = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
+	let v: Line = serde_json::from_str(line).ok()?;
+	let message = v.message?;
+	let usage = message.usage?;
+	let at_ms = parse_timestamp(v.timestamp.as_deref()?)?;
+	let model = message.model.unwrap_or_default();
 	let tokens = Tokens {
-		input: n("input_tokens"),
-		output: n("output_tokens"),
-		cache_write: n("cache_creation_input_tokens"),
-		cache_read: n("cache_read_input_tokens"),
+		input: usage.input_tokens,
+		output: usage.output_tokens,
+		cache_write: usage.cache_creation_input_tokens,
+		cache_read: usage.cache_read_input_tokens,
 	};
 	if tokens.total() == 0 {
 		return None;
 	}
-	let message_id = message.get("id").and_then(Value::as_str);
-	let request_id = v.get("requestId").and_then(Value::as_str);
-	let key = match (message_id, request_id) {
+	let key = match (message.id, v.request_id) {
 		(None, None) => v
-			.get("uuid")
-			.and_then(Value::as_str)
-			.map(str::to_owned)
+			.uuid
 			.unwrap_or_else(|| format!("{at_ms}:{}", tokens.total())),
-		(m, r) => format!("{}:{}", m.unwrap_or(""), r.unwrap_or("")),
+		(m, r) => format!("{}:{}", m.unwrap_or_default(), r.unwrap_or_default()),
 	};
-	let cost_usd = cost(&model, usage);
+	let cost_usd = cost(&model, &usage);
 	Some((
 		key,
 		Entry {
@@ -520,25 +554,29 @@ mod tests {
 		assert_eq!(parse_timestamp("2026-13-01T00:00:00Z"), None);
 	}
 
+	fn lu(v: &serde_json::Value) -> LineUsage {
+		serde_json::from_value(v.clone()).unwrap()
+	}
+
 	#[test]
 	fn prices() {
 		let u = json!({"input_tokens": 1_000_000, "output_tokens": 1_000_000});
-		assert!((cost("claude-opus-5-5", &u) - 24.0).abs() < 1e-9);
-		assert!((cost("claude-opus-5", &u) - 30.0).abs() < 1e-9);
-		assert!((cost("claude-opus-4-1-20250805", &u) - 90.0).abs() < 1e-9);
-		assert!((cost("claude-sonnet-4-5-20250929", &u) - 18.0).abs() < 1e-9);
-		assert!((cost("claude-fable-5-2", &u) - 48.0).abs() < 1e-9);
-		assert!((cost("claude-haiku-5-5", &u) - 0.6).abs() < 1e-9);
-		assert_eq!(cost("<synthetic>", &u), 0.0);
+		assert!((cost("claude-opus-5-5", &lu(&u)) - 24.0).abs() < 1e-9);
+		assert!((cost("claude-opus-5", &lu(&u)) - 30.0).abs() < 1e-9);
+		assert!((cost("claude-opus-4-1-20250805", &lu(&u)) - 90.0).abs() < 1e-9);
+		assert!((cost("claude-sonnet-4-5-20250929", &lu(&u)) - 18.0).abs() < 1e-9);
+		assert!((cost("claude-fable-5-2", &lu(&u)) - 48.0).abs() < 1e-9);
+		assert!((cost("claude-haiku-5-5", &lu(&u)) - 0.6).abs() < 1e-9);
+		assert_eq!(cost("<synthetic>", &lu(&u)), 0.0);
 		let cache = json!({
 			"cache_creation_input_tokens": 1_000_000,
 			"cache_creation": {"ephemeral_1h_input_tokens": 400_000},
 			"cache_read_input_tokens": 1_000_000
 		});
 		// 600k * 4 * 1.25 + 400k * 4 * 2 + 1M * 0.20
-		assert!((cost("claude-opus-5-5", &cache) - (3.0 + 3.2 + 0.2)).abs() < 1e-9);
+		assert!((cost("claude-opus-5-5", &lu(&cache)) - (3.0 + 3.2 + 0.2)).abs() < 1e-9);
 		let fast = json!({"output_tokens": 1_000_000, "speed": "fast"});
-		assert!((cost("claude-opus-5-5", &fast) - 40.0).abs() < 1e-9);
+		assert!((cost("claude-opus-5-5", &lu(&fast)) - 40.0).abs() < 1e-9);
 	}
 
 	#[test]
