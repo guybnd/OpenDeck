@@ -81,14 +81,42 @@ pub fn spawn() {
 	});
 }
 
-/// New replies: a reply that needs you goes on the deck's message strip with a chime.
+/// New replies: each one notifies (key flash / badge / strip, sound) as the notification
+/// settings say for its kind and project.
 fn announce(fresh: &[Thread]) {
-	let Some(thread) = fresh.iter().rev().find(|t| t.kind == Kind::NeedsYou) else {
-		return;
-	};
-	log::info!("project threads: {} needs you", thread.project);
-	crate::deck::notify(&threads::toast_line(thread));
-	std::thread::spawn(crate::system::chime);
+	use crate::notify::{self, Event, Style, Target};
+	let settings = notify::get();
+	let focused = crate::system::claude_focused();
+	let mut sound = false;
+	let mut strip: Option<&Thread> = None;
+	for thread in fresh {
+		let event = match thread.kind {
+			Kind::NeedsYou => Event::ProjectNeedsYou,
+			Kind::Done => Event::ProjectDone,
+			Kind::Update => Event::ProjectOther,
+		};
+		let decision = notify::decide(&settings, event, &thread.project, focused);
+		if decision.show.is_some() || decision.sound {
+			log::info!("project threads: {} ({:?})", thread.project, thread.kind);
+		}
+		sound |= decision.sound;
+		match decision.show {
+			// One strip at a time: a reply that needs you wins.
+			Some(Style::Strip) => {
+				if strip.is_none_or(|t| t.kind != Kind::NeedsYou || thread.kind == Kind::NeedsYou) {
+					strip = Some(thread);
+				}
+			}
+			Some(style) => notify::raise(Target::Project(thread.key.clone()), style),
+			None => {}
+		}
+	}
+	if let Some(thread) = strip {
+		crate::deck::notify_for(&threads::toast_line(thread), settings.duration());
+	}
+	if sound {
+		notify::sound();
+	}
 }
 
 pub async fn redraw() {
@@ -101,6 +129,10 @@ pub async fn redraw() {
 		let book = BOOK.lock().unwrap();
 		(book.ordered(), book.unseen())
 	};
+	// Read (here or in the Claude app): its flash or badge goes.
+	for t in order.iter().filter(|t| t.seen) {
+		crate::notify::clear(&crate::notify::Target::Project(t.key.clone()));
+	}
 	let now = crate::usage::now_ms();
 	let mut sent = SENT.lock().await;
 	for keys in thread_keys {
@@ -114,6 +146,13 @@ pub async fn redraw() {
 				};
 			}
 			let image = thread_key(thread, now, i == 0);
+			let image = match thread {
+				Some(t) => crate::notify::decorate_for(
+					image,
+					&crate::notify::Target::Project(t.key.clone()),
+				),
+				None => image,
+			};
 			if sent.get(&instance.instance_id) != Some(&image)
 				&& instance.set_image(Some(image.clone()), None).await.is_ok()
 			{
@@ -121,7 +160,10 @@ pub async fn redraw() {
 			}
 		}
 	}
-	let image = summary_key(unseen, !order.is_empty());
+	let image = crate::notify::decorate(
+		summary_key(unseen, !order.is_empty()),
+		crate::notify::any_project_mark(std::time::Instant::now()),
+	);
 	for keys in summary_keys {
 		for instance in keys {
 			if sent.get(&instance.instance_id) != Some(&image)
@@ -138,6 +180,7 @@ async fn open(instance: &Instance, thread: Thread) {
 	let changed = {
 		let mut book = BOOK.lock().unwrap();
 		let changed = book.mark_seen(&thread.key);
+		crate::notify::clear(&crate::notify::Target::Project(thread.key.clone()));
 		if changed {
 			threads::save(&book);
 		}
@@ -156,6 +199,16 @@ async fn open(instance: &Instance, thread: Thread) {
 	if changed {
 		redraw().await;
 	}
+}
+
+/// Project names seen in replies (for per-project mutes in Mission Control).
+pub fn project_names() -> Vec<String> {
+	BOOK.lock()
+		.unwrap()
+		.threads
+		.iter()
+		.map(|t| t.project.clone())
+		.collect()
 }
 
 fn find(key: &str) -> Option<Thread> {

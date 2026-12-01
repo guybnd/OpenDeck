@@ -95,6 +95,7 @@ async fn main() {
 			fork::feed::fork_feed,
 			fork::feed::fork_feed_act,
 			fork::feed::fork_usage,
+			fork::feed::fork_notify,
 			fork::companion::fork_companion_get,
 			fork::companion::fork_companion_set,
 			fork::companion::fork_popup_hide,

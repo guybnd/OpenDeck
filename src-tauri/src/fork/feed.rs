@@ -33,7 +33,7 @@ fn token_path() -> Option<std::path::PathBuf> {
 /// Add the plugin's token to an action. Only these actions go through.
 pub fn with_token(mut action: Value, token: &str) -> Result<Value, String> {
 	let kind = action.get("action").and_then(Value::as_str).unwrap_or("");
-	if !matches!(kind, "allow" | "always" | "deny" | "open" | "seen" | "install_hooks") {
+	if !matches!(kind, "allow" | "always" | "deny" | "open" | "seen" | "install_hooks" | "notify_set" | "notify_test" | "notify_mode") {
 		return Err(format!("unknown action {kind:?}"));
 	}
 	let Some(object) = action.as_object_mut() else {
@@ -60,6 +60,16 @@ pub async fn fork_feed(since: u64, watch: bool) -> Result<Value, String> {
 #[command]
 pub async fn fork_usage() -> Result<Value, String> {
 	let response = CLIENT.get(format!("{PLUGIN_BASE}/claude/usage")).send().await.map_err(|_| "offline".to_owned())?;
+	if !response.status().is_success() {
+		return Err(format!("plugin answered {}", response.status().as_u16()));
+	}
+	response.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+/// Deck notification settings (`GET /claude/notify`, Claude plugin 0.15.3+): {settings, projects}.
+#[command]
+pub async fn fork_notify() -> Result<Value, String> {
+	let response = CLIENT.get(format!("{PLUGIN_BASE}/claude/notify")).send().await.map_err(|_| "offline".to_owned())?;
 	if !response.status().is_success() {
 		return Err(format!("plugin answered {}", response.status().as_u16()));
 	}
@@ -93,6 +103,7 @@ mod tests {
 		assert_eq!(act["token"], "abc");
 		assert_eq!(act["id"], 3);
 		assert!(with_token(json!({ "action": "rm" }), "abc").is_err());
+		assert!(with_token(json!({ "action": "notify_set", "settings": {} }), "abc").is_ok());
 		assert!(with_token(json!("allow"), "abc").is_err());
 	}
 }

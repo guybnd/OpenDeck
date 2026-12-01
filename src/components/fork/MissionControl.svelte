@@ -8,7 +8,9 @@
 
 	import Plus from "phosphor-svelte/lib/Plus";
 	import X from "phosphor-svelte/lib/X";
+	import Bell from "phosphor-svelte/lib/Bell";
 	import DeckMirror from "./DeckMirror.svelte";
+	import NotifySettings from "./NotifySettings.svelte";
 	import SessionCard from "./SessionCard.svelte";
 
 	import { act, feedState, liveUsage, newSession, setBoardShown, startFeed, watching } from "$lib/fork/feedStore";
@@ -104,6 +106,8 @@
 		document.removeEventListener("visibilitychange", tickPresence);
 	});
 
+	let notifyOpen = false;
+
 	let installing = false;
 	async function installHooks() {
 		installing = true;
@@ -129,8 +133,16 @@
 					· {tally.working} working{/if}
 				{#if tally.done}<span class="text-emerald-300"> · {tally.done} done</span>{/if}
 			</span>
+			<!-- fork: deck notification settings -->
 			<button
-				class="ml-auto inline-flex items-center gap-1 rounded-lg border border-neutral-600 bg-neutral-700 px-2.5 py-1 text-sm hover:bg-neutral-600"
+				class="ml-auto inline-flex items-center gap-1 rounded-lg border border-neutral-600 px-2.5 py-1 text-sm hover:bg-neutral-700"
+				title="Sound, volume, which events notify and how they show on the deck"
+				on:click={() => (notifyOpen = true)}
+			>
+				<Bell size="14" /> Notifications
+			</button>
+			<button
+				class="inline-flex items-center gap-1 rounded-lg border border-neutral-600 bg-neutral-700 px-2.5 py-1 text-sm hover:bg-neutral-600"
 				on:click={() => newSession()}
 			>
 				<Plus size="14" /> New session
@@ -275,3 +287,7 @@
 		</div>
 	</aside>
 </div>
+
+{#if notifyOpen}
+	<NotifySettings on:close={() => (notifyOpen = false)} />
+{/if}
