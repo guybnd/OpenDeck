@@ -310,20 +310,41 @@ mod imp {
 		fn PlaySoundW(sound: *const u16, module: isize, flags: u32) -> i32;
 	}
 
-	/// Play the "needs you" chime (async; returns at once).
-	pub fn chime() {
-		use std::sync::LazyLock;
-		static WAV: LazyLock<Vec<u8>> = LazyLock::new(crate::sound::chime_wav);
-		const SND_ASYNC: u32 = 0x1;
+	/// Play a notification sound. Blocks until it finishes (call it on its own thread).
+	pub fn play(choice: crate::sound::Play) {
+		const SND_SYNC: u32 = 0x0;
 		const SND_NODEFAULT: u32 = 0x2;
 		const SND_MEMORY: u32 = 0x4;
-		// The buffer is static, so it outlives the async playback.
+		const SND_ALIAS: u32 = 0x10000;
+		match choice {
+			crate::sound::Play::Nothing => {}
+			// Synchronous, so the buffer outlives the playback.
+			crate::sound::Play::Wav(wav) => unsafe {
+				PlaySoundW(
+					wav.as_ptr() as *const u16,
+					0,
+					SND_SYNC | SND_NODEFAULT | SND_MEMORY,
+				);
+			},
+			crate::sound::Play::System => {
+				let alias: Vec<u16> = "SystemNotification\0".encode_utf16().collect();
+				unsafe {
+					PlaySoundW(alias.as_ptr(), 0, SND_SYNC | SND_ALIAS);
+				}
+			}
+		}
+	}
+
+	/// The Claude desktop app is the window in front (you're already looking at it).
+	pub fn claude_focused() -> bool {
 		unsafe {
-			PlaySoundW(
-				WAV.as_ptr() as *const u16,
-				0,
-				SND_ASYNC | SND_NODEFAULT | SND_MEMORY,
-			);
+			let fg = GetForegroundWindow();
+			if fg.is_invalid() {
+				return false;
+			}
+			let mut found: Vec<(HWND, i64)> = Vec::new();
+			let _ = EnumWindows(Some(collect), LPARAM(&mut found as *mut _ as isize));
+			found.iter().any(|(hwnd, _)| *hwnd == fg)
 		}
 	}
 
@@ -368,7 +389,10 @@ mod imp {
 	pub fn is_muted(_: Endpoint) -> anyhow::Result<bool> {
 		anyhow::bail!("mute is only implemented on Windows")
 	}
-	pub fn chime() {}
+	pub fn play(_: crate::sound::Play) {}
+	pub fn claude_focused() -> bool {
+		false
+	}
 	pub fn idle_time() -> Option<std::time::Duration> {
 		None
 	}
