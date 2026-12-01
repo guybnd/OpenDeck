@@ -14,7 +14,7 @@
 	import SessionCard from "./SessionCard.svelte";
 
 	import { act, feedState, liveUsage, newSession, setBoardShown, startFeed, watching } from "$lib/fork/feedStore";
-	import { AWAY_MS, boardOrder, counts, groups, describeEvent, digest, duration, shownEvents, tokens, usageTone } from "$lib/fork/missionControl";
+	import { AWAY_MS, boardOrder, counts, groups, describeEvent, digest, duration, liveName, shownEvents, tokens, usageTone } from "$lib/fork/missionControl";
 
 	import { onDestroy, onMount } from "svelte";
 
@@ -174,7 +174,7 @@
 				</button>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
-				<span class="ad-pill">{sessions.length} live</span>
+				{#if ![tally.waiting, tally.working, tally.done].includes(sessions.length)}<span class="ad-pill">{sessions.length} live</span>{/if}
 				{#if tally.waiting}<span class="ad-pill text-amber-200"
 						><span class="ad-dot ad-dot--warn"></span>{tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span
 					>{/if}
@@ -330,18 +330,19 @@
 			{/if}
 		</div>
 
-		<div class="ad-panel flex min-h-40 shrink-0 flex-col p-4">
+		<!-- Activity takes the rest of the sidebar and scrolls inside; min height keeps it usable in short windows. -->
+		<div class="ad-panel flex min-h-56 flex-1 flex-col p-4">
 			<h3 class="ad-label mb-3">Activity</h3>
 			{#if recent.length == 0}
 				<p class="text-[13px] text-neutral-500">Nothing yet.</p>
 			{/if}
-			<ul class="flex flex-col gap-2.5 text-[13px] leading-5">
+			<ul class="-mr-2 flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-2 text-[13px] leading-5">
 				{#each recent as e (e.t + e.session + e.kind + e.text)}
 					<li class="flex gap-2">
 						<span class="ad-mono w-10 shrink-0 text-[11px] tabular-nums text-neutral-500">{clock(e.t)}</span>
 						<span class="ad-dot mt-1.5 {KIND_DOT[e.kind] ?? ''}"></span>
 						<span class="line-clamp-3 min-w-0 break-words">
-							<span class="font-medium text-neutral-100">{e.name}</span>
+							<span class="font-medium text-neutral-100">{liveName(e, feed?.sessions)}</span>
 							<span class="text-neutral-400">{describeEvent(e)}</span>
 						</span>
 					</li>

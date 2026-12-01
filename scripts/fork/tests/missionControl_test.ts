@@ -14,7 +14,9 @@ import {
 	humanText,
 	type FeedEvent,
 	type FeedSession,
+	liveName,
 	mergeEvents,
+	repeatsTitle,
 	shownEvents,
 	timerLabel,
 	tokens,
@@ -150,4 +152,13 @@ Deno.test("board groups: needs you, working, recent done; old done and idle fold
 	assert.equal(doing("Thinking"), "Thinking");
 	assert.equal(doing(null), "Working");
 	assert.equal(humanText('<project_claude_message session="session_01HX6DZRcgKMYqcPpbxZQ6x'), "", "cut-off tag");
+});
+
+Deno.test("cards don't repeat the title; activity uses the live name", () => {
+	assert.ok(repeatsTitle("fix the deck dropout", "fix the deck dropout"));
+	assert.ok(repeatsTitle("Read-only check, do NOT restart anything: which exe", "Read-only check, do NOT restart anyth…"));
+	assert.ok(!repeatsTitle("now add a test", "fix the deck dropout"));
+	const e = { t: 1, session: "a", name: "aideck", kind: "done" as const, text: "" };
+	assert.equal(liveName(e, [s("a", "done")]), "a");
+	assert.equal(liveName(e, []), "aideck", "ended sessions keep their logged name");
 });

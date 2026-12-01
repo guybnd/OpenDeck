@@ -63,10 +63,13 @@
 		}
 	}
 
+	// fork: hide the " (VID:PID)" suffix device plugins append; it is noise in the picker.
+	const deviceName = (name: string) => name.replace(/\s*\([0-9A-Fa-f]{4}:[0-9A-Fa-f]{4}\)$/, "");
+
 	let measure: HTMLSpanElement;
 	let selectWidth = 0;
 	$: if (value && measure && devices[value]) {
-		measure.textContent = devices[value].name;
+		measure.textContent = deviceName(devices[value].name);
 		selectWidth = measure.offsetWidth + 20;
 	}
 </script>
@@ -78,7 +81,7 @@
 			<option value="" disabled selected>{$t("device_selector.choose_device")}</option>
 
 			{#each Object.entries(devices).sort() as [id, device]}
-				<option value={id}>{device.name}</option>
+				<option value={id}>{deviceName(device.name)}</option>
 			{/each}
 		</select>
 	</div>

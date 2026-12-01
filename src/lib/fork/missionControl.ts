@@ -280,3 +280,16 @@ export function humanText(raw: string | null | undefined): string {
 		.replace(/&amp;/g, "&");
 	return t.split(/\s+/).filter(Boolean).join(" ");
 }
+
+/** The title already says it: the prompt is the title, or the title is the prompt cut short. */
+export function repeatsTitle(prompt: string, title: string): boolean {
+	const norm = (x: string) => x.replace(/…$/, "").trim().toLowerCase();
+	const p = norm(prompt);
+	const t = norm(title);
+	return !!t && (p == t || p.startsWith(t));
+}
+
+/** A log entry's session under its current name (entries keep the name it had when logged). */
+export function liveName(e: FeedEvent, sessions: FeedSession[] | undefined): string {
+	return sessions?.find((s) => s.id == e.session)?.name ?? e.name;
+}
