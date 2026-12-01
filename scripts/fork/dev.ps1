@@ -63,7 +63,7 @@ if ($Test) {
 		$base = git merge-base HEAD origin/main 2>$null
 		if (-not $base) { $runWhisper = $true; Write-Host 'No origin/main merge base: running push-to-talk checks.' }
 		else {
-			$changed = @(git diff --name-only $base -- $whisperDir) + @(git ls-files --others --exclude-standard -- $whisperDir)
+			$changed = @(git diff --name-only $base -- $whisperDir plugins/shared) + @(git ls-files --others --exclude-standard -- $whisperDir plugins/shared)
 			$runWhisper = [bool]($changed | Where-Object { $_ })
 		}
 	}

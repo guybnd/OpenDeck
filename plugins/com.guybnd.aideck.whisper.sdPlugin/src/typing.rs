@@ -6,8 +6,26 @@ pub fn units(text: &str) -> Vec<u16> {
 	text.replace(['\r', '\n'], " ").encode_utf16().collect()
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+#[path = "../../shared/paste.rs"]
+mod paste;
+
+/// fork: paste (instant) and fall back to typing key by key if the clipboard is unavailable.
+/// Typing ~1,000 chars into the Claude app took about a minute.
 #[cfg(windows)]
 pub fn type_text(text: &str, enter: bool) -> anyhow::Result<()> {
+	let flat = String::from_utf16_lossy(&units(text));
+	match paste::paste(&flat, enter) {
+		Ok(()) => Ok(()),
+		Err(error) => {
+			log::warn!("push-to-talk: paste failed, typing instead: {error:#}");
+			type_keys(text, enter)
+		}
+	}
+}
+
+#[cfg(windows)]
+fn type_keys(text: &str, enter: bool) -> anyhow::Result<()> {
 	use windows::Win32::UI::Input::KeyboardAndMouse::{
 		INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
 		KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_RETURN,

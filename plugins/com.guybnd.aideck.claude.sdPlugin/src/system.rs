@@ -71,6 +71,10 @@ pub fn step_volume(current: f32, ticks: i16, step: f32) -> f32 {
 	(current + ticks as f32 * step).clamp(0.0, 1.0)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+#[path = "../../shared/paste.rs"]
+mod paste;
+
 #[cfg(windows)]
 mod imp {
 	use super::Endpoint;
@@ -211,8 +215,23 @@ mod imp {
 		Ok(())
 	}
 
-	/// F6: type `text` into the focused window (the Claude composer), then Enter if `send`.
+	/// F6: put `text` into the focused window (the Claude composer), then Enter if `send`.
+	/// fork: pasted, not typed: typing ~1,000 chars into the Claude app took about a minute.
+	/// Falls back to typing if the clipboard is unavailable.
 	pub fn type_text(text: &str, send: bool) -> anyhow::Result<()> {
+		if text.trim().is_empty() {
+			return type_keys(text, send);
+		}
+		match super::paste::paste(text.trim_end_matches(['\r', '\n']), send) {
+			Ok(()) => Ok(()),
+			Err(error) => {
+				log::warn!("paste failed, typing instead: {error:#}");
+				type_keys(text, send)
+			}
+		}
+	}
+
+	fn type_keys(text: &str, send: bool) -> anyhow::Result<()> {
 		use super::Stroke;
 		use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_UNICODE, VK_RETURN};
 		let key = |vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS| INPUT {
