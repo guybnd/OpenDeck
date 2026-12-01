@@ -3,7 +3,8 @@
 
 use crate::home::{Act, Hud, Risk, Takeover, TalkView, monogram, risk_label};
 use crate::render::{
-	data_url, escape, key_pages, meaningful_words, short_words, shorten, text_lines, wrap,
+	data_url, escape, key_pages, meaningful_words, short_words, shorten, strong_word, text_lines,
+	wrap,
 };
 use crate::sessions::{Session, State};
 
@@ -128,6 +129,22 @@ pub(crate) fn fit(lines: &[String], base: i32, avail: i32) -> i32 {
 	base.min((avail as f32 / (0.6 * n)) as i32)
 }
 
+/// The one word a session's key shows. An app title is a real name: its first meaningful word.
+/// A first prompt isn't: its strongest noun-ish word ("yes, set up the deck relay" -> "Relay").
+/// Else the project folder.
+pub fn key_word(session: &Session) -> String {
+	let project = || meaningful_words(&crate::sessions::project_name(&session.cwd), 1, 7).pop();
+	let from_title = session
+		.title
+		.as_deref()
+		.and_then(|t| meaningful_words(t, 1, 7).pop());
+	let from_topic = || session.topic.as_deref().and_then(|t| strong_word(t, 7));
+	from_title
+		.or_else(from_topic)
+		.or_else(project)
+		.unwrap_or_else(|| short_words(&session.name(), 1, 7).remove(0))
+}
+
 /// Home key for a session. The N3 draws keys at 64×64, so only big things survive: one short
 /// word from the title, and a large state icon under it in the state colour. `pending`: a
 /// permission or question waits on it ("answer" = question), shown as the word instead.
@@ -143,11 +160,7 @@ pub fn session_tile_with(
 		Some("answer") => "Answer?".to_owned(),
 		Some(_) => "Allow?".to_owned(),
 		None if queued.is_some() => "Queued".to_owned(),
-		// Title, else the project folder, when the title is only chat ("Thanks!").
-		None => meaningful_words(&session.name(), 1, 7)
-			.pop()
-			.or_else(|| meaningful_words(&crate::sessions::project_name(&session.cwd), 1, 7).pop())
-			.unwrap_or_else(|| short_words(&session.name(), 1, 7).remove(0)),
+		None => key_word(session),
 	};
 	// 112: clear of the 8 px selection frame, with bold glyphs a little wider than 0.6 em.
 	let size = fit(std::slice::from_ref(&word), 44, 112);
@@ -493,6 +506,47 @@ pub fn strip(
 /// Knob feedback across the action row: label, big value, optional level bar.
 pub fn hud(hud: &Hud, keys: usize) -> Vec<String> {
 	let keys = keys.max(1);
+	if !hud.units.is_empty() {
+		return (0..keys)
+			.map(|k| match hud.units.get(k) {
+				Some((label, value)) => {
+					let lines = key_pages(value, 7, 2, 1)
+						.into_iter()
+						.next()
+						.and_then(|p| p.into_iter().next())
+						.unwrap_or_default();
+					let size = fit(&lines, 40, 124).max(24);
+					let mut body = String::new();
+					if !label.is_empty() {
+						body.push_str(&text(
+							72,
+							32,
+							20,
+							700,
+							MUTED,
+							"middle",
+							&label.to_uppercase(),
+						));
+					}
+					let gap = size + 4;
+					let top = 84 - (lines.len() as i32 - 1) * gap / 2 + size * 36 / 100;
+					for (i, line) in lines.iter().enumerate() {
+						body.push_str(&text(
+							72,
+							top + i as i32 * gap,
+							size,
+							800,
+							FG,
+							"middle",
+							line,
+						));
+					}
+					face(&body, None, false)
+				}
+				None => face("", None, false),
+			})
+			.collect();
+	}
 	let width = 144 * keys as i32;
 	// Like the strip: each title part and each value line stays inside one key.
 	let value_lines = if hud.level.is_some() { 1 } else { 2 };
@@ -915,6 +969,38 @@ mod tests {
 				&& plain.contains(">&lt;bug&gt;<")
 		);
 		assert!(!plain.contains("rx=\"5\""));
+	}
+
+	#[test]
+	fn hud_units_one_per_key() {
+		let keys = hud(
+			&Hud::units(&[("Session", "4/22"), ("", "Relay"), ("Press", "Open")]),
+			3,
+		);
+		let k: Vec<String> = keys.iter().map(|k| decode(k)).collect();
+		assert!(k[0].contains(">SESSION<") && k[0].contains(">4/22<"));
+		assert!(k[1].contains(">Relay<") && !k[1].contains("4/22"));
+		assert!(k[2].contains(">Open<"));
+		assert!(
+			k.iter().all(|s| s.contains(r#"viewBox="0 0 144 144""#)),
+			"keys stand alone"
+		);
+	}
+
+	#[test]
+	fn key_word_prefers_title_then_strong_prompt_word_then_project() {
+		let mut s = session(State::Idle);
+		s.title = None;
+		s.topic = Some("yes, set up the deck relay that reads threads".into());
+		assert_eq!(key_word(&s), "Relay");
+		s.topic = Some("ok fix it".into());
+		assert_eq!(
+			key_word(&s),
+			"Woke",
+			"project folder when the prompt has no strong word"
+		);
+		s.title = Some("Mission Control".into());
+		assert_eq!(key_word(&s), "Mission");
 	}
 
 	#[test]

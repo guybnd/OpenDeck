@@ -1067,10 +1067,14 @@ impl Action for ScrollAction {
 			};
 			let s = ordered[next];
 			pick(Some(s.id.clone()));
-			show_hud(home::Hud::new(
-				format!("Session {}/{} · ● open", next + 1, ordered.len()),
-				s.name(),
-			));
+			// fork: one whole unit per key, so the row never reads as title fragments.
+			let count = format!("{}/{}", next + 1, ordered.len());
+			let word = render_home::key_word(s);
+			show_hud(home::Hud::units(&[
+				("Session", &count),
+				("", &word),
+				("Press knob", "Open"),
+			]));
 			return Ok(());
 		}
 		// F4: move the selection through sessions; session keys scroll to keep it in view.

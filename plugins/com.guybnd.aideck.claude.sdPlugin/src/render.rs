@@ -155,6 +155,31 @@ fn cap(w: &str, max: usize) -> String {
 	shorten(&(first + c.as_str()), max)
 }
 
+/// Verbs that open a prompt ("set up the deck relay") but don't name the work.
+const VERBS: &[&str] = &[
+	"set", "setup", "add", "fix", "make", "build", "run", "check", "look", "update", "change",
+	"remove", "delete", "create", "write", "try", "use", "show", "give", "move", "put", "start",
+	"stop", "open", "read", "find", "help", "explore", "review", "keep", "turn", "get", "go",
+	"see", "tell", "ask", "work", "plan", "think", "merge", "push", "pull", "clean", "rename",
+];
+
+/// The strongest word of a prompt: among the first four meaningful words, the longest that isn't a
+/// generic verb ("yes, set up the deck relay that ..." -> "Relay"). None when nothing qualifies.
+pub(crate) fn strong_word(text: &str, max: usize) -> Option<String> {
+	let words = meaningful_words(text, 4, usize::MAX);
+	let mut best: Option<&String> = None;
+	for w in &words {
+		let chars = w.chars().count();
+		if chars < 4 || VERBS.contains(&w.to_lowercase().as_str()) {
+			continue;
+		}
+		if best.is_none_or(|b| chars > b.chars().count()) {
+			best = Some(w);
+		}
+	}
+	best.map(|w| shorten(w, max))
+}
+
 /// [`meaningful_words`], falling back to the whole text cut to `max`
 /// ("Review last test" -> ["Review", "Last"]).
 pub(crate) fn short_words(text: &str, count: usize, max: usize) -> Vec<String> {
@@ -646,6 +671,12 @@ mod tests {
 		assert_eq!(short_words("Partly. ok", 1, 7), ["Partly"]);
 		assert!(meaningful_words("thanks so much", 1, 7) == ["Much"]);
 		assert!(meaningful_words("ok thanks!", 1, 7).is_empty());
+		assert_eq!(
+			strong_word("yes, set up the deck relay that reads threads", 7).as_deref(),
+			Some("Relay")
+		);
+		assert_eq!(strong_word("fix it", 7), None);
+		assert_eq!(strong_word("ok thanks", 7), None);
 		assert_eq!(short_words("", 2, 7), [""]);
 	}
 
