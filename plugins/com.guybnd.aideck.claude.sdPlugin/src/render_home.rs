@@ -3,7 +3,7 @@
 
 use crate::home::{Act, Hud, Risk, Takeover, TalkView, monogram, risk_label};
 use crate::render::{
-	data_url, escape, key_pages, meaningful_words, phrase, short_words, shorten, strong_word, wrap,
+	data_url, escape, key_pages, meaningful_words, phrase, short_words, shorten, wrap,
 };
 use crate::sessions::{Session, State};
 
@@ -144,17 +144,6 @@ fn project_words(session: &Session) -> String {
 	crate::sessions::project_name(&session.cwd).replace(['-', '_'], " ")
 }
 
-/// One word for tight spots (the browse row): the description's strongest word.
-pub fn key_word(session: &Session) -> String {
-	let d = description(session);
-	if d == project_words(session) {
-		return short_words(&d, 1, 7).remove(0);
-	}
-	strong_word(&d, 7)
-		.or_else(|| meaningful_words(&d, 1, 7).pop())
-		.unwrap_or_else(|| short_words(&d, 1, 7).remove(0))
-}
-
 /// Lines for a phrase key: up to 3 lines of whole words, ~8 chars each (28 px on the 144
 /// canvas, ~12 real px on a 64 px key); an ellipsis when the phrase doesn't fit.
 pub(crate) fn phrase_lines(text: &str) -> Vec<String> {
@@ -199,31 +188,102 @@ pub fn session_tile_with(
 		None if queued.is_some() => format!("Queued: {}", description(session)),
 		None => description(session),
 	};
-	let colour = state_colour(session.state);
 	let opacity = if dim && session.state == State::Waiting {
 		0.45
 	} else {
 		1.0
 	};
-	let (inset, width) = if selected { (11, 8) } else { (4, 8) };
-	let outline_width = if session.state == State::Idle {
-		4
-	} else {
-		width
-	};
+	let body = status_phrase(&words, session.state, opacity, selected);
+	face_with(&body, selected, 6)
+}
+
+/// A phrase key's body: the words over up to 3 lines, the state as a coloured outline plus a
+/// small icon in the top-right corner.
+fn status_phrase(words: &str, state: State, opacity: f32, selected: bool) -> String {
+	let colour = state_colour(state);
+	let inset = if selected { 11 } else { 4 };
+	let outline_width = if state == State::Idle { 4 } else { 8 };
 	let size = 144 - inset * 2;
 	let mut body = format!(
 		r#"<rect x="{inset}" y="{inset}" width="{size}" height="{size}" rx="14" fill="none" stroke="{colour}" stroke-width="{outline_width}" opacity="{opacity}"/>"#
 	);
 	body.push_str(&format!(
 		r#"<g transform="translate(118 28) scale(0.45) translate(-72 -100)">{}</g>"#,
-		state_glyph(session.state, 72, 100, colour, opacity)
+		state_glyph(state, 72, 100, colour, opacity)
 	));
 	// Lines sit low enough to clear the corner icon; fewer lines centre lower.
-	let lines = phrase_lines(&words);
+	let lines = phrase_lines(words);
 	let first = 64 + (3 - lines.len().min(3) as i32) * 15;
 	body.push_str(&phrase_text(&lines, first, 112, FG));
-	face_with(&body, selected, 6)
+	body
+}
+
+/// fork: drill-down project key. Name on top, a folder (or cloud for a Claude project) under it,
+/// amber with a count badge when something inside needs you, blue when something is working.
+pub fn group_tile(name: &str, needs: usize, working: bool, cloud: bool, framed: bool) -> String {
+	// A short name reads best whole ("AI Dock", "aideck"); else its first real word.
+	let word = if name.chars().count() <= 8 {
+		name.to_owned()
+	} else {
+		meaningful_words(name, 1, 8)
+			.pop()
+			.unwrap_or_else(|| short_words(name, 1, 8).remove(0))
+	};
+	let size = fit(
+		std::slice::from_ref(&word),
+		40,
+		if framed { 112 } else { 128 },
+	);
+	let colour = if needs > 0 {
+		WAIT
+	} else if working {
+		WORK
+	} else {
+		MUTED
+	};
+	let mut body = text(72, 56, size, 800, FG, "middle", &word);
+	body.push_str(&if cloud {
+		format!(
+			r#"<path d="M 50 122 a 13 13 0 0 1 0 -26 a 19 19 0 0 1 36 -5 a 14 14 0 0 1 6 31 z" fill="none" stroke="{colour}" stroke-width="7" stroke-linejoin="round"/>"#
+		)
+	} else {
+		format!(
+			r#"<path d="M 44 84 h 20 l 7 8 h 29 v 32 h -56 z" fill="none" stroke="{colour}" stroke-width="7" stroke-linejoin="round"/>"#
+		)
+	});
+	if needs > 0 {
+		let n = if needs > 9 {
+			"9+".to_owned()
+		} else {
+			needs.to_string()
+		};
+		body.push_str(&format!(
+			r#"<circle cx="106" cy="88" r="21" fill="{WAIT}" stroke="{BG}" stroke-width="4"/>"#
+		));
+		body.push_str(&text(
+			106,
+			99,
+			if n.len() > 1 { 24 } else { 32 },
+			900,
+			BG,
+			"middle",
+			&n,
+		));
+	}
+	face_with(&body, framed, 8)
+}
+
+/// fork: drill-down key for a Claude project thread: 3-5 words + state outline/icon + a small cloud.
+pub fn thread_tile(title: &str, state: State) -> String {
+	let words = Some(phrase(title, 5))
+		.filter(|p| !p.is_empty())
+		.unwrap_or_else(|| "Claude thread".to_owned());
+	let mut body = status_phrase(&words, state, 1.0, false);
+	// A small cloud top-left marks it as a cloud thread.
+	body.push_str(&format!(
+		r#"<path d="M 22 38 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}"/>"#
+	));
+	face_with(&body, false, 6)
 }
 
 /// Empty home tile.
@@ -1035,44 +1095,6 @@ mod tests {
 				&& plain.contains(">&lt;bug&gt;<")
 		);
 		assert!(!plain.contains("rx=\"5\""));
-	}
-
-	#[test]
-	fn hud_units_one_per_key() {
-		let keys = hud(
-			&Hud::units(&[("Session", "4/22"), ("", "Relay"), ("Press", "Open")]),
-			3,
-		);
-		let k: Vec<String> = keys.iter().map(|k| decode(k)).collect();
-		assert!(k[0].contains(">SESSION<") && k[0].contains(">4/22<"));
-		assert!(k[1].contains(">Relay<") && !k[1].contains("4/22"));
-		assert!(k[2].contains(">Open<"));
-		assert!(
-			k.iter().all(|s| s.contains(r#"viewBox="0 0 144 144""#)),
-			"keys stand alone"
-		);
-	}
-
-	#[test]
-	fn key_word_prefers_title_then_strong_prompt_word_then_project() {
-		let mut s = session(State::Idle);
-		s.title = None;
-		s.topic = Some("yes, set up the deck relay that reads threads".into());
-		assert_eq!(key_word(&s), "Relay");
-		s.topic = Some("ok fix it".into());
-		assert_eq!(
-			key_word(&s),
-			"Fix",
-			"first meaningful word when none is strong"
-		);
-		s.topic = Some("thanks!".into());
-		assert_eq!(
-			key_word(&s),
-			"Woke",
-			"project folder when the prompt is only chat"
-		);
-		s.title = Some("Mission Control".into());
-		assert_eq!(key_word(&s), "Mission");
 	}
 
 	#[test]

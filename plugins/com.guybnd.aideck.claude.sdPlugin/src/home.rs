@@ -345,19 +345,6 @@ impl Hud {
 		}
 	}
 
-	/// One unit per key, in order (see [`Hud::units`]).
-	pub fn units(units: &[(&str, &str)]) -> Self {
-		Hud {
-			title: String::new(),
-			value: String::new(),
-			level: None,
-			units: units
-				.iter()
-				.map(|(l, v)| ((*l).to_owned(), (*v).to_owned()))
-				.collect(),
-		}
-	}
-
 	/// Volume/mic level ("42%" plus a bar), or "Muted".
 	pub fn level(title: &str, level: f32, muted: bool) -> Self {
 		let level = level.clamp(0.0, 1.0);

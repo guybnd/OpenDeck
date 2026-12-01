@@ -226,9 +226,16 @@ fn page_of(options: usize, page: usize) -> (std::ops::Range<usize>, bool) {
 	(page * per..((page + 1) * per).min(options), true)
 }
 
-pub fn current() -> Option<View> {
+/// fork: the question the deck acts on: the oldest one, or the oldest of `session`.
+fn target(queue: &[Pending], session: Option<&str>) -> Option<usize> {
+	queue
+		.iter()
+		.position(|p| session.is_none_or(|s| p.session_id == s))
+}
+
+pub fn current_for(session: Option<&str>) -> Option<View> {
 	let queue = QUEUE.lock().unwrap();
-	let p = queue.first()?;
+	let p = &queue[target(&queue, session)?];
 	let q = p.questions.get(p.answers.len())?;
 	let (range, more) = page_of(q.options.len(), p.page);
 	Some(View {
@@ -243,12 +250,28 @@ pub fn current() -> Option<View> {
 	})
 }
 
+#[cfg(test)]
+pub fn current() -> Option<View> {
+	current_for(None)
+}
+
+/// fork: the oldest question that isn't from a local session (a project thread's decision).
+pub fn external() -> Option<String> {
+	QUEUE
+		.lock()
+		.unwrap()
+		.iter()
+		.find(|p| p.title.is_some())
+		.map(|p| p.session_id.clone())
+}
+
 /// Pick option `index` of the shown question. Answers the call once every question has one.
-pub fn choose(index: usize) -> bool {
+pub fn choose_for(session: Option<&str>, index: usize) -> bool {
 	let mut queue = QUEUE.lock().unwrap();
-	let Some(p) = queue.first_mut() else {
+	let Some(at) = target(&queue, session) else {
 		return false;
 	};
+	let p = &mut queue[at];
 	let Some(label) = p
 		.questions
 		.get(p.answers.len())
@@ -269,22 +292,27 @@ pub fn choose(index: usize) -> bool {
 	ok
 }
 
+#[cfg(test)]
+pub fn choose(index: usize) -> bool {
+	choose_for(None, index)
+}
+
 /// Show the next page of options.
-pub fn more() -> bool {
+pub fn more_for(session: Option<&str>) -> bool {
 	let mut queue = QUEUE.lock().unwrap();
-	let Some(p) = queue.first_mut() else {
+	let Some(at) = target(&queue, session) else {
 		return false;
 	};
-	p.page += 1;
+	queue[at].page += 1;
 	drop(queue);
 	changed();
 	true
 }
 
-/// Leave the oldest question to the app. Returns its session.
-pub fn pass_oldest() -> Option<String> {
+/// Leave the question to the app. Returns its session.
+pub fn pass_for(session: Option<&str>) -> Option<String> {
 	let queue = QUEUE.lock().unwrap();
-	let p = queue.first()?;
+	let p = &queue[target(&queue, session)?];
 	let _ = p.tx.send(Outcome::Pass);
 	Some(p.session_id.clone())
 }
@@ -396,7 +424,7 @@ mod tests {
 		let v = current().unwrap();
 		assert_eq!((v.step, v.text.as_str(), v.more), (2, "Which port?", true));
 		assert_eq!(v.options, [(0, "80".into()), (1, "443".into())]);
-		assert!(more());
+		assert!(more_for(None));
 		assert_eq!(current().unwrap().options[1], (3, "3000".into()));
 		assert!(choose(3));
 		let r: Value = serde_json::from_str(&waiter.join().unwrap()).unwrap();
@@ -408,14 +436,14 @@ mod tests {
 
 		let waiter = std::thread::spawn(|| wait(&event("s2"), WAIT));
 		wait_shown();
-		assert_eq!(pass_oldest().as_deref(), Some("s2"));
+		assert_eq!(pass_for(None).as_deref(), Some("s2"));
 		assert_eq!(waiter.join().unwrap(), "{}");
 
 		let waiter = std::thread::spawn(|| wait(&event("s3"), WAIT));
 		wait_shown();
 		release_session("s3");
 		assert_eq!(waiter.join().unwrap(), "{}");
-		assert!(!choose(0) && pass_oldest().is_none());
+		assert!(!choose(0) && pass_for(None).is_none());
 
 		assert_eq!(
 			wait(&event("s4"), Duration::from_millis(20)),
@@ -462,7 +490,7 @@ mod tests {
 			WAIT,
 			Box::new(move |i| tx.send(i).unwrap()),
 		));
-		assert_eq!(pass_oldest().as_deref(), Some("cmsg_2"));
+		assert_eq!(pass_for(None).as_deref(), Some("cmsg_2"));
 		assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), None);
 	}
 }

@@ -1,25 +1,13 @@
-//! Real project-thread states from the relay file.
-//!
-//! A cloud "deck relay" thread in the Claude project reads every thread's state (the project's
-//! own thread list) and copies it to a file on this PC on each change, plus a periodic
-//! re-copy as a heartbeat. Shape:
-//! `{"v":1,"project":"chan_..","updatedAt":"..","relayThread":"cmsg_..",
-//!   "threads":[{"id":"cmsg_..","title":"..","state":"blocked","bucket":"..","resolved":false,
-//!   "lastActivity":"2026-12-01T05:20:11Z"}]}`
-//!
-//! Where the file is: env `AIDECK_RELAY_FILE`, else the path written in
-//! `%LOCALAPPDATA%\aideck\relay.txt`. No file = feature off (toasts only).
-//! Freshness = the file's modified time, so a heartbeat copy of unchanged content still counts.
-
-use std::path::PathBuf;
-use std::time::SystemTime;
+//! Merging real per-thread states into the deck's [`Book`]: one snapshot per project, built
+//! from the aideck-projects mod's feed ([`crate::projects`]). (Named after the cloud relay
+//! file it first read; that relay is gone.)
 
 use serde::Deserialize;
 
 use crate::threads::{Book, Kind, Thread};
 
-/// Older than this (no copy, not even a heartbeat), the relay keys say "stale".
-pub const STALE_MS: u64 = 45 * 60 * 1000;
+/// Older than this (the mod hasn't written, not even a heartbeat), thread keys say "stale".
+pub const STALE_MS: u64 = crate::projects::FRESH_MS;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Row {
@@ -42,6 +30,7 @@ pub struct Snapshot {
 	pub threads: Vec<Row>,
 }
 
+#[cfg(test)]
 pub fn parse(text: &str) -> Option<Snapshot> {
 	let snap: Snapshot = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
 	(snap.v == 1 && snap.project.starts_with("chan_")).then_some(snap)
@@ -160,69 +149,7 @@ pub fn merge(book: &mut Book, snap: &Snapshot, quiet: bool) -> Vec<Thread> {
 	fresh
 }
 
-/// The relay file's path, if set up.
-pub fn path() -> Option<PathBuf> {
-	if let Some(p) = std::env::var_os("AIDECK_RELAY_FILE").filter(|p| !p.is_empty()) {
-		return Some(PathBuf::from(p));
-	}
-	let config = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-		.join("aideck")
-		.join("relay.txt");
-	let line = std::fs::read_to_string(config).ok()?;
-	let line = line.trim().trim_start_matches('\u{feff}').trim_matches('"');
-	(!line.is_empty()).then(|| PathBuf::from(line))
-}
-
-fn mtime_ms(time: SystemTime) -> u64 {
-	time.duration_since(SystemTime::UNIX_EPOCH)
-		.map(|d| d.as_millis() as u64)
-		.unwrap_or(0)
-}
-
-/// What the poll loop remembers between reads.
-#[derive(Default)]
-pub struct Watch {
-	/// Modified time (epoch ms) of the last file read; 0 = never.
-	pub seen_ms: u64,
-	last_error: Option<String>,
-}
-
-impl Watch {
-	/// The snapshot when the file changed since the last call (None if unchanged or missing).
-	pub fn poll(&mut self) -> Option<Snapshot> {
-		let path = path()?;
-		let modified = match std::fs::metadata(&path).and_then(|m| m.modified()) {
-			Ok(m) => mtime_ms(m),
-			Err(error) => {
-				self.report(format!("{}: {error}", path.display()));
-				return None;
-			}
-		};
-		if modified == self.seen_ms {
-			return None;
-		}
-		let text = std::fs::read_to_string(&path).ok()?;
-		let Some(snap) = parse(&text) else {
-			// Maybe mid-copy: try again next poll.
-			self.report(format!("{}: not a relay file (yet)", path.display()));
-			return None;
-		};
-		self.seen_ms = modified;
-		if self.last_error.take().is_some() {
-			log::info!("relay: reading {} again", path.display());
-		}
-		Some(snap)
-	}
-
-	fn report(&mut self, error: String) {
-		if self.last_error.as_ref() != Some(&error) {
-			log::warn!("relay: {error}");
-			self.last_error = Some(error);
-		}
-	}
-}
-
-/// "stale" once the file hasn't been copied for [`STALE_MS`].
+/// "stale" once the feed hasn't been written for [`STALE_MS`].
 pub fn is_stale(now_ms: u64, file_ms: u64) -> bool {
 	file_ms > 0 && now_ms.saturating_sub(file_ms) > STALE_MS
 }

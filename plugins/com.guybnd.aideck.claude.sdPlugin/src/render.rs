@@ -155,30 +155,11 @@ fn cap(w: &str, max: usize) -> String {
 	shorten(&(first + c.as_str()), max)
 }
 
-/// Verbs that open a prompt ("set up the deck relay") but don't name the work.
-const VERBS: &[&str] = &[
-	"set", "setup", "add", "fix", "make", "build", "run", "check", "look", "update", "change",
-	"remove", "delete", "create", "write", "try", "use", "show", "give", "move", "put", "start",
-	"stop", "open", "read", "find", "help", "explore", "review", "keep", "turn", "get", "go",
-	"see", "tell", "ask", "work", "plan", "think", "merge", "push", "pull", "clean", "rename",
+/// Words a cut phrase shouldn't end on.
+const DANGLING: &[&str] = &[
+	"a", "an", "the", "for", "to", "of", "and", "or", "with", "in", "on", "at", "from", "by",
+	"that", "which", "is", "are", "my", "our", "your", "its", "into",
 ];
-
-/// The strongest word of a prompt: among the first four meaningful words, the longest that isn't a
-/// generic verb ("yes, set up the deck relay that ..." -> "Relay"). None when nothing qualifies.
-pub(crate) fn strong_word(text: &str, max: usize) -> Option<String> {
-	let words = meaningful_words(text, 4, usize::MAX);
-	let mut best: Option<&String> = None;
-	for w in &words {
-		let chars = w.chars().count();
-		if chars < 4 || VERBS.contains(&w.to_lowercase().as_str()) {
-			continue;
-		}
-		if best.is_none_or(|b| chars > b.chars().count()) {
-			best = Some(w);
-		}
-	}
-	best.map(|w| shorten(w, max))
-}
 
 /// A readable phrase for a key: leading chat filler dropped ("yes, set up the deck relay that
 /// reads..." -> "Set up the deck relay"), at most `max_words` words, first letter capitalised,
@@ -194,6 +175,17 @@ pub(crate) fn phrase(text: &str, max_words: usize) -> String {
 		})
 		.take(max_words)
 		.collect();
+	// Don't end on a dangling joiner ("Explore a Claude mod for").
+	let mut words = words;
+	while words.len() > 1
+		&& DANGLING.contains(
+			&words[words.len() - 1]
+				.trim_matches(|c: char| !c.is_alphanumeric())
+				.to_lowercase()
+				.as_str(),
+		) {
+		words.pop();
+	}
 	let joined = words.join(" ");
 	let trimmed = joined.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '?');
 	cap(trimmed, usize::MAX)
@@ -691,20 +683,18 @@ mod tests {
 		assert!(meaningful_words("thanks so much", 1, 7) == ["Much"]);
 		assert!(meaningful_words("ok thanks!", 1, 7).is_empty());
 		assert_eq!(
-			strong_word("yes, set up the deck relay that reads threads", 7).as_deref(),
-			Some("Relay")
-		);
-		assert_eq!(strong_word("fix it", 7), None);
-		assert_eq!(
 			phrase("yes, set up the deck relay that reads threads", 5),
 			"Set up the deck relay"
 		);
 		assert_eq!(phrase("ok thanks!", 5), "");
 		assert_eq!(
+			phrase("Explore a Claude mod for deck integration", 5),
+			"Explore a Claude mod"
+		);
+		assert_eq!(
 			phrase("review last test, then merge.", 5),
 			"Review last test, then merge"
 		);
-		assert_eq!(strong_word("ok thanks", 7), None);
 		assert_eq!(short_words("", 2, 7), [""]);
 	}
 

@@ -1,6 +1,6 @@
 //! Claude projects on the deck: the poll loop, the Claude Project keys and the Project Replies
 //! summary key. Data comes from [`crate::threads`] (the Claude app's Windows toasts, read-only)
-//! and, when set up, [`crate::relay`] (real per-thread states copied in by a cloud relay thread).
+//! and [`crate::projects`] (real per-thread states from the aideck-projects mod).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,13 +25,12 @@ static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 static SHOWN: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 /// The last read failed (logged once until it works again).
 static FAILING: AtomicBool = AtomicBool::new(false);
-static RELAY: LazyLock<Mutex<relay::Watch>> = LazyLock::new(Default::default);
 /// Open decision cards by thread id, from the projects mod's feed.
 static DECISIONS: LazyLock<Mutex<HashMap<String, crate::projects::Decision>>> =
 	LazyLock::new(Default::default);
 /// Modified time of the projects feed last merged (0 = never read since start).
 static PROJECTS_MS: AtomicU64 = AtomicU64::new(0);
-/// Modified time (epoch ms) of the relay file last read; 0 = no relay.
+/// Modified time (epoch ms) of the projects feed last read; 0 = none.
 static RELAY_FILE_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Read new toasts. `initial`: nothing counts as news (first run without saved state).
@@ -52,35 +51,23 @@ fn poll_once(initial: bool) -> Vec<Thread> {
 		}
 	};
 	let now = crate::usage::now_ms();
-	// The projects mod's live feed wins while it's fresh; else the cloud relay file.
-	let live = crate::projects::read()
-		.filter(|(_, ms)| now.saturating_sub(*ms) < crate::projects::FRESH_MS);
+	// The projects mod's feed (the only source of real thread states). Old data stays on the
+	// keys, marked "stale", until the mod writes again.
 	let mut snapshots: Vec<(relay::Snapshot, bool)> = Vec::new();
 	let mut names = HashMap::new();
-	match live {
-		Some((state, ms)) => {
-			let last = PROJECTS_MS.swap(ms, Ordering::Relaxed);
-			if last != ms {
-				let (snaps, n, decisions) = crate::projects::snapshots(&state);
-				// First read since start: states changed while off show as unread, without a chime.
-				snapshots.extend(snaps.into_iter().map(|s| (s, last == 0)));
-				names = n;
-				*DECISIONS.lock().unwrap() = decisions;
-			}
-			RELAY_FILE_MS.store(ms, Ordering::Relaxed);
+	if let Some((state, ms)) = crate::projects::read() {
+		let last = PROJECTS_MS.swap(ms, Ordering::Relaxed);
+		if last != ms {
+			let (snaps, n, decisions) = crate::projects::snapshots(&state);
+			// First read since start: states changed while off show as unread, without a chime.
+			snapshots.extend(snaps.into_iter().map(|s| (s, last == 0)));
+			names = n;
+			*DECISIONS.lock().unwrap() = decisions;
 		}
-		None => {
-			if PROJECTS_MS.swap(0, Ordering::Relaxed) != 0 {
-				// Back to the relay: read its file again even if unchanged.
-				*RELAY.lock().unwrap() = relay::Watch::default();
-				DECISIONS.lock().unwrap().clear();
-			}
-			let mut watch = RELAY.lock().unwrap();
-			let first = watch.seen_ms == 0;
-			if let Some(snap) = watch.poll() {
-				snapshots.push((snap, first));
-			}
-			RELAY_FILE_MS.store(watch.seen_ms, Ordering::Relaxed);
+		RELAY_FILE_MS.store(ms, Ordering::Relaxed);
+		if now.saturating_sub(ms) >= crate::projects::FRESH_MS {
+			// Too old to answer from: a card may be closed by now.
+			DECISIONS.lock().unwrap().clear();
 		}
 	}
 	for outcome in crate::projects::take_results() {
@@ -97,7 +84,18 @@ fn poll_once(initial: bool) -> Vec<Thread> {
 	}
 	let mut book = BOOK.lock().unwrap();
 	let before = book.threads.clone();
-	let mut fresh = book.absorb(&toasts, initial);
+	// fork: with the mod's feed, toast guesses (project-level, needs-you from reply text) are
+	// left out: every key is a real thread with its real state.
+	let feed = PROJECTS_MS.load(Ordering::Relaxed) != 0;
+	let mut fresh = if feed {
+		book.last_arrival = book
+			.last_arrival
+			.max(toasts.iter().map(|t| t.arrival).max().unwrap_or(0));
+		book.threads.retain(|t| t.thread_id.is_some());
+		Vec::new()
+	} else {
+		book.absorb(&toasts, initial)
+	};
 	for (snap, first) in &snapshots {
 		fresh.extend(relay::merge(&mut book, snap, *first));
 	}
@@ -140,6 +138,8 @@ pub fn spawn() {
 			}
 			// Ages on the keys move too, so redraw every tick (only changed images are sent).
 			redraw().await;
+			// fork: the home page's drill-down shows threads too.
+			crate::spawn_redraw();
 		}
 	});
 }
@@ -261,6 +261,61 @@ async fn open(instance: &Instance, thread: Thread) {
 	}
 	if changed {
 		redraw().await;
+	}
+}
+
+/// fork: threads for the home page's drill-down (projects level), from what the keys show.
+pub fn infos() -> Vec<crate::nav::ThreadInfo> {
+	BOOK.lock()
+		.unwrap()
+		.ordered()
+		.iter()
+		.map(|t| crate::nav::ThreadInfo {
+			key: t.key.clone(),
+			project: t.project.clone(),
+			needs: nav_state(t) == crate::sessions::State::Waiting,
+			working: nav_state(t) == crate::sessions::State::Working,
+		})
+		.collect()
+}
+
+/// A thread's state in session terms, for the drill-down's state icon.
+fn nav_state(t: &Thread) -> crate::sessions::State {
+	use crate::sessions::State;
+	match t.state.as_deref() {
+		Some("blocked" | "failed") => State::Waiting,
+		Some("working") => State::Working,
+		Some("review_ready" | "done") if !t.seen => State::Done,
+		Some(_) => State::Idle,
+		None => match (t.seen, t.kind) {
+			(false, Kind::NeedsYou) => State::Waiting,
+			(false, Kind::Done) => State::Done,
+			_ => State::Idle,
+		},
+	}
+}
+
+/// fork: drill-down key for a thread (title word + state icon), with its flash / badge.
+pub fn nav_tile(key: &str) -> String {
+	match find(key) {
+		Some(t) => crate::notify::decorate_for(
+			crate::render_home::thread_tile(
+				t.title.as_deref().unwrap_or(&t.project),
+				nav_state(&t),
+			),
+			&crate::notify::Target::Project(t.key.clone()),
+		),
+		None => crate::render_home::empty_tile(true),
+	}
+}
+
+/// fork: press a thread in the drill-down: answer its open decision on the keys, else open it.
+pub async fn open_key(instance: &Instance, key: &str) {
+	match find(key) {
+		Some(thread) => press(instance, thread).await,
+		None => {
+			let _ = instance.show_alert().await;
+		}
 	}
 }
 
@@ -627,7 +682,6 @@ pub fn cli_dump() -> i32 {
 				parsed
 			);
 			let now = crate::usage::now_ms();
-			let mut live_used = false;
 			match crate::projects::read() {
 				Some((state, ms)) => {
 					let age_s = now.saturating_sub(ms) / 1000;
@@ -636,14 +690,9 @@ pub fn cli_dump() -> i32 {
 						"projects mod: {} projects, {} threads, {age_s}s old ({})",
 						state.projects.len(),
 						state.threads.len(),
-						if live {
-							"live, used"
-						} else {
-							"stale, relay used"
-						}
+						if live { "live" } else { "stale" }
 					);
-					if live {
-						live_used = true;
+					{
 						let (snaps, names, decisions) = crate::projects::snapshots(&state);
 						for snap in &snaps {
 							relay::merge(&mut book, snap, true);
@@ -657,20 +706,6 @@ pub fn cli_dump() -> i32 {
 					}
 				}
 				None => println!("projects mod: no state file"),
-			}
-			match relay::path() {
-				None => println!(
-					"relay: not set up (AIDECK_RELAY_FILE or %LOCALAPPDATA%\\aideck\\relay.txt)"
-				),
-				Some(path) => match relay::Watch::default().poll() {
-					Some(snap) => {
-						if !live_used {
-							relay::merge(&mut book, &snap, true);
-						}
-						println!("relay: {} ({} threads)", path.display(), snap.threads.len());
-					}
-					None => println!("relay: {} unreadable", path.display()),
-				},
 			}
 			let now = crate::usage::now_ms();
 			for t in book.ordered() {
