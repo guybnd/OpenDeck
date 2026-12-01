@@ -264,7 +264,7 @@ export function humanText(raw: string | null | undefined): string {
 	const messages = [...t.matchAll(/<message\b([^>]*)>([\s\S]*?)<\/message>/g)];
 	const picked =
 		messages.find((m) => m[1].includes('trigger="true"'))?.[2] ??
-		messages.at(-1)?.[2] ??
+		messages[messages.length - 1]?.[2] ??
 		t.match(/<cited\b[^>]*>([\s\S]*?)<\/cited>/)?.[1] ??
 		t.match(/<note\b[^>]*>([\s\S]*?)<\/note>/)?.[1];
 	if (picked != null) t = picked;
