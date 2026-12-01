@@ -1,4 +1,4 @@
-# fork: fast local dev loop on Windows (Windows PowerShell 5.1 compatible). Run from the repo root:
+﻿# fork: fast local dev loop on Windows (Windows PowerShell 5.1 compatible). Run from the repo root:
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # hot-reload dev build
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prerequisites only
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # local build + lint + tests, run before every PR
@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Quick   # -Test, but only the areas changed vs origin/main (while iterating; ship.ps1 runs the full -Test)
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop dev OpenDeck builds (any checkout), relaunch this one hidden (output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log)
 #   ... -Restart -Pull -WhenIdle 2 # (ship.ps1 queues this) wait until Guy is idle 2 min, fast-forward to origin/main, build, swap
-param([switch]$Check, [switch]$Test, [switch]$Quick, [switch]$Whisper, [switch]$Restart, [switch]$Pull, [int]$WhenIdle = 0, [switch]$IncludeInstalled, [int]$Port = 5199)
+param([switch]$Check, [switch]$Test, [switch]$Quick, [switch]$Whisper, [switch]$Restart, [switch]$Pull, [switch]$Pulled, [int]$WhenIdle = 0, [switch]$IncludeInstalled, [int]$Port = 5199)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 if ($Quick) { $Test = $true }
@@ -203,9 +203,11 @@ if ($Restart -and $WhenIdle -gt 0) {
 	# one exits, since this one pulls the latest main when it fires. Windows idle = no keyboard/mouse input; deck
 	# presses don't count, so a swap can land while only the deck is in use (it's ~10 s once built).
 	$restartLock = $null
-	New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'aideck') | Out-Null
-	try { $restartLock = [IO.File]::Open((Join-Path $env:LOCALAPPDATA 'aideck\restart.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
-	catch { Write-Host 'An idle restart is already queued; it will pick up this change.'; exit 0 }
+	if (-not $Pulled) {
+		New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'aideck') | Out-Null
+		try { $restartLock = [IO.File]::Open((Join-Path $env:LOCALAPPDATA 'aideck\restart.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+		catch { Write-Host 'An idle restart is already queued; it will pick up this change.'; exit 0 }
+	}
 	$waitUntilIdle = {
 		$since = Get-Date
 		while ([AideckWin]::IdleSeconds() -lt ($WhenIdle * 60)) {
@@ -213,21 +215,33 @@ if ($Restart -and $WhenIdle -gt 0) {
 			Start-Sleep -Seconds 15
 		}
 	}
-	Write-Host "$(Get-Date -Format s) waiting until idle $WhenIdle min"
-	& $waitUntilIdle
-	Write-Host "$(Get-Date -Format s) idle; restarting"
+	if (-not $Pulled) {
+		Write-Host "$(Get-Date -Format s) waiting until idle $WhenIdle min"
+		& $waitUntilIdle
+		Write-Host "$(Get-Date -Format s) idle; restarting"
+	}
 }
 
-if ($Restart -and $Pull) {
+if ($Restart -and $Pull -and -not $Pulled) {
 	# Fast-forward this checkout to origin/main, only if it's on main and clean (never clobbers local work).
 	$ErrorActionPreference = 'Continue'
 	$onMain = (git symbolic-ref --short -q HEAD) -eq 'main'
+	$before = git rev-parse HEAD
 	if ($onMain -and -not (git status --porcelain --untracked-files=no)) {
 		git fetch --quiet origin main
 		git merge --ff-only --quiet origin/main
 		if ($LASTEXITCODE -ne 0) { Write-Host 'Could not fast-forward to origin/main; restarting what is checked out.' -ForegroundColor Yellow }
 	} else { Write-Host 'Checkout is not a clean main; restarting what is checked out.' -ForegroundColor Yellow }
 	$ErrorActionPreference = 'Stop'
+	# The pull may have changed this script, but PowerShell runs the copy it loaded hours ago (that's how the
+	# 2026-12-02 restart still ran the bare `cargo build` #60 had just fixed). Hand off to the pulled one; it skips
+	# the lock (still held here), the first idle wait and the pull.
+	if ((git rev-parse HEAD) -ne $before) {
+		Write-Host "Pulled $((git rev-parse --short HEAD)); continuing with the updated dev.ps1."
+		$next = @{ Restart = $true; Pulled = $true; WhenIdle = $WhenIdle; Port = $Port; IncludeInstalled = $IncludeInstalled }
+		& $PSCommandPath @next
+		exit $LASTEXITCODE
+	}
 }
 
 if ($Restart) {
