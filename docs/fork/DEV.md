@@ -35,6 +35,8 @@ Options: `-Pr <n>` (default: the open PR for the branch), `-NoCleanup`, `-NoRest
 
 `dev.ps1 -Restart -Pull -WhenIdle <min>` waits until Windows has seen no keyboard or mouse input for `<min>` minutes. It then fast-forwards the checkout to `origin/main` (only if it's a clean `main`), builds while the old app keeps running, checks for idle again and swaps. One waiter at a time (`%LOCALAPPDATA%\aideck\restart.lock`): a second exits, since the first pulls the latest main when it fires. Deck presses aren't Windows input, so a swap can land while only the deck is in use; with the build done, the swap takes about 10 s. It gives up after 12 h without idle.
 
+The waiter (queued by `ship.ps1`) and the dev app (launched by `dev.ps1 -Restart`) both start through `Start-Detached` (`scripts\fork\detached.ps1`), which uses `Win32_Process.Create`. A Claude Code session runs its shell and every `Start-Process` child inside a Windows job that is killed when the session ends; the first queued restart died 3 s into its build that way (2026-12-02). A WMI-created process sits outside that job. If CIM fails it falls back to `Start-Process` and says so.
+
 ### Staying awake
 
 `dev.ps1 -Test`/`-Quick`/`-Restart` (and so `ship.ps1`) keep the PC from sleeping while they run (`SetThreadExecutionState`, released when the process exits). Before this, overnight work died when the PC slept mid-build and took the agent sessions with it.
@@ -58,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File scripts\fork\release.ps1   # full -Test
 
 ### Worktrees (one per task)
 
-Parallel tasks each get their own worktree **inside** the checkout, so sessions started in `E:\Git\aideck` keep its permission allow rules (`.claude\settings.local.json`, not committed) while they work there:
+Parallel tasks each get their own worktree **inside** the checkout, so sessions started in `E:\Git\aideck` keep its committed allow rules (`.claude\settings.json`) while they work there. Start Claude sessions (including Remote Control ones) in `E:\Git\aideck`, not `E:\Git`: project settings only load from the folder a session starts in, so a session in `E:\Git` gets `cleanup.ps1`, `ship.ps1` and the other allowed scripts blocked:
 
 ```powershell
 cd E:\Git\aideck
