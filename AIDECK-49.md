@@ -1,7 +1,7 @@
 ---
 id: AIDECK-49
 title: Session feed + Mission Control window
-status: In Progress
+status: Done
 priority: High
 effort: None
 assignee: unassigned
@@ -37,6 +37,25 @@ history:
     date: '2026-12-01T00:31:29.350Z'
     selfAttested: true
     id: c-2026-12-01t00-31-29-350z
+  - type: activity
+    user: Agent
+    date: '2026-12-01T05:31:39.299Z'
+    comment: Updated implementation link.
+    id: a-2026-12-01t05-31-39-299z
+  - type: comment
+    user: Agent
+    comment: >-
+      A (Mission Control) shipped in PR #31; merge fix PR #35
+      (https://github.com/guybnd/OpenDeck/pull/35).
+    date: '2026-12-01T05:31:46.251Z'
+    completionComment: true
+    id: c-2026-12-01t05-31-46-251z
+  - type: status_change
+    from: In Progress
+    to: Done
+    user: Agent
+    date: '2026-12-01T05:31:46.251Z'
 needsAction: null
+implementationLink: 'https://github.com/guybnd/OpenDeck/pull/31'
 ---
 > **TL;DR:** A session feed and a Mission Control main window showing every Claude session. In progress in the project thread "Build Mission Control main window".
