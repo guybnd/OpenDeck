@@ -69,7 +69,7 @@ Design + Guy's picks: https://claude.ai/artifact/3eUrj1N4sWX8WLdCi3zxhW (layout 
 - **Deck drop fix** (akp03 0.11.3): HID reads are overlapped I/O, which Windows cancels when the starting thread exits; mirajazz's `block_in_place` image conversion retired tokio workers that later exited, so reads died ("I/O operation has been aborted because of either a thread exit") and the deck dropped. Reads now run on their own long-lived thread, and a deck dropped by an error (still plugged in) is reconnected after 3 s.
 - **"!" keys after a restart**: see the fix commit for OpenDeck's saved SVG images.
 
-#### Project threads on the deck (claude 0.13, read-only)
+#### Project threads on the deck (claude 0.13.5, read-only)
 - Claude Projects have no API, so the plugin reads the Claude app's own Windows toasts from `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db` (SQLite opened `mode=ro`, polled every 3 s; handler `Claude_<pkg>!Claude`). Each project reply toast has Tag `channel-thread-<chan_id>-cm~<hash>` (the hash is unique per message, so threads can't be told apart), Group `group-chan_<id>`, header title = project name, text `Claude: <first ~130 chars>`. No thread id and no "needs you" flag.
 - Windows drops the payload of older toasts (~20 kept with text, ~100 rows per app), so every reply is captured as it lands and kept in `%LOCALAPPDATA%\aideck\threads.json` (last 24 h, 40 threads).
 - "Needs you" is guessed from the reply text (`?`, TL;DR, decision, blocked, approve…); "done" from merged / PR is open / finished…; anything else = new reply. On first run, existing toasts count as read.
@@ -87,6 +87,14 @@ Design + Guy's picks: https://claude.ai/artifact/3eUrj1N4sWX8WLdCi3zxhW (layout 
 - Whisper 0.6.5: Model and Mic are one shared setting for every push-to-talk key (stored in shared.json next to the models); changing it on any key changes all of them. Words, Enter and target stay per key.
 - Build needs CMake (VS Build Tools' copy is found automatically); without it the plugin is skipped, not the app build. `WHISPER_DONT_GENERATE_BINDINGS=1` = no libclang.
 - Self-test CLI: `aideck-whisper.exe download [model]`, `aideck-whisper.exe transcribe-wav <file.wav> [model]`.
+
+#### Layout export / import (`src-tauri/src/fork/layout_share.rs`, `src/components/fork/LayoutShare.svelte`)
+- Profiles popup (profile dropdown > Edit profiles) has Export and Import buttons next to Application profiles.
+- Export = every profile of the selected deck (keys, knobs incl. 3-slot knobs, round buttons, settings, custom images) into one `.aidock` file (zip: `layout.json` manifest with format version, source deck shape and plugins used; `profiles/<id>.json` as stored on disk; `images/<id>/<Controller.pos.index>/`). Pending edits are flushed first. Application-profile mappings and app settings are not included.
+- Import shows a preview first: profiles in the file, which already exist on this deck, plugins that aren't installed (with the action names), and a warning when the file came from a deck with different controls. Clashing names: "Replace" or "Keep both" (`<name> imported`, `<name> imported 2`…). After import the deck shows the layout's selected profile.
+- Missing plugins: OpenDeck drops actions of uninstalled plugins when it loads a profile, so those keys come in empty; install the plugin and import the same file again.
+- Safety: only `layout.json`, `profiles/` and `images/` entries are read; profile ids must match the editor's name rule and image paths are rebuilt from checked segments (no zip-slip); 256 MB unpacked cap; newer format versions are refused.
+- Personal layouts stay out of the repo: the file goes where the user saves it.
 
 ### Phase 3: later
 - Approve/deny permission prompts from the deck.

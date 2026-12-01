@@ -93,7 +93,21 @@ fn state_glyph(state: State, cx: i32, cy: i32, colour: &str, opacity: f32) -> St
 
 /// Home tile for a session. `pending`: a permission prompt waits on it (tool name).
 /// `dim`: the "breathing" low phase for sessions that need you.
+#[cfg(test)]
 pub fn session_tile(session: &Session, pending: Option<&str>, selected: bool, dim: bool) -> String {
+	session_tile_with(session, pending, selected, dim, None, None)
+}
+
+/// Quick wins: `corner` = time/tokens (top middle, see turns::corner); `queued` = a follow-up
+/// waits for this session (shown instead of the activity line).
+pub fn session_tile_with(
+	session: &Session,
+	pending: Option<&str>,
+	selected: bool,
+	dim: bool,
+	corner: Option<&str>,
+	queued: Option<&str>,
+) -> String {
 	let colour = state_colour(session.state);
 	let opacity = if dim && session.state == State::Waiting {
 		0.4
@@ -116,8 +130,12 @@ pub fn session_tile(session: &Session, pending: Option<&str>, selected: bool, di
 	for (i, line) in lines.iter().enumerate() {
 		body.push_str(&text(72, top + i as i32 * 26, 24, 700, FG, "middle", line));
 	}
+	if let Some(corner) = corner {
+		body.push_str(&text(76, 30, 17, 600, MUTED, "middle", &shorten(corner, 8)));
+	}
 	let sub = match (pending, &session.activity, session.state) {
 		(Some(tool), _, _) => format!("allow {tool}?"),
+		(None, _, _) if queued.is_some() => format!("⏵ {}", queued.unwrap_or("")),
 		(None, _, State::Done) => "done".to_owned(),
 		(None, _, State::Waiting) => "needs you".to_owned(),
 		(None, Some(a), State::Working) => a.clone(),
@@ -180,6 +198,20 @@ fn act_glyph(act: &Act, colour: &str) -> String {
 		}
 		Act::Cancel => stroke("M 54 38 L 90 74 M 90 38 L 54 74", colour, 10),
 		Act::Edit => stroke("M 50 80 L 54 64 L 86 32 L 98 44 L 66 76 Z", colour, 7),
+		Act::Choose(i, _) => text(72, 74, 52, 700, colour, "middle", &format!("{}", i + 1)),
+		Act::More => [44, 72, 100]
+			.iter()
+			.map(|x| format!(r#"<circle cx="{x}" cy="56" r="8" fill="{colour}"/>"#))
+			.collect(),
+		Act::InApp => format!(
+			r#"<rect x="46" y="32" width="52" height="46" rx="9" fill="none" stroke="{colour}" stroke-width="6"/><rect x="46" y="32" width="52" height="12" rx="6" fill="{colour}"/>"#
+		),
+		Act::Unqueue => {
+			stroke("M 48 40 L 96 40 M 48 56 L 80 56 M 48 72 L 72 72", colour, 7)
+				+ &stroke("M 84 62 L 100 78 M 100 62 L 84 78", ERR, 6)
+		}
+		Act::TourGo(_) => format!(r#"<path d="M 56 36 L 94 56 L 56 76 Z" fill="{colour}"/>"#),
+		Act::TourEnd => stroke("M 54 38 L 90 74 M 90 38 L 54 74", colour, 10),
 		Act::Blank => String::new(),
 	}
 }
@@ -202,6 +234,12 @@ fn act_style(act: &Act) -> (&'static str, String) {
 		Act::SendNow => (DONE, "Send now".into()),
 		Act::Cancel => (ERR, "Cancel".into()),
 		Act::Edit => (WORK, "Edit".into()),
+		Act::Choose(_, o) => (WAIT, o.clone()),
+		Act::More => (IDLE, "More".into()),
+		Act::InApp => (WORK, "In app".into()),
+		Act::Unqueue => (ERR, "Unqueue".into()),
+		Act::TourGo(label) => (DONE, label.clone()),
+		Act::TourEnd => (IDLE, "Later".into()),
 		Act::Blank => (BG, String::new()),
 	}
 }
@@ -265,9 +303,63 @@ pub fn strip(
 			(label, risk_colour(*risk), what, true)
 		}
 		Takeover::Question { text, .. } => ("CLAUDE ASKS".to_owned(), WAIT, text.clone(), false),
+		Takeover::Choice {
+			header,
+			text,
+			step,
+			steps,
+			..
+		} => {
+			let mut label = "CLAUDE ASKS".to_owned();
+			if !header.is_empty() {
+				label.push_str(&format!(" · {}", header.to_uppercase()));
+			}
+			if *steps > 1 {
+				label.push_str(&format!(" · {step} of {steps}"));
+			}
+			if let Some(name) = session_name {
+				label.push_str(&format!(" · {name}"));
+			}
+			(label, WAIT, text.clone(), false)
+		}
+		Takeover::Welcome(crate::away::View::Summary {
+			away,
+			waiting,
+			done,
+		}) => {
+			let mut parts = Vec::new();
+			if *done > 0 {
+				parts.push(format!("{done} done"));
+			}
+			if *waiting > 0 {
+				parts.push(format!(
+					"{waiting} need{} you",
+					if *waiting == 1 { "s" } else { "" }
+				));
+			}
+			(
+				format!(
+					"WELCOME BACK · away {}",
+					crate::turns::short_duration(*away)
+				),
+				DONE,
+				format!("{}. Press Start to go through them.", parts.join(" · ")),
+				false,
+			)
+		}
+		Takeover::Welcome(crate::away::View::Visit { step, steps, .. }) => (
+			format!("WELCOME BACK · {step} of {steps}"),
+			DONE,
+			session_name.unwrap_or("Claude").to_owned(),
+			false,
+		),
 		Takeover::Message(text) => ("FROM CLAUDE".to_owned(), VIOLET, text.clone(), false),
 		Takeover::Talk {
-			phase, text, here, ..
+			phase,
+			text,
+			here,
+			queues,
+			..
 		} => {
 			let to = if *here {
 				"→ where you're typing"
@@ -277,6 +369,10 @@ pub fn strip(
 			let (label, colour) = match phase {
 				TalkView::Listening => (format!("● RECORDING · {to}"), ERR),
 				TalkView::Transcribing => (format!("TRANSCRIBING · {to}"), WORK),
+				TalkView::Sending(n) if *queues => (
+					format!("QUEUES IN {n} s · {to} busy · sent when it stops"),
+					WAIT,
+				),
 				TalkView::Sending(n) => (
 					format!("SENDING IN {n} s · {to} · ▶ now · knob cancels"),
 					WAIT,
@@ -460,6 +556,10 @@ mod tests {
 			title: Some("Price & bug".into()),
 			activity: Some("Bash npm test".into()),
 			last_event: Instant::now(),
+			turn_started: None,
+			turn_ended: None,
+			last_turn_tokens: None,
+			turn_secs: None,
 		}
 	}
 
@@ -508,6 +608,12 @@ mod tests {
 			Act::SendNow,
 			Act::Cancel,
 			Act::Edit,
+			Act::Choose(3, "Postgres".into()),
+			Act::More,
+			Act::InApp,
+			Act::Unqueue,
+			Act::TourGo("Start".into()),
+			Act::TourEnd,
 			Act::Blank,
 		] {
 			let svg = decode(&action_key(&act));
@@ -550,6 +656,7 @@ mod tests {
 				text: "run it".into(),
 				here: false,
 				level: 0,
+				queues: false,
 			},
 			Some("woke"),
 			3,
@@ -557,6 +664,69 @@ mod tests {
 		);
 		let t = decode(&t[0]);
 		assert!(t.contains("SENDING IN 2 s · woke") && t.contains("run it"));
+	}
+
+	#[test]
+	fn quick_win_tiles_and_strips() {
+		let tile = decode(&session_tile_with(
+			&session(State::Working),
+			None,
+			false,
+			false,
+			Some("4m"),
+			Some("then <push>"),
+		));
+		assert!(tile.contains(">4m<"));
+		assert!(
+			tile.contains("then &lt;push"),
+			"queued text replaces the activity"
+		);
+		let choice = decode(
+			&strip(
+				&Takeover::Choice {
+					header: "Port".into(),
+					text: "Which port?".into(),
+					options: vec![],
+					more: true,
+					step: 2,
+					steps: 3,
+				},
+				Some("woke"),
+				3,
+				false,
+			)[0],
+		);
+		assert!(choice.contains("CLAUDE ASKS · PORT · 2 of 3 · woke"));
+		assert!(choice.contains("Which port?"));
+		let welcome = decode(
+			&strip(
+				&Takeover::Welcome(crate::away::View::Summary {
+					away: std::time::Duration::from_secs(42 * 60),
+					waiting: 1,
+					done: 2,
+				}),
+				None,
+				3,
+				false,
+			)[0],
+		);
+		assert!(welcome.contains("WELCOME BACK · away 42m"));
+		assert!(welcome.contains("2 done · 1 needs you"));
+		let queues = decode(
+			&strip(
+				&Takeover::Talk {
+					phase: TalkView::Sending(1),
+					text: "x".into(),
+					here: false,
+					level: 0,
+					queues: true,
+				},
+				Some("woke"),
+				3,
+				false,
+			)[0],
+		);
+		assert!(queues.contains("QUEUES IN 1 s · woke busy"));
 	}
 
 	#[test]
@@ -589,6 +759,7 @@ mod tests {
 						text: String::new(),
 						here: true,
 						level,
+						queues: false,
 					},
 					None,
 					3,
