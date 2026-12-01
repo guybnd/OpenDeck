@@ -98,14 +98,16 @@ function Get-AgeHours([string]$ref, [string]$dir) {
 # Returns $null when merged, else the reason it isn't.
 function Test-Merged([string]$name, [string]$sha, [string]$ref, [string]$dir) {
 	if ($openRefs[$name]) { return 'has an open PR' }
-	# Same commit as a merged PR's head, whatever the local name (e.g. a verify copy of a PR branch).
-	if ($mergedShas[$sha]) { return $null }
+	$onMain = (Invoke-Git -C $main merge-base --is-ancestor $sha $base).Ok
+	# Same commit as a merged PR's head, whatever the local name (e.g. a verify copy of a PR branch). Not for
+	# commits on main itself: a branch just cut from main can share its tip with a fast-forwarded PR.
+	if ($mergedShas[$sha] -and -not $onMain) { return $null }
 	foreach ($h in @($mergedHeads[$name])) {
 		if (-not $h) { continue }
 		if ($h -eq $sha) { return $null }
 		if ((Invoke-Git -C $main cat-file -e "$h^{commit}").Ok -and (Invoke-Git -C $main merge-base --is-ancestor $sha $h).Ok) { return $null }
 	}
-	$inMain = (Invoke-Git -C $main merge-base --is-ancestor $sha $base).Ok
+	$inMain = $onMain
 	if (-not $inMain -and $mainTree) {
 		# Squash-merged without PR data: merging the tip into main changes nothing (git 2.38+ merge-tree).
 		$mt = Invoke-Git -C $main merge-tree --write-tree $base $sha
@@ -168,16 +170,11 @@ foreach ($wt in (Get-Worktrees)) {
 # Deleted only when every file outside build-output folders has content git already stores (so nothing unsaved
 # is lost). Links outside build output, folders with a .git, and anything unreadable are kept.
 $buildDirs = @('target', 'node_modules', '.svelte-kit', '.deno', '.vite', 'plugins-build')
-function Invoke-GitStdin([string[]]$gitArgs, [string]$text) {
-	$psi = New-Object System.Diagnostics.ProcessStartInfo 'git'
-	$psi.Arguments = ($gitArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
-	$psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-	$psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-	$pr = [Diagnostics.Process]::Start($psi)
-	$outTask = $pr.StandardOutput.ReadToEndAsync(); $errTask = $pr.StandardError.ReadToEndAsync()
-	$pr.StandardInput.Write($text); $pr.StandardInput.Close()
-	$pr.WaitForExit()
-	[pscustomobject]@{ Ok = ($pr.ExitCode -eq 0); Out = @($outTask.Result -split "`n" | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ }) }
+# git reads stdin lines with CRLF stripped; send UTF-8 so non-ASCII paths survive Windows PowerShell's pipe.
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
+function Invoke-GitStdin([string[]]$lines, [string[]]$gitArgs) {
+	$out = @($lines | & git @gitArgs 2>&1 | ForEach-Object { "$_" })
+	[pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Out = $out }
 }
 function Get-LeftoverReason([string]$p) {
 	$top = Get-Item -LiteralPath $p -Force
@@ -197,10 +194,10 @@ function Get-LeftoverReason([string]$p) {
 	}
 	if (-not $files.Count) { return $null }
 	# Hash with the repo's filters (autocrlf), then ask which blobs git has.
-	$h = Invoke-GitStdin @('-C', $main, 'hash-object', '--stdin-paths') (($files -join "`n") + "`n")
-	if (-not $h.Ok -or $h.Out.Count -ne $files.Count) { return "couldn't hash its files" }
-	$c = Invoke-GitStdin @('-C', $main, 'cat-file', '--batch-check') (($h.Out -join "`n") + "`n")
-	if (-not $c.Ok -or $c.Out.Count -ne $files.Count) { return "couldn't check its files against git" }
+	$h = Invoke-GitStdin $files @('-C', $main, 'hash-object', '--stdin-paths')
+	if (-not $h.Ok -or $h.Out.Count -ne $files.Count) { return "couldn't hash its files ($($h.Out | Where-Object { $_ -notmatch '^[0-9a-f]{40}$' } | Select-Object -First 1))" }
+	$c = Invoke-GitStdin $h.Out @('-C', $main, 'cat-file', '--batch-check')
+	if (-not $c.Ok -or $c.Out.Count -ne $files.Count) { return "couldn't check its files against git ($($c.Out | Select-Object -First 1))" }
 	$missing = @(for ($i = 0; $i -lt $files.Count; $i++) { if ($c.Out[$i] -like '* missing') { $files[$i].Substring($p.Length + 1) } })
 	if ($missing.Count) { return "not a worktree; $($missing.Count) file(s) git doesn't have, e.g. $($missing[0])" }
 	$null
