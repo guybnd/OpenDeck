@@ -39,6 +39,101 @@ pub struct DesktopSession {
 	pub local_id: String,
 	/// The title the app shows in its sidebar.
 	pub title: Option<String>,
+	/// fork: `claude://code/project/<chan>?thread=<cmsg>` when this session is a project thread
+	/// run on this PC by Remote Control. Opening the bare session there shows raw relay
+	/// messages, so the deck opens the thread instead.
+	pub thread_url: Option<String>,
+}
+
+impl DesktopSession {
+	/// Where a press goes: the project thread if it is one, else the session.
+	pub fn url(&self) -> String {
+		self.thread_url
+			.clone()
+			.unwrap_or_else(|| continue_url(&self.local_id))
+	}
+}
+
+/// First `<prefix><alphanumerics>` id in `text`.
+fn first_id(text: &str, prefix: &str) -> Option<String> {
+	let i = text.find(prefix)?;
+	let id: String = text[i..]
+		.chars()
+		.take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+		.collect();
+	(id.len() > prefix.len() + 8).then_some(id)
+}
+
+/// `claude://code/project/<chan>?thread=<cmsg>`. A `cmsg_` id starts with its project's
+/// `chan_` id (24 chars after the prefix), so the thread id alone is enough.
+pub fn thread_url(thread: &str) -> Option<String> {
+	let chan = format!("chan_{}", thread.strip_prefix("cmsg_")?.get(..24)?);
+	Some(format!("claude://code/project/{chan}?thread={thread}"))
+}
+
+/// A real thread id (not a doc example like `cmsg_A` or `cmsg_…`): the 24-char project id plus
+/// a message part.
+fn real_thread_id(text: &str) -> Option<String> {
+	first_id(text, "cmsg_").filter(|id| id.len() >= 5 + 24 + 4)
+}
+
+/// Every real thread id right after `marker` in `text`, first one wins.
+fn after_marker(text: &str, marker: &str) -> Option<String> {
+	let mut rest = text;
+	while let Some(i) = rest.find(marker) {
+		rest = &rest[i + marker.len()..];
+		let near = rest.trim_start_matches(['\\', '"']);
+		if near.starts_with("cmsg_")
+			&& let Some(id) = real_thread_id(near)
+		{
+			return Some(id);
+		}
+	}
+	None
+}
+
+/// The thread id in a Remote Control session's transcript. The session's opening instructions
+/// carry its link (`/code/project/chan_…?thread=cmsg_…`); the project's relayed messages carry
+/// `thread_id="cmsg_…"` (JSON-escaped), but often only megabytes in.
+pub fn thread_in_transcript(text: &str) -> Option<String> {
+	after_marker(text, "?thread=").or_else(|| after_marker(text, "thread_id="))
+}
+
+/// Only the start of a transcript is read (on GUY-PC the link sat ~300 KB in, the first relayed
+/// `thread_id=` ~2.5 MB in). Read once per session, then cached.
+const TRANSCRIPT_HEAD: u64 = 4 * 1024 * 1024;
+
+fn transcript_head(cli_id: &str) -> Option<String> {
+	use std::io::Read;
+	let name = format!("{cli_id}.jsonl");
+	for root in crate::logusage::roots() {
+		for dir in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+			let path = dir.path().join(&name);
+			if let Ok(file) = std::fs::File::open(&path) {
+				let mut text = String::new();
+				let _ = file.take(TRANSCRIPT_HEAD).read_to_string(&mut text);
+				if text.is_empty() {
+					// Cut mid-character: read lossily instead.
+					let bytes = std::fs::read(&path).ok()?;
+					let end = bytes.len().min(TRANSCRIPT_HEAD as usize);
+					return Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
+				}
+				return Some(text);
+			}
+		}
+	}
+	None
+}
+
+/// fork: the project thread a session belongs to, when the app spawned it for a project
+/// thread over Remote Control (`remoteControlSpawn.projectThreadChild`). The session file has
+/// no thread id, so it comes from the session's transcript.
+pub fn project_thread_url(session: &serde_json::Value, cli_id: &str) -> Option<String> {
+	let spawn = session.get("remoteControlSpawn")?;
+	if spawn.get("projectThreadChild").and_then(|v| v.as_bool()) != Some(true) {
+		return None;
+	}
+	thread_url(&thread_in_transcript(&transcript_head(cli_id)?)?)
 }
 
 /// Search `dir` (recursively, bounded) for `local_*.json` whose `cliSessionId` is `cli_id`.
@@ -73,6 +168,7 @@ pub fn find_in(dir: &Path, cli_id: &str, depth: usize) -> Option<DesktopSession>
 			return Some(DesktopSession {
 				local_id: stem.to_owned(),
 				title,
+				thread_url: project_thread_url(&value, cli_id),
 			});
 		}
 	}
@@ -267,7 +363,8 @@ mod tests {
 			find_in(&root, "uuid-2", MAX_DEPTH),
 			Some(DesktopSession {
 				local_id: "local_def".into(),
-				title: None
+				title: None,
+				thread_url: None,
 			})
 		);
 		assert_eq!(
@@ -283,6 +380,43 @@ mod tests {
 		);
 		assert_eq!(find_in(&root, "uuid-1", 0), None, "depth bound");
 		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn project_threads_open_the_thread() {
+		let line = r#"{"type":"user","message":{"content":"<project_claude_message session=\"session_01HX\" thread_id=\"cmsg_01TFAVQEVFL8KKQ8fhVfpfJoQdBaxks72pi5H7QdjssfM3\">"}}"#;
+		let id = thread_in_transcript(&format!(
+			"{{\"x\":\"thread_id= nothing, thread_id=\\\"cmsg_A\\\", ?thread=cmsg_…\"}}\n{line}"
+		));
+		assert_eq!(
+			id.as_deref(),
+			Some("cmsg_01TFAVQEVFL8KKQ8fhVfpfJoQdBaxks72pi5H7QdjssfM3")
+		);
+		assert_eq!(
+			thread_url(&id.unwrap()).as_deref(),
+			Some(
+				"claude://code/project/chan_01TFAVQEVFL8KKQ8fhVfpfJo?thread=cmsg_01TFAVQEVFL8KKQ8fhVfpfJoQdBaxks72pi5H7QdjssfM3"
+			)
+		);
+		assert_eq!(thread_url("cmsg_short"), None);
+		assert_eq!(thread_in_transcript("no ids here"), None);
+		// The opening link wins over a later relayed thread_id.
+		assert_eq!(
+			thread_in_transcript(
+				"see claude.ai/code/project/chan_01TFAVQEVFL8KKQ8fhVfpfJo?thread=cmsg_01TFAVQEVFL8KKQ8fhVfpfJoAAAA then thread_id=\\\"cmsg_01TFAVQEVFL8KKQ8fhVfpfJoBBBB"
+			)
+			.as_deref(),
+			Some("cmsg_01TFAVQEVFL8KKQ8fhVfpfJoAAAA")
+		);
+		let plain: serde_json::Value =
+			serde_json::from_str(r#"{"remoteControlSpawn":{"projectThreadChild":false}}"#).unwrap();
+		assert_eq!(project_thread_url(&plain, "u"), None);
+		let s = DesktopSession {
+			local_id: "local_x".into(),
+			title: None,
+			thread_url: None,
+		};
+		assert_eq!(s.url(), "claude://code/continue?session=local_x");
 	}
 
 	#[test]
