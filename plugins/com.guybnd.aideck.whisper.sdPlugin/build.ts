@@ -130,6 +130,16 @@ export function targetDir(windows: boolean, localAppData?: string): string {
 	return `${localAppData}\\aideck\\t\\w`;
 }
 
+/// fork (AIDECK-71): cargo gives this crate the same unit hash in every checkout, so in the shared folder each
+/// checkout rebuilt and relinked it over the others, and the new exe made src-tauri rebuild opendeck. A
+/// per-checkout codegen-units value on just this crate keeps one warm copy per checkout (deps stay shared).
+/// Release default is 16, so 16..271.
+export function checkoutCodegenUnits(dir: string): number {
+	let h = 2166136261;
+	for (const c of dir.toLowerCase()) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+	return 16 + (h % 256);
+}
+
 /// Old per-checkout target dirs (`aideck\t\<8 hex>`, before the shared one): safe to delete.
 export function staleTargetDirs(names: string[]): string[] {
 	return names.filter((n) => /^[0-9a-f]{8}$/.test(n));
@@ -256,6 +266,7 @@ if (import.meta.main) {
 	const targetPath = targetDir(target.includes("windows"), env["LOCALAPPDATA"]);
 	const adopted = targetPath !== "target" && !(await exists(targetPath)) && (await adoptNewestOldTarget(targetPath, target));
 	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", targetPath];
+	if (targetPath !== "target") args.push("--config", `profile.release.package.aideck-whisper.codegen-units=${checkoutCodegenUnits(Deno.cwd())}`);
 	// GPU build when the CUDA toolkit is installed (Windows). OPENDECK_WHISPER_CPU=1 forces CPU.
 	const windows = target.includes("windows");
 	if (windows && !env["OPENDECK_WHISPER_CPU"] && !env["CUDA_PATH"]) {
