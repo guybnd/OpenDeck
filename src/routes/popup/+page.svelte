@@ -57,14 +57,14 @@
 	{#if prompt}
 		<div class="flex items-center gap-2 text-xs">
 			<span class="ad-dot ad-dot--warn ad-dot--live"></span>
+			<span class="ad-risk shrink-0 {RISK[prompt.risk] ?? RISK.tool}">{prompt.risk}</span>
 			<span class="truncate font-semibold text-neutral-100">{session?.name ?? "Claude"}</span>
 			<span class="truncate text-neutral-400">wants to use {prompt.tool}</span>
 			<span class="ad-mono ml-auto shrink-0 text-[11px] tabular-nums text-neutral-500" title="Then Claude asks in the app as usual"
 				>{duration(prompt.left_ms)}</span
 			>
 		</div>
-		<div class="flex min-h-0 grow items-start gap-2">
-			<span class="ad-risk mt-0.5 shrink-0 {RISK[prompt.risk] ?? RISK.tool}">{prompt.risk}</span>
+		<div class="flex min-h-0 grow items-stretch">
 			<code class="ad-inset line-clamp-4 grow break-all px-2.5 py-2 font-mono text-[13px] text-neutral-50">{prompt.detail}</code>
 		</div>
 		<div class="flex items-center gap-2">

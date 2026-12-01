@@ -4,6 +4,8 @@
 	import { act, feedState, liveUsage, startFeed } from "$lib/fork/feedStore";
 	import { boardOrder, counts, duration, timerLabel } from "$lib/fork/missionControl";
 
+	import Logo from "../../components/fork/Logo.svelte";
+
 	import { invoke } from "@tauri-apps/api/core";
 	import { onDestroy, onMount } from "svelte";
 
@@ -36,7 +38,7 @@
 
 <div class="ad-ground flex h-screen flex-col overflow-hidden border border-white/10 text-neutral-200 select-none">
 	<header class="flex items-center gap-2 border-b border-white/5 px-3.5 py-3">
-		<span class="ad-logo" aria-hidden="true"></span>
+		<Logo size={18} />
 		<span class="ad-wordmark mr-1">AI Dock</span>
 		<span class="ad-pill">{$feedState.status == "offline" ? "Claude plugin offline" : `${sessions.length} live`}</span>
 		{#if tally.waiting}<span class="ad-pill text-amber-200"
@@ -61,7 +63,7 @@
 	{/if}
 
 	<ul class="min-h-0 grow overflow-y-auto px-1.5 py-1.5">
-		{#each sessions as s (s.id)}
+		{#each sessions.filter((s) => s.id != prompt?.session_id) as s (s.id)}<!-- the prompt card above already shows that one -->
 			<li>
 				<button
 					class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/5"
@@ -86,7 +88,9 @@
 			5h {feed.usage.five_hour ?? "–"}% · week {feed.usage.week ?? "–"}%
 		{/if}
 		{#if $liveUsage?.block}
-			{feed?.usage ? "·" : "5h window"} ${$liveUsage.block.costUsd < 10 ? $liveUsage.block.costUsd.toFixed(2) : Math.round($liveUsage.block.costUsd)} · resets in
+			{feed?.usage ? "·" : "5h window"} ${$liveUsage.block.costUsd < 10
+				? $liveUsage.block.costUsd.toFixed(2)
+				: Math.round($liveUsage.block.costUsd).toLocaleString("en-US")} · resets in
 			{duration($liveUsage.block.endMs - Date.now())}
 		{/if}
 	</div>

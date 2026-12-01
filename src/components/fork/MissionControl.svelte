@@ -116,7 +116,7 @@
 		ended: "",
 	};
 
-	const money = (usd: number) => "$" + (usd < 10 ? usd.toFixed(2) : String(Math.round(usd)));
+	const money = (usd: number) => "$" + (usd < 10 ? usd.toFixed(2) : Math.round(usd).toLocaleString("en-US"));
 
 	const TONE = { ok: "", warn: "warn", high: "high" };
 	// Segmented LED meter: 24 cells, lit up to pct.
@@ -153,17 +153,22 @@
 <div class="flex h-full min-h-0 flex-row gap-5 overflow-hidden px-6 pt-5 text-neutral-200">
 	<!-- Board -->
 	<section class="flex min-w-0 grow flex-col gap-4 overflow-y-auto pb-6 pr-1">
-		<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-			<h2 class="ad-h1 mr-1">Sessions</h2>
-			<span class="ad-pill">{sessions.length} live</span>
-			{#if tally.waiting}<span class="ad-pill text-amber-200"
-					><span class="ad-dot ad-dot--warn"></span>{tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span
-				>{/if}
-			{#if tally.working}<span class="ad-pill"><span class="ad-dot ad-dot--info"></span>{tally.working} working</span>{/if}
-			{#if tally.done}<span class="ad-pill"><span class="ad-dot ad-dot--ok"></span>{tally.done} done</span>{/if}
-			<button class="ad-btn ad-btn--primary ml-auto" on:click={() => newSession()}>
-				<Plus size="14" weight="bold" /> New session
-			</button>
+		<!-- Title + action on one row, status pills under it: stays tidy at the narrow default width. -->
+		<div class="flex flex-col gap-2.5">
+			<div class="flex items-center gap-3">
+				<h2 class="ad-h1">Sessions</h2>
+				<button class="ad-btn ad-btn--primary ml-auto" on:click={() => newSession()}>
+					<Plus size="14" weight="bold" /> New session
+				</button>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="ad-pill">{sessions.length} live</span>
+				{#if tally.waiting}<span class="ad-pill text-amber-200"
+						><span class="ad-dot ad-dot--warn"></span>{tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span
+					>{/if}
+				{#if tally.working}<span class="ad-pill"><span class="ad-dot ad-dot--info"></span>{tally.working} working</span>{/if}
+				{#if tally.done}<span class="ad-pill"><span class="ad-dot ad-dot--ok"></span>{tally.done} done</span>{/if}
+			</div>
 		</div>
 
 		{#if welcome}
@@ -224,11 +229,14 @@
 
 		{#each sections as { title, list, tone } (title)}
 			{#if list.length}
-				<h3 class="ad-label ad-rule mt-1 {tone}">{title} · {list.length}</h3>
+				<h3 class="mt-1 flex items-center gap-2 text-[13px] font-semibold {tone}">
+					{title}
+				</h3>
 				<!-- Masonry columns: cards of different heights pack without holes. -->
 				<div style="columns: 20rem; column-gap: 0.875rem;">
 					{#each list as session (session.id)}
-						<div class="mb-3.5 break-inside-avoid">
+						<!-- Prompts span the board: they are what you act on first. -->
+						<div class="mb-3.5 break-inside-avoid" style:column-span={title == "Needs you" ? "all" : null}>
 							<SessionCard {session} pending={pendingFor(session.id)} deckAnswers={feed?.deck_answers ?? false} />
 						</div>
 					{/each}
@@ -253,7 +261,18 @@
 	<!-- Side panel -->
 	<aside class="flex w-80 shrink-0 flex-col gap-3.5 overflow-y-auto overflow-x-hidden pb-6">
 		<div class="ad-panel p-4">
-			<h3 class="ad-label mb-3">Usage</h3>
+			<!-- Source note lives in the tooltip, not a caption line. -->
+			<h3
+				class="ad-label mb-3 cursor-help"
+				title={[
+					$liveUsage ? "Live from local Claude Code logs (cost at API list price)." : "",
+					planFresh && feed?.usage ? `Plan % from the Claude app, ${duration(feed.now_ms - feed.usage.at_ms)} ago.` : "",
+				]
+					.filter(Boolean)
+					.join(" ")}
+			>
+				Usage
+			</h3>
 			{#if planFresh && feed?.usage}
 				{#each [["5-hour", feed.usage.five_hour], ["Weekly", feed.usage.week]] as [label, pct]}
 					{#if pct != null}
@@ -297,10 +316,6 @@
 			{:else if !planFresh}
 				<p class="text-[13px] text-neutral-500">No usage yet.</p>
 			{/if}
-			<p class="mt-3 text-[11px] leading-snug text-neutral-500">
-				{#if $liveUsage}Live from local Claude Code logs (cost at API list price).{/if}
-				{#if planFresh && feed?.usage}Plan % from the Claude app, {duration(feed.now_ms - feed.usage.at_ms)} ago.{/if}
-			</p>
 		</div>
 
 		<div class="ad-panel flex min-h-40 flex-col p-4">

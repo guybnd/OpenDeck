@@ -4,6 +4,7 @@
 
 	import { feedState } from "$lib/fork/feedStore";
 	import { FORK_NAME } from "$lib/fork/brand";
+	import Logo from "./Logo.svelte";
 	import { mainTab } from "$lib/fork/mainTab";
 
 	import { listen } from "@tauri-apps/api/event";
@@ -25,7 +26,7 @@
 
 <div class="ad-topbar" role="tablist">
 	<span class="flex items-center gap-2 pr-1">
-		<span class="ad-logo" aria-hidden="true"></span>
+		<Logo />
 		<span class="ad-wordmark">{FORK_NAME}</span>
 	</span>
 	<div class="ad-seg">

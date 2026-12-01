@@ -196,7 +196,8 @@
 	}}
 />
 
-<div class="grow min-h-64 max-h-96 overflow-auto bg-neutral-900/60 border-t border-white/5" bind:this={iframeContainer}>
+<!-- fork: only takes space while an action is selected -->
+<div class="grow min-h-64 max-h-96 overflow-auto bg-neutral-900/60 border-t border-white/5" class:hidden={!$inspectedInstance} bind:this={iframeContainer}>
 	<button
 		bind:this={iframeClosePopup}
 		on:click={() => closePopup(iframePopupsOpen[iframePopupsOpen.length - 1])}

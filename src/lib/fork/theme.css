@@ -1,6 +1,6 @@
 /* fork: AI Dock design system: direction A "Obsidian" with direction B "Instrument" hardware touches (Guy picked A + B).
    A: blue-black layered surfaces, hairline borders, one soft violet glow, Inter.
-   B: LED status dots, segmented meters, mono uppercase labels and readouts, keycap buttons, status stripes on cards.
+   B: LED status dots, segmented meters, mono readouts, keycap buttons, status stripes on cards.
    Upstream screens pick it up through the neutral palette remap in app.css; fork screens use the ad-* classes below.
    Swap the tokens here to change the whole look. */
 
@@ -96,9 +96,7 @@ body {
 .ad-ground {
 	background:
 		radial-gradient(900px 520px at -10% -20%, rgb(139 124 255 / 0.11), transparent 70%),
-		radial-gradient(700px 420px at 110% 120%, rgb(90 180 255 / 0.05), transparent 70%),
-		radial-gradient(rgb(255 255 255 / 0.035) 1px, transparent 1px) 0 0 / 18px 18px,
-		var(--ad-bg);
+		radial-gradient(700px 420px at 110% 120%, rgb(90 180 255 / 0.05), transparent 70%), var(--ad-bg);
 }
 
 /* Top bar with segmented tabs. */
@@ -183,25 +181,18 @@ body {
 	color: var(--ad-ink);
 }
 .ad-label {
-	font-family: var(--ad-mono);
-	font-size: 10.5px;
+	font-size: 12.5px;
 	font-weight: 600;
-	letter-spacing: 0.14em;
-	text-transform: uppercase;
+	letter-spacing: -0.005em;
 	color: var(--ad-muted);
 }
-/* Section heading with a dashed rule running to the edge. */
+/* Section heading row. */
 .ad-rule {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 }
-.ad-rule::after {
-	content: "";
-	flex: 1;
-	height: 1px;
-	background: repeating-linear-gradient(90deg, var(--ad-line-strong) 0 4px, transparent 4px 8px);
-}
+
 .ad-mono {
 	font-family: var(--ad-mono);
 }
@@ -246,7 +237,7 @@ body {
 	border-color: rgb(245 181 68 / 0.38);
 	box-shadow:
 		0 0 0 1px rgb(245 181 68 / 0.1),
-		0 18px 50px -22px rgb(245 181 68 / 0.4),
+		0 12px 32px -18px rgb(245 181 68 / 0.35),
 		0 1px 0 var(--ad-highlight) inset;
 	animation:
 		ad-rise var(--ad-med) var(--ad-ease) both,
@@ -281,7 +272,8 @@ body {
 }
 .ad-empty {
 	border-radius: var(--ad-r-lg);
-	border: 1px dashed var(--ad-line-strong);
+	border: 1px solid var(--ad-line);
+	background: rgb(255 255 255 / 0.015);
 	color: var(--ad-muted);
 	text-align: center;
 }
@@ -403,11 +395,9 @@ body {
 	border: 1px solid var(--ad-line);
 	background: var(--ad-s2);
 	color: var(--ad-ink-2);
-	font-family: var(--ad-mono);
-	font-size: 11px;
-	font-weight: 500;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
+	font-size: 12px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 .ad-dot {
@@ -530,7 +520,7 @@ body {
 	to {
 		box-shadow:
 			0 0 0 1px rgb(245 181 68 / 0.22),
-			0 18px 60px -18px rgb(245 181 68 / 0.55),
+			0 12px 36px -16px rgb(245 181 68 / 0.45),
 			0 1px 0 var(--ad-highlight) inset;
 	}
 }
@@ -557,7 +547,6 @@ body {
 	animation: ad-rise var(--ad-med) var(--ad-ease) both;
 }
 .ad-settings {
-	max-width: 640px;
 	margin: 0 8px;
 	border-radius: var(--ad-r-lg);
 	border: 1px solid var(--ad-line);
@@ -651,4 +640,26 @@ input[type="range"] {
 }
 .ad-sheet:focus-visible {
 	outline: none;
+}
+.ad-settings > div {
+	position: relative;
+}
+/* Keep every control in one right-hand column, with or without a help icon. */
+.ad-settings > div:not(:has(.cursor-help))::after {
+	content: "";
+	width: 18px;
+	flex-shrink: 0;
+}
+.ad-settings .cursor-help > svg {
+	width: 18px;
+	height: 18px;
+}
+.ad-settings .cursor-help > .absolute {
+	right: 12px;
+	top: calc(100% - 6px);
+	z-index: 20;
+	margin: 0;
+	background: var(--ad-s3);
+	border-color: var(--ad-line-strong);
+	box-shadow: var(--ad-shadow-pop);
 }

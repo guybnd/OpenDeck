@@ -5,6 +5,7 @@
 	import type { Profile } from "$lib/Profile";
 
 	import Plus from "phosphor-svelte/lib/Plus";
+	import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
 
 	import { profileManager } from "$lib/singletons";
 
@@ -43,7 +44,6 @@
 </script>
 
 <div class="flex items-center gap-2 overflow-x-auto px-5 pb-3" role="tablist" aria-label="Deck pages">
-	<span class="ad-label mr-1">Pages</span>
 	<div class="ad-seg">
 		{#each pages as id (id)}
 			<button role="tab" aria-selected={profile?.id == id} class="ad-seg-item shrink-0" title={id} on:click={() => $profileManager?.setProfile(id)}>
@@ -68,6 +68,9 @@
 			<Plus size="14" /> Page
 		</button>
 	{/if}
+	<button class="ad-btn ad-btn--sm ad-btn--ghost shrink-0" title="Rename, delete and auto-switch pages" on:click={() => $profileManager?.openEditor()}>
+		<SlidersHorizontal size="14" /> Manage
+	</button>
 	<span class="ad-pill ml-auto shrink-0" title="Edits apply to the deck as you make them">
 		<span class="ad-dot ad-dot--ok ad-dot--live"></span> Live
 	</span>
