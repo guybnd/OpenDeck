@@ -135,6 +135,7 @@ if ($Test) {
 				if ($LASTEXITCODE -eq 0) { Write-Host 'unchanged since origin/main, skipped'; $global:LASTEXITCODE = 0 }
 				else { powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fork\tests\cleanup_test.ps1 }
 			} },
+		@{ Name = 'detached launch test'; Dir = '.'; Cmd = { powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fork\tests\detached_test.ps1 } },
 		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
 		@{ Name = 'deno check'; Dir = '.'; Area = $frontend; Cmd = { deno check src }; KnownUpstream = $true },
 		@{ Name = 'svelte-check'; Dir = '.'; Area = $frontend; Cmd = { deno task check } }
@@ -275,15 +276,16 @@ if ($Restart) {
 	foreach ($p in $launchers) { Write-Host "Closing old dev launcher window $($p.ProcessId)"; Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
 	Start-Sleep -Milliseconds 500
 
-	# Launch detached in a hidden shell (keeps running after the caller, e.g. an agent session, returns).
-	# Output goes to a log instead of a window; the shell exits with the app.
+	# Launch detached in a hidden shell, outside the caller's job (an agent session's job is killed when the
+	# session ends, which would take the dev app with it). Output goes to a log; the shell exits with the app.
 	$root = (Get-Location).Path
 	$logDir = Join-Path $env:LOCALAPPDATA 'opendeck\logs'
 	New-Item -ItemType Directory -Force $logDir | Out-Null
 	$log = Join-Path $logDir "dev-$Port.log"
 	$cmd = "Set-Location '$root'; & { deno install --frozen; deno task tauri dev --config '$devConfig' } *> '$log'"
-	$proc = Start-Process powershell -ArgumentList '-ExecutionPolicy', 'Bypass', '-Command', $cmd -WindowStyle Hidden -PassThru
-	Write-Host "Dev app starting from $root on port $Port (hidden, PID $($proc.Id)); output in $log. First Rust build can take minutes." -ForegroundColor Green
+	. (Join-Path $PSScriptRoot 'detached.ps1')
+	$procId = Start-Detached $cmd $root
+	Write-Host "Dev app starting from $root on port $Port (hidden, PID $procId); output in $log. First Rust build can take minutes." -ForegroundColor Green
 	exit 0
 }
 

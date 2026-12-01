@@ -96,7 +96,9 @@ if (-not $NoRestart) {
 		exit 0
 	}
 	$cmd = "& '$dev' -Restart -Pull -WhenIdle $IdleMinutes *> '$log'"
-	Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd -WindowStyle Hidden | Out-Null
+	# Detached from this session's job: the agent that ran ship usually ends right after, which killed the waiter.
+	. (Join-Path $PSScriptRoot 'detached.ps1')
+	Start-Detached $cmd $main | Out-Null
 	Write-Host "Restart queued: the dev app updates to main once you've been idle $IdleMinutes min (log: $log)." -ForegroundColor Green
 }
 exit 0
