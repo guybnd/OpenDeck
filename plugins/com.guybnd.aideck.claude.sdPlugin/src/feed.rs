@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::permissions::{Decision, PendingView};
+use crate::prompt_text::human_text;
 use crate::sessions::{HookEvent, Session, State, one_line, project_name};
 
 pub const FEED_PATH: &str = "/claude/feed";
@@ -109,12 +110,9 @@ pub fn entry_for(
 	match event.hook_event_name.as_str() {
 		"SessionEnd" => return before.map(|_| ("ended", String::new())),
 		"UserPromptSubmit" => {
-			let text = event
-				.prompt
-				.as_deref()
-				.map(|p| one_line(p, 120))
-				.unwrap_or_default();
-			return Some(("prompt", text));
+			// Envelopes from tools (wakes, relays, task notifications) aren't you typing.
+			let text = human_text(event.prompt.as_deref()?)?;
+			return Some(("prompt", one_line(&text, 120)));
 		}
 		"StopFailure" => return Some(("failed", event.message.clone().unwrap_or_default())),
 		_ => {}
@@ -319,6 +317,11 @@ mod tests {
 			entry_for(&prompt, None, Some(Working), None),
 			Some(("prompt", "run the tests".into()))
 		);
+		let wake = HookEvent {
+			prompt: Some("<task-notification><task-id>x</task-id></task-notification>".into()),
+			..ev("UserPromptSubmit")
+		};
+		assert_eq!(entry_for(&wake, None, Some(Working), None), None);
 		assert_eq!(
 			entry_for(&ev("Stop"), Some(Working), Some(Done), None),
 			Some(("done", String::new()))

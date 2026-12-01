@@ -554,6 +554,7 @@ mod tests {
 			cwd: "E:\\Git\\woke-poe<trade>".into(),
 			state,
 			title: Some("Price & bug".into()),
+			topic: None,
 			activity: Some("Bash npm test".into()),
 			last_event: Instant::now(),
 			since: Instant::now(),

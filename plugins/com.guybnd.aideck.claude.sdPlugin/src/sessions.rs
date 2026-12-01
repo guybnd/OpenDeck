@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::prompt_text::human_text;
+
 /// Claude Code's multiple-choice question tool.
 pub const ASK_TOOL: &str = "AskUserQuestion";
 
@@ -48,6 +50,8 @@ pub struct Session {
 	pub state: State,
 	/// Title from the Claude desktop app, when it knows this session.
 	pub title: Option<String>,
+	/// First thing you asked it (short), the name when the app has no title.
+	pub topic: Option<String>,
 	/// What it's doing right now ("Bash npm test", "Thinking"), for the home tiles.
 	pub activity: Option<String>,
 	#[serde(skip)]
@@ -74,15 +78,17 @@ pub struct Session {
 }
 
 impl Session {
-	/// Short label for a key: the app's title, else the last folder of the working directory.
+	/// Short label for a key: the app's title, else your first prompt, else the last folder of the working directory.
 	pub fn name(&self) -> String {
 		self.title
 			.clone()
+			.or_else(|| self.topic.clone())
 			.unwrap_or_else(|| project_name(&self.cwd))
 	}
 }
 
 const PROMPT_MAX: usize = 200;
+const TOPIC_MAX: usize = 40;
 
 /// Collapse whitespace and cap at `max` characters (with an ellipsis).
 pub fn one_line(text: &str, max: usize) -> String {
@@ -136,6 +142,7 @@ impl Store {
 					cwd: event.cwd.clone(),
 					state: State::Idle,
 					title: None,
+					topic: None,
 					activity: None,
 					last_event: now,
 					since: now,
@@ -165,8 +172,9 @@ impl Store {
 		match event.hook_event_name.as_str() {
 			"UserPromptSubmit" => {
 				session.turn_tools = 0;
-				if let Some(p) = event.prompt.as_deref() {
-					session.prompt = Some(one_line(p, PROMPT_MAX));
+				if let Some(p) = event.prompt.as_deref().and_then(human_text) {
+					session.topic.get_or_insert_with(|| one_line(&p, TOPIC_MAX));
+					session.prompt = Some(one_line(&p, PROMPT_MAX));
 				}
 			}
 			"PreToolUse" => session.turn_tools = session.turn_tools.saturating_add(1),
@@ -494,6 +502,27 @@ mod tests {
 		s.apply(&ev("UserPromptSubmit", "a"), t1);
 		assert_eq!(s.sessions()[0].turn_tools, 0);
 		assert_eq!(s.sessions()[0].prompt.as_deref(), Some("fix the deck"));
+		assert_eq!(
+			s.sessions()[0].name(),
+			"fix the deck",
+			"first prompt names it"
+		);
+		let note = HookEvent {
+			prompt: Some("<task-notification><task-id>x</task-id></task-notification>".into()),
+			..ev("UserPromptSubmit", "a")
+		};
+		s.apply(&note, t1);
+		assert_eq!(
+			s.sessions()[0].prompt.as_deref(),
+			Some("fix the deck"),
+			"envelopes are not prompts"
+		);
+		s.set_title("a", Some("Deck dropout".into()));
+		assert_eq!(
+			s.sessions()[0].name(),
+			"Deck dropout",
+			"the app's title wins"
+		);
 		assert_eq!(one_line(&"x".repeat(300), 10).chars().count(), 10);
 	}
 

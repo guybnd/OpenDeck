@@ -5,7 +5,7 @@
 	import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOut";
 
 	import { act } from "$lib/fork/feedStore";
-	import { duration, timerLabel, tokens } from "$lib/fork/missionControl";
+	import { duration, humanText, timerLabel, tokens } from "$lib/fork/missionControl";
 
 	export let session: FeedSession;
 	export let pending: FeedPending | undefined;
@@ -30,8 +30,9 @@
 	};
 
 	$: look = STATE[session.state] ?? STATE.idle;
+	$: prompt = humanText(session.prompt);
 	$: subtitle = [
-		session.project,
+		session.name == session.project ? "" : session.project,
 		look.label,
 		session.turn_tools ? `${session.turn_tools} tool ${session.turn_tools == 1 ? "call" : "calls"}` : "",
 		session.state == "done" && session.last_turn_tokens ? tokens(session.last_turn_tokens) : "",
@@ -51,7 +52,7 @@
 	<header class="flex items-start gap-3">
 		<span class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full {look.dot}" class:animate-pulse={session.state == "working"}></span>
 		<div class="min-w-0 grow">
-			<h3 class="truncate font-semibold text-neutral-100" title={session.name}>{session.name}</h3>
+			<h3 class="truncate text-[15px] font-semibold text-neutral-100" title={session.name}>{session.name}</h3>
 			<p class="truncate text-xs text-neutral-400" title={session.cwd}>
 				{subtitle}
 			</p>
@@ -89,8 +90,8 @@
 		<p class="truncate font-mono text-sm text-neutral-300" title={session.activity}>{session.activity}</p>
 	{/if}
 
-	{#if session.prompt}
-		<p class="line-clamp-2 text-sm italic text-neutral-400" title={session.prompt}>"{session.prompt}"</p>
+	{#if prompt && prompt != session.name}
+		<p class="line-clamp-2 text-sm italic text-neutral-400" title={prompt}>"{prompt}"</p>
 	{/if}
 
 	<footer class="flex gap-2 pt-1">

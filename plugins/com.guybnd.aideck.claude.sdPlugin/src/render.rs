@@ -452,6 +452,7 @@ mod tests {
 			cwd: "E:\\Git\\a<b>&c".into(),
 			state: State::Waiting,
 			title: None,
+			topic: None,
 			activity: None,
 			last_event: Instant::now(),
 			since: Instant::now(),

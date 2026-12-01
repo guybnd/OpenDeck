@@ -12,6 +12,7 @@ mod logusage;
 mod mcp;
 mod menu;
 mod permissions;
+mod prompt_text;
 mod questions;
 mod render;
 mod render_home;
