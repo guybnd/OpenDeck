@@ -7,7 +7,7 @@ git clone https://github.com/guybnd/OpenDeck.git E:\Git\aideck
 cd E:\Git\aideck
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prints install commands for anything missing
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # closes installed OpenDeck, runs `deno task tauri dev`
-powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # fmt, clippy, cargo test, deno lint/check, svelte-check
+powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # fmt, clippy, cargo test, deno lint/check, svelte-check (-Whisper: also push-to-talk's own checks)
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop any dev OpenDeck, relaunch this checkout hidden, output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log
 ```
 
@@ -39,7 +39,8 @@ cd E:\Git\aideck; git worktree remove .worktrees\<task>; git branch -D <branch>
 ```
 
 - `.worktrees/` is gitignored. Deno and the main checkout's Vite watcher skip it, so the main checkout's lint, tests and dev server don't pick up worktree files.
-- Each worktree has its own `src-tauri\target`, so its first build is a cold one. Avoid two cold builds at the same time.
+- `-Test` in a worktree builds into one shared cargo target dir, `%LOCALAPPDATA%\aideck\t\app` (passed as `--target-dir`), so deps compile once for all worktrees, not once each. Cargo locks it, so two worktrees' `-Test` runs take turns. `tauri dev` / `-Restart` still use the worktree's own `src-tauri\target`, so the first `-Restart` from a worktree is still a cold app build.
+- Push-to-talk (whisper.cpp, CUDA) builds in one shared folder, `%LOCALAPPDATA%\aideck\t\w`, for every checkout (its build.ts; it also deletes the old per-checkout `aideck\t\<hash>` folders). `-Test` runs the plugin's own fmt/clippy/test only when `plugins/com.guybnd.aideck.whisper.sdPlugin` differs from `origin/main` (committed, uncommitted or untracked); `-Test -Whisper` forces them. The app build (build.rs) still bundles it, but from the warm shared folder.
 - Old sibling worktrees (`E:\Git\aideck-*`) still work, but new ones go in `.worktrees`.
 
 ### Restarting the dev app (`-Restart`)
