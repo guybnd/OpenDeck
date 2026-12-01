@@ -87,7 +87,10 @@ async fn main() {
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
 			frontend::instances::trigger_virtual_press,
-			fork::knob::set_knob_slot, // fork
+			fork::knob::set_knob_slot,               // fork
+			fork::layout_share::fork_export_layout,  // fork
+			fork::layout_share::fork_preview_layout, // fork
+			fork::layout_share::fork_import_layout,  // fork
 			frontend::profiles::get_profiles,
 			frontend::profiles::get_selected_profile,
 			frontend::profiles::set_selected_profile,
