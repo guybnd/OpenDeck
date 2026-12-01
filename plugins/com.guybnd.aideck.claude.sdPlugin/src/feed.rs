@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::permissions::{Decision, PendingView};
+use crate::prompt_text::human_text;
 use crate::sessions::{HookEvent, Session, State, one_line, project_name};
 
 pub const FEED_PATH: &str = "/claude/feed";
@@ -109,12 +110,9 @@ pub fn entry_for(
 	match event.hook_event_name.as_str() {
 		"SessionEnd" => return before.map(|_| ("ended", String::new())),
 		"UserPromptSubmit" => {
-			let text = event
-				.prompt
-				.as_deref()
-				.map(|p| one_line(p, 120))
-				.unwrap_or_default();
-			return Some(("prompt", text));
+			// Envelopes from tools (wakes, relays, task notifications) aren't you typing.
+			let text = human_text(event.prompt.as_deref()?)?;
+			return Some(("prompt", one_line(&text, 120)));
 		}
 		"StopFailure" => return Some(("failed", event.message.clone().unwrap_or_default())),
 		_ => {}
@@ -154,6 +152,8 @@ struct SessionView<'a> {
 	state: State,
 	activity: Option<&'a str>,
 	prompt: Option<&'a str>,
+	/// Start of Claude's last reply.
+	reply: Option<&'a str>,
 	turn_tools: u32,
 	/// Tokens the last finished turn used (quick wins' turns.rs).
 	last_turn_tokens: Option<u64>,
@@ -195,6 +195,7 @@ pub fn build(s: Snapshot) -> Value {
 			state: x.state,
 			activity: x.activity.as_deref(),
 			prompt: x.prompt.as_deref(),
+			reply: x.reply.as_deref(),
 			turn_tools: x.turn_tools,
 			last_turn_tokens: x.last_turn_tokens,
 			state_ms: ms(s.now, x.since),
@@ -345,6 +346,11 @@ mod tests {
 			entry_for(&prompt, None, Some(Working), None),
 			Some(("prompt", "run the tests".into()))
 		);
+		let wake = HookEvent {
+			prompt: Some("<task-notification><task-id>x</task-id></task-notification>".into()),
+			..ev("UserPromptSubmit")
+		};
+		assert_eq!(entry_for(&wake, None, Some(Working), None), None);
 		assert_eq!(
 			entry_for(&ev("Stop"), Some(Working), Some(Done), None),
 			Some(("done", String::new()))
