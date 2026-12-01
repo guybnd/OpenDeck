@@ -3,10 +3,32 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prerequisites only
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # local build + lint + tests, run before every PR
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test -Whisper # also the push-to-talk plugin's own checks (auto when its code changed)
+#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Quick   # -Test, but only the areas changed vs origin/main (while iterating; ship.ps1 runs the full -Test)
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop dev OpenDeck builds (any checkout), relaunch this one hidden (output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log)
-param([switch]$Check, [switch]$Test, [switch]$Whisper, [switch]$Restart, [switch]$IncludeInstalled, [int]$Port = 5199)
+#   ... -Restart -Pull -WhenIdle 2 # (ship.ps1 queues this) wait until Guy is idle 2 min, fast-forward to origin/main, build, swap
+param([switch]$Check, [switch]$Test, [switch]$Quick, [switch]$Whisper, [switch]$Restart, [switch]$Pull, [int]$WhenIdle = 0, [switch]$IncludeInstalled, [int]$Port = 5199)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')
+if ($Quick) { $Test = $true }
+
+# fork: keep the PC awake while this runs (builds, tests, a queued restart): it used to sleep mid-build overnight,
+# which also killed the agent sessions waiting on it. Applies only while this process lives (Guy approved, 2026-12-01).
+try {
+	Add-Type -ErrorAction Stop @'
+using System; using System.Runtime.InteropServices;
+public static class AideckWin {
+	[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+	[StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+	[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+	public static double IdleSeconds() {
+		var i = new LASTINPUTINFO(); i.cbSize = (uint)Marshal.SizeOf(i);
+		if (!GetLastInputInfo(ref i)) return 0;
+		return unchecked((uint)Environment.TickCount - i.dwTime) / 1000.0;
+	}
+}
+'@
+	if ($Test -or $Restart) { [void][AideckWin]::SetThreadExecutionState(0x80000001) } # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+} catch { }
 
 $missing = @()
 foreach ($tool in 'cargo', 'deno') {
@@ -67,9 +89,17 @@ if ($Test) {
 			$runWhisper = [bool]($changed | Where-Object { $_ })
 		}
 	}
+	# -Quick: only the areas this branch touched (committed vs merge base, uncommitted, untracked).
+	$quickOn = $false; $changedFiles = @()
+	if ($Quick) {
+		$qBase = git merge-base HEAD origin/main 2>$null
+		if ($qBase) { $quickOn = $true; $changedFiles = @(@(git diff --name-only $qBase) + @(git ls-files --others --exclude-standard) | Where-Object { $_ }) }
+		else { Write-Host 'No origin/main merge base: -Quick runs everything.' }
+	}
 	$ErrorActionPreference = 'Stop'
 	if (-not $runWhisper) { Write-Host 'Push-to-talk plugin unchanged vs origin/main: skipping its checks (-Whisper forces them).' -ForegroundColor DarkGray }
 
+	$frontend = @('src/', 'static/', 'deno.json', 'deno.lock', 'package.json', 'svelte.config', 'vite.config', 'tsconfig')
 	# Same bar as upstream's contribution checklist, plus cargo test. Runs every step and sums up.
 	# KnownUpstream: fails on upstream main too, reported but not blocking.
 	$steps = @(
@@ -78,13 +108,13 @@ if ($Test) {
 		# rustfmt.toml's Unix setting would flag every file. CI (Linux) still enforces LF.
 		@{ Name = 'cargo fmt'; Dir = 'src-tauri'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		# fork: --locked fails if Cargo.lock is stale instead of silently re-resolving deps.
-		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
-		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test --locked @td } },
+		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Area = @('src-tauri/'); Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
+		@{ Name = 'cargo test'; Dir = 'src-tauri'; Area = @('src-tauri/'); Cmd = { cargo test --locked @td } },
 		# fork: our own plugins carry their own tests.
 		@{ Name = 'claude plugin fmt'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
-		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
-		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo test --locked @td } },
-		@{ Name = 'plugin sync test'; Dir = '.'; Cmd = { rustc --edition 2024 --test src-tauri\build\plugin_sync.rs -o "$env:TEMP\plugin_sync_test.exe"; if ($LASTEXITCODE -eq 0) { & "$env:TEMP\plugin_sync_test.exe" } } },
+		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Area = @('plugins/com.guybnd.aideck.claude.sdPlugin/'); Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
+		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Area = @('plugins/com.guybnd.aideck.claude.sdPlugin/'); Cmd = { cargo test --locked @td } },
+		@{ Name = 'plugin sync test'; Dir = '.'; Area = @('src-tauri/build'); Cmd = { rustc --edition 2024 --test src-tauri\build\plugin_sync.rs -o "$env:TEMP\plugin_sync_test.exe"; if ($LASTEXITCODE -eq 0) { & "$env:TEMP\plugin_sync_test.exe" } } },
 		@{ Name = 'whisper plugin fmt'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		@{ Name = 'whisper plugin clippy'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo clippy --locked --target-dir $whisperTarget --all-targets -- -D warnings } },
 		@{ Name = 'whisper plugin test'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo test --locked --target-dir $whisperTarget } },
@@ -97,8 +127,8 @@ if ($Test) {
 				else { powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fork\tests\cleanup_test.ps1 }
 			} },
 		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
-		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src }; KnownUpstream = $true },
-		@{ Name = 'svelte-check'; Dir = '.'; Cmd = { deno task check } }
+		@{ Name = 'deno check'; Dir = '.'; Area = $frontend; Cmd = { deno check src }; KnownUpstream = $true },
+		@{ Name = 'svelte-check'; Dir = '.'; Area = $frontend; Cmd = { deno task check } }
 	)
 	# fork: whisper.cpp (push-to-talk plugin) needs CMake, and libclang to generate Windows bindings.
 	# Without them build.ts skips the plugin, so its test steps are skipped too.
@@ -117,6 +147,16 @@ if ($Test) {
 	elseif (-not $env:BINDGEN_EXTRA_CLANG_ARGS) {
 		$clangArgs = deno run --allow-read --allow-env plugins\com.guybnd.aideck.whisper.sdPlugin\build.ts --clang-args
 		if ($clangArgs) { $env:BINDGEN_EXTRA_CLANG_ARGS = "$clangArgs".Trim() }
+	}
+	if ($quickOn) {
+		$skipped = @(); $keep = @()
+		foreach ($s in $steps) {
+			$hit = -not $s.Area
+			foreach ($a in @($s.Area)) { if ($a -and ($changedFiles | Where-Object { $_ -like "$a*" })) { $hit = $true } }
+			if ($hit) { $keep += $s } else { $skipped += $s.Name }
+		}
+		$steps = $keep
+		if ($skipped) { Write-Host "-Quick: untouched, skipped: $($skipped -join ', ') (ship.ps1 runs everything)" -ForegroundColor DarkGray }
 	}
 	$root = Get-Location
 	$failed = @(); $known = @()
@@ -146,6 +186,38 @@ $devConfig = Join-Path $PSScriptRoot 'tauri.dev.json'
 if ($Port -ne 5199) {
 	$devConfig = Join-Path $env:TEMP "opendeck-dev-$Port.json"
 	@{ build = @{ beforeDevCommand = "deno task dev --port $Port --strictPort"; devUrl = "http://localhost:$Port" } } | ConvertTo-Json -Depth 3 | Set-Content -Encoding ASCII $devConfig
+}
+
+if ($Restart -and $WhenIdle -gt 0) {
+	# fork: queued by ship.ps1 after a merge (Guy approved idle restarts, 2026-12-01). One waiter at a time: a second
+	# one exits, since this one pulls the latest main when it fires. Windows idle = no keyboard/mouse input; deck
+	# presses don't count, so a swap can land while only the deck is in use (it's ~10 s once built).
+	$restartLock = $null
+	New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'aideck') | Out-Null
+	try { $restartLock = [IO.File]::Open((Join-Path $env:LOCALAPPDATA 'aideck\restart.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+	catch { Write-Host 'An idle restart is already queued; it will pick up this change.'; exit 0 }
+	$waitUntilIdle = {
+		$since = Get-Date
+		while ([AideckWin]::IdleSeconds() -lt ($WhenIdle * 60)) {
+			if (((Get-Date) - $since).TotalHours -gt 12) { Write-Host 'Not idle for 12 h; giving up.'; exit 1 }
+			Start-Sleep -Seconds 15
+		}
+	}
+	Write-Host "$(Get-Date -Format s) waiting until idle $WhenIdle min"
+	& $waitUntilIdle
+	Write-Host "$(Get-Date -Format s) idle; restarting"
+}
+
+if ($Restart -and $Pull) {
+	# Fast-forward this checkout to origin/main, only if it's on main and clean (never clobbers local work).
+	$ErrorActionPreference = 'Continue'
+	$onMain = (git symbolic-ref --short -q HEAD) -eq 'main'
+	if ($onMain -and -not (git status --porcelain --untracked-files=no)) {
+		git fetch --quiet origin main
+		git merge --ff-only --quiet origin/main
+		if ($LASTEXITCODE -ne 0) { Write-Host 'Could not fast-forward to origin/main; restarting what is checked out.' -ForegroundColor Yellow }
+	} else { Write-Host 'Checkout is not a clean main; restarting what is checked out.' -ForegroundColor Yellow }
+	$ErrorActionPreference = 'Stop'
 }
 
 if ($Restart) {
@@ -182,6 +254,8 @@ if ($Restart) {
 	Pop-Location
 	try { $me.PriorityClass = $priority } catch { }
 	if (-not $built) { Write-Host 'Build failed; the running app was left alone.' -ForegroundColor Red; exit 1 }
+	# Guy may have come back during the build: wait for idle again before the swap.
+	if ($WhenIdle -gt 0) { & $waitUntilIdle }
 
 	foreach ($p in $dev) { Write-Host "Stopping dev OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 	foreach ($p in $installed) { Write-Host "Stopping installed OpenDeck $($p.Id) $($p.Path)"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }

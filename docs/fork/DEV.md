@@ -9,7 +9,39 @@ powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prints 
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # closes installed OpenDeck, runs `deno task tauri dev`
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # fmt, clippy, cargo test, deno lint/check, svelte-check (-Whisper: also push-to-talk's own checks)
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop any dev OpenDeck, relaunch this checkout hidden, output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log
+powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Quick   # -Test, only the areas changed vs origin/main (iterate with this)
+powershell -ExecutionPolicy Bypass -File scripts\fork\ship.ps1         # land the PR: latest main + full -Test, merge, cleanup, idle restart
 ```
+
+### Shipping a PR (`ship.ps1`)
+
+The only way PRs land. Run it from the task worktree, on the PR's branch, with everything committed.
+
+1. Takes the merge lock (`%LOCALAPPDATA%\aideck\ship.lock`), so ships from parallel threads go one at a time. The OS releases it if the script dies.
+2. Merges `origin/main` into the branch (conflicts: stops, exit 2) and pushes.
+3. Runs the full `dev.ps1 -Test`. A failure stops it (exit 1).
+4. If `origin/main` moved during the test (a merge that skipped ship), re-merges and re-tests, up to `-MaxRounds` (3).
+5. Squash-merges through the API with `sha=` set to the tested head, so GitHub refuses if the PR changed.
+6. Runs `cleanup.ps1` from the main checkout. A worktree still held by the caller's shell is kept and removed by the next ship.
+7. Queues `dev.ps1 -Restart -Pull -WhenIdle 2` hidden (log: `%LOCALAPPDATA%\opendeck\logs\restart-when-idle.log`). `-NoRestart` skips it.
+
+Options: `-Pr <n>` (default: the open PR for the branch), `-NoCleanup`, `-NoRestart`, `-IdleMinutes <n>`.
+
+### Quick checks (`-Quick`)
+
+`dev.ps1 -Quick` is `-Test` minus the steps for areas the branch didn't touch (committed vs the merge base with `origin/main`, plus uncommitted and untracked files): app clippy/test (`src-tauri/`), Claude plugin clippy/test, plugin sync test, and `deno check`/`svelte-check` (frontend files). fmt, lint and the fork deno tests always run. It's for iterating; `ship.ps1` always runs the full `-Test`.
+
+### Idle restarts (`-WhenIdle`)
+
+`dev.ps1 -Restart -Pull -WhenIdle <min>` waits until Windows has seen no keyboard or mouse input for `<min>` minutes. It then fast-forwards the checkout to `origin/main` (only if it's a clean `main`), builds while the old app keeps running, checks for idle again and swaps. One waiter at a time (`%LOCALAPPDATA%\aideck\restart.lock`): a second exits, since the first pulls the latest main when it fires. Deck presses aren't Windows input, so a swap can land while only the deck is in use; with the build done, the swap takes about 10 s. It gives up after 12 h without idle.
+
+### Staying awake
+
+`dev.ps1 -Test`/`-Quick`/`-Restart` (and so `ship.ps1`) keep the PC from sleeping while they run (`SetThreadExecutionState`, released when the process exits). Before this, overnight work died when the PC slept mid-build and took the agent sessions with it.
+
+### Allow rules
+
+Committed in `.claude/settings.json`, so every checkout and worktree has them and nobody copies a settings file. Merges are deliberately not on the list: they go through `ship.ps1`. Personal extras can still go in `.claude/settings.local.json` (not committed).
 
 ### Releases (`release.ps1`)
 
