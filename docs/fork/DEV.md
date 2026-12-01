@@ -35,8 +35,23 @@ git worktree add .worktrees\<task> -b <branch> origin/main
 cd .worktrees\<task>
 powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test
 # when merged:
-cd E:\Git\aideck; git worktree remove .worktrees\<task>; git branch -D <branch>
+cd E:\Git\aideck
+powershell -ExecutionPolicy Bypass -File scripts\fork\cleanup.ps1
 ```
+
+### Cleanup (`cleanup.ps1`)
+
+The one cleanup step for every thread and session. Never delete worktree folders or branches by hand (`Remove-Item`, `rmdir`, `git branch -D`): those need Guy's OK every time, the script is pre-approved.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\fork\cleanup.ps1          # remove what's merged, print what it removed and kept
+powershell -ExecutionPolicy Bypass -File scripts\fork\cleanup.ps1 -DryRun  # print only
+```
+
+- Removes worktrees (any registered one, normally `.worktrees\<task>`) whose branch is merged, empty leftover folders in `.worktrees`, merged local branches and merged remote `claude/*` branches. Run it from `E:\Git\aideck` (it finds the main checkout from a worktree too, but a shell sitting inside a worktree can't delete that folder).
+- "Merged" = a merged PR (asked via `gh api`) whose head is the branch tip, so squash merges count; or the tip is already in `origin/main` and the branch hasn't been touched for 12h (`-MinAgeHours`), so a branch a thread just cut from main survives. A branch with an open PR never counts.
+- Keeps, and says why: the main checkout, `main`/`flux-data`, worktrees with uncommitted or untracked changes (ignored build output like `target\` doesn't count), locked worktrees, worktrees a running process uses (e.g. the dev app), branches with commits after their merged PR, and folders in `.worktrees` that aren't worktrees.
+- Exits 1 only when a removal failed (usually a file in use). Tested by `scripts\fork\tests\cleanup_test.ps1` (part of `-Test`).
 
 - `.worktrees/` is gitignored. Deno and the main checkout's Vite watcher skip it, so the main checkout's lint, tests and dev server don't pick up worktree files.
 - Each worktree has its own `src-tauri\target`, so its first build is a cold one. Avoid two cold builds at the same time.

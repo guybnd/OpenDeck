@@ -56,6 +56,7 @@ if ($Test) {
 		@{ Name = 'whisper plugin test'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo test --locked } },
 		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
 		@{ Name = 'deno test (fork)'; Dir = '.'; Cmd = { deno test --no-check scripts/fork/tests } },
+		@{ Name = 'cleanup script test'; Dir = '.'; Cmd = { powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fork\tests\cleanup_test.ps1 } },
 		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
 		@{ Name = 'deno check'; Dir = '.'; Cmd = { deno check src }; KnownUpstream = $true },
 		@{ Name = 'svelte-check'; Dir = '.'; Cmd = { deno task check } }
