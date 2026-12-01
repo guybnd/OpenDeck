@@ -85,7 +85,9 @@
 
 	<div class="ad-mono border-t border-white/5 px-3.5 py-2 text-[11px] text-neutral-500">
 		{#if feed?.usage}
-			5h {feed.usage.five_hour ?? "–"}% · week {feed.usage.week ?? "–"}%
+			{[feed.usage.five_hour != null ? `5h ${feed.usage.five_hour}%` : "", feed.usage.week != null ? `week ${feed.usage.week}%` : ""]
+				.filter(Boolean)
+				.join(" · ")}
 		{/if}
 		{#if $liveUsage?.block}
 			{feed?.usage ? "·" : "5h window"} ${$liveUsage.block.costUsd < 10

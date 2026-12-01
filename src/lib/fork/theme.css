@@ -569,8 +569,10 @@ body {
 	color: var(--ad-ink-2);
 	margin-right: auto;
 }
-.ad-settings > div > * {
-	margin-left: 0 !important;
+.ad-settings > div > :not(label) {
+	/* Tailwind v4 space-x-* sets margin-inline-end on all but the last child, which pushed rows
+	   without a help icon 8px right of the others. Spacing comes from the row's gap instead. */
+	margin-inline: 0 !important;
 }
 
 /* Native controls, app-wide. */

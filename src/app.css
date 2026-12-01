@@ -78,6 +78,8 @@ input[type="color"] {
 
 .select-device-wrapper select {
 	field-sizing: content; /* fork: size to the name even while the Deck tab is hidden */
+	/* fork: beat DeviceSelector's measured inline width, taken before Inter loads (clipped the name) */
+	width: auto !important;
 	padding-right: 1.25rem;
 	@apply appearance-none;
 	@apply font-semibold text-xl text-neutral-200;

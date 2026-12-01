@@ -52,7 +52,9 @@
 <svelte:window on:keydown={key} />
 
 <div
-	class="ad-ground flex h-screen flex-col gap-2.5 overflow-hidden border border-amber-400/45 p-3.5 text-neutral-200 shadow-[inset_0_1px_0_rgb(255_255_255/0.05)] select-none"
+	class="ad-ground flex h-screen flex-col gap-2.5 overflow-hidden border p-3.5 {prompt
+		? 'border-amber-400/45'
+		: 'border-white/10'} text-neutral-200 shadow-[inset_0_1px_0_rgb(255_255_255/0.05)] select-none"
 >
 	{#if prompt}
 		<div class="flex items-center gap-2 text-xs">
@@ -65,7 +67,7 @@
 			>
 		</div>
 		<div class="flex min-h-0 grow items-stretch">
-			<code class="ad-inset line-clamp-4 grow break-all px-2.5 py-2 font-mono text-[13px] text-neutral-50">{prompt.detail}</code>
+			<code class="ad-inset line-clamp-4 grow wrap-anywhere px-2.5 py-2 font-mono text-[13px] text-neutral-50">{prompt.detail}</code>
 		</div>
 		<div class="flex items-center gap-2">
 			<button class="ad-btn ad-btn--ok" disabled={sending} on:click={() => decide("allow")}>Allow</button>

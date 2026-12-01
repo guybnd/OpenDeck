@@ -77,7 +77,7 @@
 						>back to Claude in {duration(pending.left_ms)}</span
 					>
 				</div>
-				<code class="block break-all font-mono text-[13px] leading-relaxed text-neutral-50">{pending.detail}</code>
+				<code class="block wrap-anywhere font-mono text-[13px] leading-relaxed text-neutral-50">{pending.detail}</code>
 				<div class="flex gap-2 pt-0.5">
 					<button class="ad-btn ad-btn--ok" disabled={!!sending} on:click={() => decide("allow")}>Allow</button>
 					{#if pending.has_suggestions}

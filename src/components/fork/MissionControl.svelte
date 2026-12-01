@@ -260,7 +260,7 @@
 
 	<!-- Side panel -->
 	<aside class="flex w-80 shrink-0 flex-col gap-3.5 overflow-y-auto overflow-x-hidden pb-6">
-		<div class="ad-panel p-4">
+		<div class="ad-panel shrink-0 p-4">
 			<!-- Source note lives in the tooltip, not a caption line. -->
 			<h3
 				class="ad-label mb-3 cursor-help"
@@ -318,7 +318,7 @@
 			{/if}
 		</div>
 
-		<div class="ad-panel flex min-h-40 flex-col p-4">
+		<div class="ad-panel flex min-h-40 shrink-0 flex-col p-4">
 			<h3 class="ad-label mb-3">Activity</h3>
 			{#if recent.length == 0}
 				<p class="text-[13px] text-neutral-500">Nothing yet.</p>
@@ -338,7 +338,7 @@
 		</div>
 
 		{#if device && profile}
-			<details class="ad-panel p-4" bind:open={mirrorOpen}>
+			<details class="ad-panel shrink-0 p-4" bind:open={mirrorOpen}>
 				<summary class="ad-label cursor-pointer select-none">Your deck, live</summary>
 				<div class="mt-3 overflow-hidden"><DeckMirror {device} {profile} width={280} /></div>
 			</details>
