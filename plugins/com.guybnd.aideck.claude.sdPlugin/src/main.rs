@@ -1046,6 +1046,10 @@ impl Action for ScrollAction {
 			return Ok(());
 		}
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		if HOME_VISIBLE.load(Ordering::Relaxed) && turn_strip_page(ticks.signum() as i64) {
+			redraw().await;
+			return Ok(());
+		}
 		if HOME_VISIBLE.load(Ordering::Relaxed) {
 			// Home page: walk the tiles' own order (most urgent first), from the session the page
 			// shows as selected, and refresh the pick so it doesn't snap back to the most urgent.
@@ -1745,6 +1749,41 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 	}
 }
 
+// fork: strip paging. Long text is paged per key (render_home::strip); the big knob and the
+// Next key turn pages. A new takeover starts on page 1; live talk text shows its last page.
+static STRIP_PAGE: AtomicUsize = AtomicUsize::new(0);
+static STRIP_PAGES: AtomicUsize = AtomicUsize::new(1);
+static STRIP_SHOWN: Mutex<String> = Mutex::new(String::new());
+
+fn strip_page(takeover: &home::Takeover) -> usize {
+	if matches!(takeover, home::Takeover::Talk { .. }) {
+		STRIP_SHOWN.lock().unwrap().clear();
+		return usize::MAX;
+	}
+	let id = format!("{takeover:?}");
+	let mut shown = STRIP_SHOWN.lock().unwrap();
+	if *shown != id {
+		*shown = id;
+		STRIP_PAGE.store(0, Ordering::Relaxed);
+		STRIP_PAGES.store(1, Ordering::Relaxed);
+	}
+	STRIP_PAGE.load(Ordering::Relaxed)
+}
+
+/// Turn the shown strip by `delta` pages (wrapping). False when it has only one page.
+fn turn_strip_page(delta: i64) -> bool {
+	let pages = STRIP_PAGES.load(Ordering::Relaxed);
+	if pages < 2 || STRIP_SHOWN.lock().unwrap().is_empty() {
+		return false;
+	}
+	let page = STRIP_PAGE.load(Ordering::Relaxed) as i64;
+	STRIP_PAGE.store(
+		(page + delta).rem_euclid(pages as i64) as usize,
+		Ordering::Relaxed,
+	);
+	true
+}
+
 async fn put(instance: &Instance, image: String, sent: &mut HashMap<String, String>) {
 	if sent.get(&instance.instance_id) != Some(&image)
 		&& instance.set_image(Some(image.clone()), None).await.is_ok()
@@ -1759,13 +1798,19 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 	}
 	let dim = BREATH.load(Ordering::Relaxed);
 	let (takeover, takeover_name) = current_takeover(sessions);
+	if takeover == home::Takeover::None {
+		STRIP_SHOWN.lock().unwrap().clear();
+	}
 	let selected = home_selected(sessions);
 	let hooks = HOOKS_INSTALLED.load(Ordering::Relaxed);
 	let order = home::order(sessions);
 	let mut slot_map = HashMap::new();
 	for keys in keys_by_device(HOME_SLOT).await {
 		if takeover != home::Takeover::None {
-			let images = render_home::strip(&takeover, takeover_name.as_deref(), keys.len(), false);
+			let page = strip_page(&takeover);
+			let (images, pages) =
+				render_home::strip(&takeover, takeover_name.as_deref(), keys.len(), false, page);
+			STRIP_PAGES.store(pages, Ordering::Relaxed);
 			for (instance, image) in keys.iter().zip(images) {
 				slot_map.insert(instance.instance_id.clone(), None);
 				put(instance, image, sent).await;
@@ -1776,7 +1821,6 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 			.as_ref()
 			.and_then(|sel| order.iter().position(|s| s.id == sel.id));
 		let start = home::window_start(at, keys.len(), order.len());
-		let now = Instant::now();
 		for (i, instance) in keys.iter().enumerate() {
 			let session = order.get(start + i).copied();
 			let image = match session {
@@ -1787,7 +1831,6 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 						.as_deref(),
 					selected.as_ref().is_some_and(|x| x.id == s.id),
 					dim,
-					turns::corner(s, now).as_deref(),
 					followup::queued_for(&s.id).as_deref(),
 				),
 				None => render_home::empty_tile(hooks || i > 0),
@@ -1956,6 +1999,7 @@ async fn run_act(instance: &Instance, act: home::Act) {
 				redraw().await;
 			}
 		}
+		Act::Next if turn_strip_page(1) => redraw().await,
 		Act::Next => {
 			pick(home::next_after(
 				&sessions,
