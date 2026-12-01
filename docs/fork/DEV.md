@@ -39,6 +39,8 @@ The waiter (queued by `ship.ps1`) and the dev app (launched by `dev.ps1 -Restart
 
 The pre-swap `cargo build` runs as `cmd /c "... 2>&1"`. The waiter's output is redirected to the log, and under PS 5.1 with `$ErrorActionPreference = 'Stop'` that turns cargo's first stderr line into a terminating error that never reaches the log: both idle restarts on 2026-12-02 died silently right after "Building before the swap". ship.ps1 also wraps the waiter in try/catch so any other fatal error lands in the log as `FAILED: ...`.
 
+A waiter loads `dev.ps1` when it's queued, maybe hours before it pulls. If the pull moves HEAD it hands off to the pulled `dev.ps1` (internal `-Pulled`: no lock, no first idle wait, no pull), so a fix to the restart path applies to the very restart that pulls it.
+
 ### Staying awake
 
 `dev.ps1 -Test`/`-Quick`/`-Restart` (and so `ship.ps1`) keep the PC from sleeping while they run (`SetThreadExecutionState`, released when the process exits). Before this, overnight work died when the PC slept mid-build and took the agent sessions with it.
