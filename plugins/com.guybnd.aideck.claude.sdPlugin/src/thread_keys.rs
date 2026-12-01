@@ -93,6 +93,8 @@ pub fn spawn() {
 			}
 			// Ages on the keys move too, so redraw every tick (only changed images are sent).
 			redraw().await;
+			// fork: the home page's drill-down shows threads too.
+			crate::spawn_redraw();
 		}
 	});
 }
@@ -214,6 +216,61 @@ async fn open(instance: &Instance, thread: Thread) {
 	}
 	if changed {
 		redraw().await;
+	}
+}
+
+/// fork: threads for the home page's drill-down (projects level), from what the keys show.
+pub fn infos() -> Vec<crate::nav::ThreadInfo> {
+	BOOK.lock()
+		.unwrap()
+		.ordered()
+		.iter()
+		.map(|t| crate::nav::ThreadInfo {
+			key: t.key.clone(),
+			project: t.project.clone(),
+			needs: nav_state(t) == crate::sessions::State::Waiting,
+			working: nav_state(t) == crate::sessions::State::Working,
+		})
+		.collect()
+}
+
+/// A thread's state in session terms, for the drill-down's state icon.
+fn nav_state(t: &Thread) -> crate::sessions::State {
+	use crate::sessions::State;
+	match t.state.as_deref() {
+		Some("blocked" | "failed") => State::Waiting,
+		Some("working") => State::Working,
+		Some("review_ready" | "done") if !t.seen => State::Done,
+		Some(_) => State::Idle,
+		None => match (t.seen, t.kind) {
+			(false, Kind::NeedsYou) => State::Waiting,
+			(false, Kind::Done) => State::Done,
+			_ => State::Idle,
+		},
+	}
+}
+
+/// fork: drill-down key for a thread (title word + state icon), with its flash / badge.
+pub fn nav_tile(key: &str) -> String {
+	match find(key) {
+		Some(t) => crate::notify::decorate_for(
+			crate::render_home::thread_tile(
+				t.title.as_deref().unwrap_or(&t.project),
+				nav_state(&t),
+			),
+			&crate::notify::Target::Project(t.key.clone()),
+		),
+		None => crate::render_home::empty_tile(true),
+	}
+}
+
+/// fork: open a thread from the drill-down.
+pub async fn open_key(instance: &Instance, key: &str) {
+	match find(key) {
+		Some(thread) => open(instance, thread).await,
+		None => {
+			let _ = instance.show_alert().await;
+		}
 	}
 }
 

@@ -32,7 +32,7 @@ export function slotChild(instance: ActionInstance | null | undefined, slot: Kno
 /** What turning and pressing does, for actions that use the whole knob (AI Dock's own). */
 const KNOB_HINTS: Record<string, string> = {
 	"com.guybnd.aideck.claude.scroll": "↺↻ pick session · ● open",
-	"com.guybnd.aideck.claude.steer": "↻ mode menu · ● pick / stop",
+	"com.guybnd.aideck.claude.steer": "↻ projects · ● back",
 	"com.guybnd.aideck.claude.volume": "↺↻ volume · ● mute",
 	"com.guybnd.aideck.claude.mic": "↺↻ mic level · ● mute",
 	"com.guybnd.aideck.claude.menuknob": "↺↻ page · ● back",

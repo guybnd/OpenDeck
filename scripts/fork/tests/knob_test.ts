@@ -45,7 +45,7 @@ Deno.test("describeControl: slots, whole-knob hints, plain names", async () => {
 		children: [named("a.vol", "Volume up"), named("a.vol2", "Volume down")],
 	});
 	assert.deepEqual(describeControl(k), ["↺ Volume down", "↻ Volume up"]);
-	assert.deepEqual(describeControl(named("com.guybnd.aideck.claude.steer", "Steer")), ["Steer", "↻ mode menu", "● pick / stop"]);
+	assert.deepEqual(describeControl(named("com.guybnd.aideck.claude.steer", "Projects / Back")), ["Projects / Back", "↻ projects", "● back"]);
 	assert.deepEqual(describeControl(named("x.y", "Home")), ["Home"]);
 	assert.deepEqual(describeControl(null), []);
 	assert.deepEqual(describeControl(named("com.guybnd.aideck.whisper.ptt", "Push to Talk", { settings: { target: "focused" } })), ["Push to Talk", "→ where you're typing"]);

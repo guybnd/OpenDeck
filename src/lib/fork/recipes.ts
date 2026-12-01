@@ -63,7 +63,7 @@ export const RECIPES: Recipe[] = [
 	{
 		id: "knobs",
 		name: "Knob set",
-		description: "Steer · Browse sessions · Speaker volume",
+		description: "Projects / Back · Browse sessions · Speaker volume",
 		controller: "Encoder",
 		slots: [{ uuid: C + "steer" }, { uuid: C + "scroll" }, { uuid: C + "volume" }],
 	},

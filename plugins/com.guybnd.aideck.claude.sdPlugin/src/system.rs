@@ -14,10 +14,6 @@ pub enum Shortcut {
 	Model,
 	/// Ctrl+Shift+E: effort menu.
 	Effort,
-	/// Arrow keys and Enter, to move through an open menu (steer knob).
-	Up,
-	Down,
-	Enter,
 }
 
 impl Shortcut {
@@ -30,9 +26,6 @@ impl Shortcut {
 			Shortcut::Mode => (true, true, b'M' as u16),
 			Shortcut::Model => (true, true, b'I' as u16),
 			Shortcut::Effort => (true, true, b'E' as u16),
-			Shortcut::Up => (false, false, 0x26),
-			Shortcut::Down => (false, false, 0x28),
-			Shortcut::Enter => (false, false, 0x0D),
 		}
 	}
 }

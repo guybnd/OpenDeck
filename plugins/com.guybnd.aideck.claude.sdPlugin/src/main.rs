@@ -11,6 +11,7 @@ mod hooks;
 mod logusage;
 mod mcp;
 mod menu;
+mod nav; // fork: folder drill-down on the home page
 mod notify; // fork: notification settings
 mod notify_key;
 mod permissions;
@@ -102,8 +103,12 @@ static SELECTED: Mutex<Option<String>> = Mutex::new(None);
 /// When it was picked (the home page lets go of old picks, see `home::STICKY`).
 static SELECTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 /// Home page: what each slot / action key showed when last drawn, so a press does what you saw.
-static HOME_SLOTS: LazyLock<Mutex<HashMap<String, Option<String>>>> =
+/// fork: top row cells (None = takeover strip); bottom row cells while it shows a project's items.
+static HOME_SLOTS: LazyLock<Mutex<HashMap<String, Option<nav::Cell>>>> =
 	LazyLock::new(Default::default);
+static NAV_BOTTOM: Mutex<Option<Vec<nav::Cell>>> = Mutex::new(None);
+/// fork: where you are in the folder drill-down.
+static NAV: LazyLock<Mutex<nav::Nav>> = LazyLock::new(Default::default);
 static HOME_ACTS: Mutex<Option<[home::Act; 3]>> = Mutex::new(None);
 /// Home keys are on screen (enables takeovers, breathing).
 static HOME_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -111,8 +116,6 @@ static HOME_VISIBLE: AtomicBool = AtomicBool::new(false);
 static BREATH: AtomicBool = AtomicBool::new(false);
 /// Knob feedback over the action row, until the instant.
 static HUD: Mutex<Option<(home::Hud, Instant)>> = Mutex::new(None);
-/// Steer knob: a Claude menu it opened stays "open" until this time.
-static STEER_MENU_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Launchpad: recent project folders, newest first.
 static PROJECTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Hook session id -> the link that opens it (its `local_<id>`, or its project thread), once found.
@@ -1050,24 +1053,14 @@ impl Action for ScrollAction {
 			return Ok(());
 		}
 		if HOME_VISIBLE.load(Ordering::Relaxed) {
-			// Home page: walk the tiles' own order (most urgent first), from the session the page
-			// shows as selected, and refresh the pick so it doesn't snap back to the most urgent.
-			let ordered = home::order(&sessions);
-			if ordered.is_empty() {
-				return Ok(());
+			// fork: drill-down. Projects level: scroll the project's sessions on the bottom row.
+			// Session level: move between the project's sessions.
+			let groups = nav_groups(&sessions);
+			let id = NAV.lock().unwrap().turn_items(&groups, ticks as i64);
+			if id.is_some() {
+				pick(id);
 			}
-			let current = home_selected(&sessions)
-				.and_then(|sel| ordered.iter().position(|s| s.id == sel.id));
-			let next = match current {
-				Some(i) => (i as i64 + ticks as i64).clamp(0, ordered.len() as i64 - 1) as usize,
-				None => 0,
-			};
-			let s = ordered[next];
-			pick(Some(s.id.clone()));
-			show_hud(home::Hud::new(
-				format!("Session {}/{} · ● open", next + 1, ordered.len()),
-				s.name(),
-			));
+			redraw().await;
 			return Ok(());
 		}
 		// F4: move the selection through sessions; session keys scroll to keep it in view.
@@ -1643,6 +1636,16 @@ fn pick(id: Option<String>) {
 
 /// The home page's selected session (your recent pick, else the most urgent).
 fn home_selected(sessions: &[sessions::Session]) -> Option<sessions::Session> {
+	// fork: inside a session (drill-down) that session is the selection, however long ago.
+	let inside = {
+		let nav = NAV.lock().unwrap();
+		(nav.level == nav::Level::Session)
+			.then(|| nav.session.clone())
+			.flatten()
+	};
+	if let Some(s) = inside.and_then(|id| sessions.iter().find(|s| s.id == id)) {
+		return Some(s.clone());
+	}
 	let p = picked();
 	home::effective_selection(
 		sessions,
@@ -1650,6 +1653,35 @@ fn home_selected(sessions: &[sessions::Session]) -> Option<sessions::Session> {
 		Instant::now(),
 	)
 	.cloned()
+}
+
+/// fork: drill-down projects: local sessions by repo folder, plus Claude project threads.
+fn nav_groups(sessions: &[sessions::Session]) -> Vec<nav::Group> {
+	nav::groups(sessions, &thread_keys::infos())
+}
+
+/// How long since the deck was last touched (None = never).
+fn deck_idle() -> Option<Duration> {
+	LAST_DECK_INPUT
+		.lock()
+		.unwrap()
+		.map(|t| Instant::now().saturating_duration_since(t))
+}
+
+/// fork: whose permission prompt / question the page shows: the session you're inside, else,
+/// once the deck has sat idle, the oldest one waiting. None = only badges.
+fn prompt_target() -> Option<String> {
+	let nav = NAV.lock().unwrap().clone();
+	if nav.level == nav::Level::Session
+		&& let Some(id) = &nav.session
+		&& (permissions::pending_for(id).is_some() || questions::pending_for(id))
+	{
+		return Some(id.clone());
+	}
+	let oldest = permissions::oldest_detail_for(None)
+		.map(|(session, ..)| session)
+		.or_else(|| questions::current_for(None).map(|q| q.session))?;
+	nav::prompt_visible(&nav, &oldest, deck_idle()).then_some(oldest)
 }
 
 /// What takes over the page right now: a held permission prompt, else Claude's question or message.
@@ -1690,7 +1722,11 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 			);
 		}
 	}
-	if let Some((session, tool, detail, queued)) = permissions::oldest_detail() {
+	let target = prompt_target();
+	if let Some((session, tool, detail, queued)) = target
+		.as_deref()
+		.and_then(|t| permissions::oldest_detail_for(Some(t)))
+	{
 		let name = sessions.iter().find(|s| s.id == session).map(|s| s.name());
 		let risk = home::risk(&tool, &detail);
 		return (
@@ -1704,7 +1740,10 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 			name,
 		);
 	}
-	if let Some(q) = questions::current() {
+	if let Some(q) = target
+		.as_deref()
+		.and_then(|t| questions::current_for(Some(t)))
+	{
 		let name = sessions
 			.iter()
 			.find(|s| s.id == q.session)
@@ -1800,9 +1839,25 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 	if takeover == home::Takeover::None {
 		STRIP_SHOWN.lock().unwrap().clear();
 	}
+	// fork: a prompt shown by itself (deck idle) opens its session's level.
+	let groups = nav_groups(sessions);
+	let shown_for = match &takeover {
+		home::Takeover::Approval { .. } | home::Takeover::Choice { .. } => prompt_target(),
+		_ => None,
+	};
+	let nav = {
+		let mut nav = NAV.lock().unwrap();
+		if let Some(session) = &shown_for {
+			nav.enter(&groups, session);
+		}
+		nav.resolve(&groups);
+		nav.clone()
+	};
+	if nav.level == nav::Level::Session {
+		pick(nav.session.clone());
+	}
 	let selected = home_selected(sessions);
 	let hooks = HOOKS_INSTALLED.load(Ordering::Relaxed);
-	let order = home::order(sessions);
 	let mut slot_map = HashMap::new();
 	for keys in keys_by_device(HOME_SLOT).await {
 		if takeover != home::Takeover::None {
@@ -1816,30 +1871,12 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 			}
 			continue;
 		}
-		let at = selected
-			.as_ref()
-			.and_then(|sel| order.iter().position(|s| s.id == sel.id));
-		let start = home::window_start(at, keys.len(), order.len());
-		for (i, instance) in keys.iter().enumerate() {
-			let session = order.get(start + i).copied();
-			let image = match session {
-				Some(s) => render_home::session_tile_with(
-					s,
-					permissions::pending_for(&s.id)
-						.or_else(|| questions::pending_for(&s.id).then(|| "answer".to_owned()))
-						.as_deref(),
-					selected.as_ref().is_some_and(|x| x.id == s.id),
-					dim,
-					followup::queued_for(&s.id).as_deref(),
-				),
-				None => render_home::empty_tile(hooks || i > 0),
+		for (i, (instance, cell)) in keys.iter().zip(nav.top(&groups, keys.len())).enumerate() {
+			let image = match &cell {
+				nav::Cell::Empty => render_home::empty_tile(hooks || i > 0),
+				_ => nav_image(&cell, &groups, sessions, dim),
 			};
-			// fork: notification flash / badge on the session's tile.
-			let image = match session {
-				Some(s) => notify::decorate_for(image, &notify::Target::Session(s.id.clone())),
-				None => image,
-			};
-			slot_map.insert(instance.instance_id.clone(), session.map(|s| s.id.clone()));
+			slot_map.insert(instance.instance_id.clone(), Some(cell));
 			put(instance, image, sent).await;
 		}
 	}
@@ -1848,18 +1885,88 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 		.as_ref()
 		.is_some_and(|s| followup::queued_for(&s.id).is_some());
 	let acts = home::actions(&takeover, selected.as_ref(), queued);
+	// fork: projects level: the bottom row shows the picked project's sessions instead.
+	let bottom = (takeover == home::Takeover::None)
+		.then(|| nav.bottom(&groups))
+		.flatten();
 	let hud = current_hud().filter(|_| home::hud_allowed(&takeover));
 	let hud_images = hud.as_ref().map(|h| render_home::hud(h, 3));
 	for (k, uuid) in [HOME_ACT_1, HOME_ACT_2, HOME_ACT_3].into_iter().enumerate() {
-		let image = match &hud_images {
-			Some(images) => images[k].clone(),
-			None => render_home::action_key(&acts[k]),
+		let image = match (&hud_images, &bottom) {
+			(Some(images), _) => images[k].clone(),
+			(None, Some(cells)) => match &cells[k] {
+				nav::Cell::Empty => render_home::action_key(&home::Act::Blank),
+				cell => nav_image(cell, &groups, sessions, dim),
+			},
+			(None, None) => render_home::action_key(&acts[k]),
 		};
 		for instance in visible_instances(uuid).await {
 			put(&instance, image.clone(), sent).await;
 		}
 	}
 	*HOME_ACTS.lock().unwrap() = Some(acts);
+	*NAV_BOTTOM.lock().unwrap() = bottom;
+}
+
+/// fork: image for a drill-down cell (project, session or project thread).
+fn nav_image(
+	cell: &nav::Cell,
+	groups: &[nav::Group],
+	sessions: &[sessions::Session],
+	dim: bool,
+) -> String {
+	match cell {
+		nav::Cell::Group { index, framed } => {
+			let g = &groups[*index];
+			let image = render_home::group_tile(&g.name, g.needs, g.working, g.cloud, *framed);
+			// Notification flash / badge of anything inside shows on the project.
+			let now = Instant::now();
+			let mark = g.items.iter().find_map(|item| {
+				notify::mark_for(
+					&match item {
+						nav::Item::Session(id) => notify::Target::Session(id.clone()),
+						nav::Item::Thread(key) => notify::Target::Project(key.clone()),
+					},
+					now,
+				)
+			});
+			notify::decorate(image, mark)
+		}
+		nav::Cell::Item {
+			item: nav::Item::Session(id),
+			framed,
+		} => match sessions.iter().find(|s| &s.id == id) {
+			Some(s) => notify::decorate_for(
+				render_home::session_tile_with(
+					s,
+					permissions::pending_for(&s.id)
+						.or_else(|| questions::pending_for(&s.id).then(|| "answer".to_owned()))
+						.as_deref(),
+					*framed,
+					dim,
+					followup::queued_for(&s.id).as_deref(),
+				),
+				&notify::Target::Session(s.id.clone()),
+			),
+			None => render_home::empty_tile(true),
+		},
+		nav::Cell::Item {
+			item: nav::Item::Thread(key),
+			..
+		} => thread_keys::nav_tile(key),
+		nav::Cell::Empty => render_home::empty_tile(true),
+	}
+}
+
+/// fork: follow a new pick into its session's level when you're inside one.
+fn nav_follow(sessions: &[sessions::Session], id: Option<&str>) {
+	let mut nav = NAV.lock().unwrap();
+	if nav.level == nav::Level::Session {
+		match id {
+			Some(id) => nav.enter(&nav_groups(sessions), id),
+			None => nav.back(),
+		}
+	}
 }
 
 fn current_hud() -> Option<home::Hud> {
@@ -1994,16 +2101,17 @@ async fn run_act(instance: &Instance, act: home::Act) {
 		Act::Ack => {
 			if let Some(s) = selected {
 				STORE.lock().unwrap().acknowledge(&s.id);
-				pick(home::next_after(&sessions, Some(&s.id)).filter(|n| n != &s.id));
+				let next = home::next_after(&sessions, Some(&s.id)).filter(|n| n != &s.id);
+				nav_follow(&sessions, next.as_deref());
+				pick(next);
 				redraw().await;
 			}
 		}
 		Act::Next if turn_strip_page(1) => redraw().await,
 		Act::Next => {
-			pick(home::next_after(
-				&sessions,
-				selected.as_ref().map(|s| s.id.as_str()),
-			));
+			let next = home::next_after(&sessions, selected.as_ref().map(|s| s.id.as_str()));
+			nav_follow(&sessions, next.as_deref());
+			pick(next);
 			redraw().await;
 		}
 		Act::Stop => in_selected(instance, system::Shortcut::Stop).await,
@@ -2024,9 +2132,19 @@ async fn run_act(instance: &Instance, act: home::Act) {
 		}
 		Act::Launchpad => open_launchpad(instance).await,
 		Act::OpenApp => focus_claude(instance).await,
-		Act::Allow => ok(permissions::decide_oldest(permissions::Decision::Allow)).await,
-		Act::Always => ok(permissions::decide_oldest(permissions::Decision::Always)).await,
-		Act::Deny => ok(permissions::decide_oldest(permissions::Decision::Deny)).await,
+		// fork: answer the prompt the page shows (the session you're inside).
+		Act::Allow | Act::Always | Act::Deny => {
+			let decision = match act {
+				Act::Allow => permissions::Decision::Allow,
+				Act::Always => permissions::Decision::Always,
+				_ => permissions::Decision::Deny,
+			};
+			ok(permissions::decide_oldest_for(
+				prompt_target().as_deref(),
+				decision,
+			))
+			.await
+		}
 		Act::Answer(i, _) => ok(deck::answer(i)).await,
 		Act::Dismiss => {
 			deck::dismiss();
@@ -2037,11 +2155,11 @@ async fn run_act(instance: &Instance, act: home::Act) {
 			talk::cancel();
 			redraw().await;
 		}
-		Act::Choose(i, _) => ok(questions::choose(i)).await,
+		Act::Choose(i, _) => ok(questions::choose_for(prompt_target().as_deref(), i)).await,
 		Act::More => {
-			questions::more();
+			questions::more_for(prompt_target().as_deref());
 		}
-		Act::InApp => match questions::pass_oldest() {
+		Act::InApp => match questions::pass_for(prompt_target().as_deref()) {
 			Some(id) => open_session(instance, id).await,
 			None => focus_claude(instance).await,
 		},
@@ -2064,6 +2182,7 @@ async fn run_act(instance: &Instance, act: home::Act) {
 async fn tour_next(instance: &Instance, sessions: &[sessions::Session]) {
 	match away::advance(sessions, Instant::now()) {
 		Some(id) => {
+			nav_follow(sessions, Some(&id));
 			pick(Some(id.clone()));
 			STORE.lock().unwrap().acknowledge(&id);
 			open_session(instance, id).await;
@@ -2105,13 +2224,37 @@ impl Action for HomeSlotAction {
 			.get(&instance.instance_id)
 			.cloned();
 		match shown {
-			// A tile: pick it and open it.
-			Some(Some(id)) => {
-				// Act first, draw after: the app switching is what you're waiting for.
-				pick(Some(id.clone()));
-				STORE.lock().unwrap().acknowledge(&id);
-				open_session(instance, id).await;
-				spawn_redraw();
+			// fork: drill-down. A project: pick it. The framed session: back up. Another session: pick it.
+			Some(Some(cell)) => {
+				let sessions = STORE.lock().unwrap().sessions().to_vec();
+				let groups = nav_groups(&sessions);
+				match cell {
+					nav::Cell::Group { index, .. } => {
+						NAV.lock().unwrap().pick_group(&groups, index)
+					}
+					nav::Cell::Item {
+						item: nav::Item::Session(_),
+						framed: true,
+					} => NAV.lock().unwrap().back(),
+					nav::Cell::Item {
+						item: nav::Item::Session(id),
+						framed: false,
+					} => {
+						NAV.lock().unwrap().enter(&groups, &id);
+						pick(Some(id));
+					}
+					nav::Cell::Item {
+						item: nav::Item::Thread(key),
+						..
+					} => thread_keys::open_key(instance, &key).await,
+					nav::Cell::Empty => {
+						if !HOOKS_INSTALLED.load(Ordering::Relaxed) {
+							let _ = instance.show_alert().await;
+						}
+						return Ok(());
+					}
+				}
+				redraw().await;
 			}
 			// The strip: a message clears; a prompt or question opens its session.
 			Some(None) => {
@@ -2124,10 +2267,12 @@ impl Action for HomeSlotAction {
 						open_session(instance, session).await
 					}
 					// Quick wins: Claude's question → answer it in the app instead.
-					home::Takeover::Choice { .. } => match questions::pass_oldest() {
-						Some(id) => open_session(instance, id).await,
-						None => focus_claude(instance).await,
-					},
+					home::Takeover::Choice { .. } => {
+						match questions::pass_for(prompt_target().as_deref()) {
+							Some(id) => open_session(instance, id).await,
+							None => focus_claude(instance).await,
+						}
+					}
 					home::Takeover::Welcome(_) => tour_next(instance, &sessions).await,
 					_ => focus_claude(instance).await,
 				}
@@ -2176,6 +2321,32 @@ impl<const K: u8> Action for HomeActAction<K> {
 			redraw().await;
 			return Ok(());
 		}
+		touched();
+		// fork: projects level: the bottom row holds the picked project's sessions; press = drill in.
+		let cell = NAV_BOTTOM
+			.lock()
+			.unwrap()
+			.as_ref()
+			.and_then(|cells| cells.get(K as usize).cloned());
+		if let Some(cell) = cell {
+			match cell {
+				nav::Cell::Item {
+					item: nav::Item::Session(id),
+					..
+				} => {
+					let sessions = STORE.lock().unwrap().sessions().to_vec();
+					NAV.lock().unwrap().enter(&nav_groups(&sessions), &id);
+					pick(Some(id));
+					redraw().await;
+				}
+				nav::Cell::Item {
+					item: nav::Item::Thread(key),
+					..
+				} => thread_keys::open_key(instance, &key).await,
+				_ => {}
+			}
+			return Ok(());
+		}
 		let act = HOME_ACTS
 			.lock()
 			.unwrap()
@@ -2200,6 +2371,7 @@ impl Action for HomeButtonAction {
 		let here = menu::profile_of(&instance.instance_id, &instance.device_id);
 		if here.as_deref() == Some(home::PROFILE) {
 			*SELECTED.lock().unwrap() = None;
+			*NAV.lock().unwrap() = nav::Nav::default();
 			deck::dismiss();
 			redraw().await;
 		} else {
@@ -2225,7 +2397,9 @@ impl Action for NextButtonAction {
 		touched();
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		let current = home_selected(&sessions).map(|s| s.id);
-		pick(home::next_after(&sessions, current.as_deref()));
+		let next = home::next_after(&sessions, current.as_deref());
+		nav_follow(&sessions, next.as_deref());
+		pick(next);
 		redraw().await;
 		Ok(())
 	}
@@ -2258,11 +2432,8 @@ impl Action for StopSelectedAction {
 	}
 }
 
-/// How long a menu the steer knob opened counts as open.
-const STEER_MENU: Duration = Duration::from_secs(6);
-
-/// Steer knob: turn opens the selected session's permission-mode menu, further turns move
-/// through it; press picks (menu open) or stops Claude (no menu).
+/// fork: left knob (was Steer, permission mode). Turn = next/previous project on the home page's
+/// drill-down; press = back up one level.
 struct SteerAction;
 #[async_trait]
 impl Action for SteerAction {
@@ -2271,7 +2442,7 @@ impl Action for SteerAction {
 
 	async fn dial_rotate(
 		&self,
-		instance: &Instance,
+		_: &Instance,
 		_: &Self::Settings,
 		ticks: i16,
 		_: bool,
@@ -2281,55 +2452,17 @@ impl Action for SteerAction {
 			redraw().await;
 			return Ok(());
 		}
-		// Quick wins: a knob turn drops the selected session's queued follow-up.
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
-		if let Some(s) = home_selected(&sessions)
-			&& followup::cancel(&s.id)
-		{
-			show_hud(home::Hud::new("Follow-up", "Unqueued"));
-			return Ok(());
-		}
-		let open = STEER_MENU_UNTIL
-			.lock()
-			.unwrap()
-			.is_some_and(|t| Instant::now() < t);
-		*STEER_MENU_UNTIL.lock().unwrap() = Some(Instant::now() + STEER_MENU);
-		show_hud(home::Hud::new("Mode menu · ● pick", "↺ up  ↻ down"));
-		if !open {
-			in_selected(instance, system::Shortcut::Mode).await;
-			return Ok(());
-		}
-		let key = if ticks > 0 {
-			system::Shortcut::Down
-		} else {
-			system::Shortcut::Up
-		};
-		for _ in 0..ticks.unsigned_abs().min(5) {
-			if let Ok(Err(error)) =
-				tokio::task::spawn_blocking(move || system::send_shortcut(key)).await
-			{
-				log::warn!("steer: {error:#}");
-				break;
-			}
-		}
+		let groups = nav_groups(&sessions);
+		NAV.lock().unwrap().turn_groups(&groups, ticks as i64);
+		redraw().await;
 		Ok(())
 	}
 
-	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+	async fn dial_down(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		touched();
-		let open = STEER_MENU_UNTIL
-			.lock()
-			.unwrap()
-			.take()
-			.is_some_and(|t| Instant::now() < t);
-		if open {
-			let _ = tokio::task::spawn_blocking(|| system::send_shortcut(system::Shortcut::Enter))
-				.await;
-			show_hud(home::Hud::new("Steer", "Mode picked"));
-		} else {
-			in_selected(instance, system::Shortcut::Stop).await;
-			show_hud(home::Hud::new("Steer · ↻ mode menu", "Stop sent"));
-		}
+		NAV.lock().unwrap().back();
+		redraw().await;
 		Ok(())
 	}
 }
@@ -2429,7 +2562,10 @@ async fn quick_tick() {
 			.iter()
 			.any(|s| s.state == sessions::State::Working)
 	};
-	let mut redraw_now = working;
+	// fork: a waiting prompt shows by itself once the deck sits idle (nav::JUMP_IDLE).
+	let mut redraw_now = working
+		|| permissions::oldest_detail_for(None).is_some()
+		|| questions::current_for(None).is_some();
 	// Away = no keyboard/mouse and no deck input. Off where idle time isn't known.
 	if let Some(pc_idle) = system::idle_time() {
 		let deck_idle = LAST_DECK_INPUT
