@@ -20,6 +20,8 @@ mod sessions;
 mod sound;
 mod system;
 mod talk;
+mod thread_keys;
+mod threads;
 mod turns;
 mod usage;
 
@@ -675,7 +677,7 @@ fn on_talk(body: &[u8]) -> String {
 }
 
 #[derive(Serialize, Deserialize, Default)]
-struct NoSettings {}
+pub(crate) struct NoSettings {}
 
 /// F8: control keys. Brings the Claude app forward and presses its shortcut.
 struct ShortcutAction<const K: u8>;
@@ -2405,6 +2407,9 @@ fn cli(args: &[String]) -> Option<i32> {
 #[tokio::main]
 async fn main() -> OpenActionResult<()> {
 	let args: Vec<String> = std::env::args().collect();
+	if args.get(1).is_some_and(|a| a == "threads") {
+		std::process::exit(thread_keys::cli_dump());
+	}
 	if let Some(code) = cli(&args) {
 		std::process::exit(code);
 	}
@@ -2495,6 +2500,7 @@ async fn main() -> OpenActionResult<()> {
 
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
 	let _ = deck::ON_CHANGE.set(spawn_redraw);
+	thread_keys::spawn();
 	let _ = questions::ON_CHANGE.set(spawn_redraw);
 
 	// Quick wins: presence (welcome back) and the time on working tiles.
@@ -2540,6 +2546,8 @@ async fn main() -> OpenActionResult<()> {
 	register_action(FocusAction).await;
 	register_action(AudioAction::<false>).await;
 	register_action(AudioAction::<true>).await;
+	register_action(thread_keys::ThreadAction).await;
+	register_action(thread_keys::ThreadsAction).await;
 
 	run(args).await
 }
