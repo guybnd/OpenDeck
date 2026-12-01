@@ -115,7 +115,7 @@ static HUD: Mutex<Option<(home::Hud, Instant)>> = Mutex::new(None);
 static STEER_MENU_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Launchpad: recent project folders, newest first.
 static PROJECTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// Hook session id -> the desktop app's `local_<id>`, once found.
+/// Hook session id -> the link that opens it (its `local_<id>`, or its project thread), once found.
 static LOCAL_IDS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 /// Sessions we already looked up in the desktop app's files.
 static TITLES_TRIED: LazyLock<Mutex<std::collections::HashSet<String>>> =
@@ -519,11 +519,8 @@ async fn open_session_id(cli_id: String) -> bool {
 			let Some(found) = found else {
 				return false;
 			};
-			LOCAL_IDS
-				.lock()
-				.unwrap()
-				.insert(cli_id, found.local_id.clone());
-			found.local_id
+			LOCAL_IDS.lock().unwrap().insert(cli_id, found.url());
+			found.url()
 		}
 	};
 	// Raise the window first so the press feels instant: the claude:// link goes through
@@ -532,7 +529,7 @@ async fn open_session_id(cli_id: String) -> bool {
 	let started = std::time::Instant::now();
 	let _ = tokio::task::spawn_blocking(system::focus_claude).await;
 	let focused = started.elapsed();
-	if let Err(error) = open_url(desktop::continue_url(&local_id)).await {
+	if let Err(error) = open_url(local_id).await {
 		log::warn!("open_url failed: {error}");
 	}
 	log::info!(
