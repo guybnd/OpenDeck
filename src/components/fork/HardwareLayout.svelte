@@ -9,6 +9,11 @@
 
 	import Key from "../Key.svelte";
 
+	import ArrowClockwise from "phosphor-svelte/lib/ArrowClockwise";
+	import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
+	import ArrowsCounterClockwise from "phosphor-svelte/lib/ArrowsCounterClockwise";
+	import HandTap from "phosphor-svelte/lib/HandTap";
+
 	import { describeControl } from "$lib/fork/knob";
 
 	import { t } from "$lib/i18n";
@@ -27,11 +32,19 @@
 	const BOX = 132;
 	const DRAWN = (144 + 6) * (112 / 144);
 	const PAD = 16;
-	// Extra room under the bottom row: captions under round buttons/knobs run up to three lines.
-	const CAPTION_PAD = 28;
-
 	let available = 0;
 	$: fit = available > 0 ? Math.min(1, available / (layout.width + PAD * 2)) : 1;
+	// Captions are counter-scaled so they stay ~11px on screen when the layout shrinks (capped so they still fit).
+	$: captionFont = Math.min(14, 11 / fit);
+	// Extra room under the bottom row: captions under round buttons/knobs run up to four lines.
+	$: CAPTION_PAD = Math.ceil(4 * 1.3 * captionFont) + 6;
+
+	// Gesture glyphs render as icons: the arrow characters draw badly in most UI fonts.
+	const GESTURE: Record<string, typeof HandTap> = { "↺↻": ArrowsCounterClockwise, "↺": ArrowCounterClockwise, "↻": ArrowClockwise, "●": HandTap };
+	function gesture(line: string): { icon: typeof HandTap | null; text: string } {
+		const m = line.match(/^(↺↻|↺|↻|●)\s*(.*)$/);
+		return m ? { icon: GESTURE[m[1]], text: m[2] } : { icon: null, text: line };
+	}
 
 	function context(item: LayoutItem): Context {
 		return { device: device.id, profile: profile.id, controller: item.controller, position: item.position };
@@ -91,9 +104,15 @@
 						/>
 					{/if}
 					{#if caption(item, profile).length}
-						<div class="hw-caption" style={`top: ${BOX / 2 + item.size / 2 + 2}px; font-size: ${Math.min(14, 11 / fit)}px;`}>
-							{#each caption(item, profile) as line}
-								<div>{line}</div>
+						<div
+							class="hw-caption"
+							style={`top: ${BOX / 2 + (item.size > 120 ? item.size : 96) / 2 + 4}px; font-size: ${captionFont}px; width: ${item.size > 120 ? item.size + 24 : 104}px;`}
+						>
+							{#each caption(item, profile) as line, i}
+								{@const g = gesture(line)}
+								<div class:hw-caption-title={i == 0 && !g.icon}>
+									{#if g.icon}<svelte:component this={g.icon} size="1.05em" class="hw-glyph" />{/if}{g.text}
+								</div>
 							{/each}
 						</div>
 					{/if}
@@ -114,10 +133,19 @@
 		overflow-wrap: anywhere;
 		/* Counter-scaled inline so it stays readable when the layout shrinks to fit. */
 		font-size: 11px;
-		line-height: 1.25;
-		font-family: var(--font-sans), "Segoe UI Symbol", "Segoe UI", sans-serif;
+		line-height: 1.3;
 		color: var(--ad-muted);
 		pointer-events: none;
+	}
+	.hw-caption-title {
+		color: var(--ad-ink);
+		font-weight: 500;
+	}
+	.hw-caption :global(.hw-glyph) {
+		display: inline-block;
+		vertical-align: -0.15em;
+		margin-right: 0.3em;
+		color: var(--ad-accent);
 	}
 	/* Buttons without a screen are round on the hardware. */
 	.hw-button :global(canvas) {
