@@ -1,0 +1,11 @@
+{
+  "name": "aideck-mods",
+  "owner": { "name": "guybnd" },
+  "plugins": [
+    {
+      "name": "aideck-projects",
+      "source": "./aideck-projects",
+      "description": "AI Dock project feed: live Claude Code project threads for the deck, and decision answers from it"
+    }
+  ]
+}

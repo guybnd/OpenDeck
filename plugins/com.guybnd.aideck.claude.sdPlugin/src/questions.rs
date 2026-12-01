@@ -37,6 +37,8 @@ enum Outcome {
 struct Pending {
 	id: u64,
 	session_id: String,
+	/// fork: who asks, when it isn't a local session (a project thread's title).
+	title: Option<String>,
 	questions: Vec<Question>,
 	/// Answers so far, one per question.
 	answers: Vec<String>,
@@ -129,6 +131,7 @@ pub fn wait(event: &HookEvent, wait: Duration) -> String {
 	QUEUE.lock().unwrap().push(Pending {
 		id,
 		session_id: event.session_id.clone(),
+		title: None,
 		questions: questions.clone(),
 		answers: Vec::new(),
 		page: 0,
@@ -150,10 +153,57 @@ pub fn wait(event: &HookEvent, wait: Duration) -> String {
 	}
 }
 
+/// How long a project thread's decision stays on the deck when nobody answers.
+pub const EXTERNAL_WAIT: Duration = Duration::from_secs(10 * 60);
+
+/// fork: show a question that isn't from a local session's hook (a project thread's decision
+/// card) with the same keys. `key` identifies the asker (one question per key at a time);
+/// `on_answer` gets the chosen option's index, or None when passed, timed out or released.
+/// Returns false when that key already has one on the deck.
+pub fn ask_external(
+	key: String,
+	title: String,
+	question: Question,
+	wait: Duration,
+	on_answer: Box<dyn FnOnce(Option<usize>) + Send>,
+) -> bool {
+	if question.options.is_empty() || pending_for(&key) {
+		return false;
+	}
+	let (tx, rx) = mpsc::channel();
+	let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+	let options = question.options.clone();
+	QUEUE.lock().unwrap().push(Pending {
+		id,
+		session_id: key,
+		title: Some(title),
+		questions: vec![question],
+		answers: Vec::new(),
+		page: 0,
+		tx,
+	});
+	changed();
+	std::thread::spawn(move || {
+		let outcome = rx.recv_timeout(wait).unwrap_or(Outcome::Pass);
+		QUEUE.lock().unwrap().retain(|p| p.id != id);
+		changed();
+		let index = match outcome {
+			Outcome::Answered(labels) => labels
+				.first()
+				.and_then(|l| options.iter().position(|o| o == l)),
+			Outcome::Pass => None,
+		};
+		on_answer(index);
+	});
+	true
+}
+
 /// What the deck shows for the oldest question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
 	pub session: String,
+	/// Who asks, when it isn't a local session.
+	pub title: Option<String>,
 	pub header: String,
 	pub text: String,
 	/// (option index, label) on the action row's keys, in order.
@@ -183,6 +233,7 @@ pub fn current() -> Option<View> {
 	let (range, more) = page_of(q.options.len(), p.page);
 	Some(View {
 		session: p.session_id.clone(),
+		title: p.title.clone(),
 		header: q.header.clone(),
 		text: q.text.clone(),
 		options: range.map(|i| (i, q.options[i].clone())).collect(),
@@ -371,5 +422,47 @@ mod tests {
 			"{}",
 			"timeout"
 		);
+
+		// A project decision: same keys, answer goes to the callback as an index.
+		let (tx, rx) = mpsc::channel();
+		let q = Question {
+			text: "Ship it?".into(),
+			header: String::new(),
+			options: vec!["Yes".into(), "No".into()],
+		};
+		let send = tx.clone();
+		assert!(ask_external(
+			"cmsg_1".into(),
+			"Explore a mod".into(),
+			q.clone(),
+			WAIT,
+			Box::new(move |i| send.send(i).unwrap()),
+		));
+		assert!(
+			!ask_external(
+				"cmsg_1".into(),
+				"x".into(),
+				q.clone(),
+				WAIT,
+				Box::new(|_| {})
+			),
+			"one per thread"
+		);
+		let v = current().unwrap();
+		assert_eq!(v.title.as_deref(), Some("Explore a mod"));
+		assert!(choose(1));
+		assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Some(1));
+		while pending_for("cmsg_1") {
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		assert!(ask_external(
+			"cmsg_2".into(),
+			"t".into(),
+			q,
+			WAIT,
+			Box::new(move |i| tx.send(i).unwrap()),
+		));
+		assert_eq!(pass_oldest().as_deref(), Some("cmsg_2"));
+		assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), None);
 	}
 }

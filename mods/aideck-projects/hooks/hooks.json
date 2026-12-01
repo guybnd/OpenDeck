@@ -1,0 +1,4 @@
+{
+  "description": "aideck-projects: session.start, session.end",
+  "modules": ["./register.ts"]
+}

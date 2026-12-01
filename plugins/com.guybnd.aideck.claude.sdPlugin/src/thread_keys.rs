@@ -26,6 +26,11 @@ static SHOWN: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::
 /// The last read failed (logged once until it works again).
 static FAILING: AtomicBool = AtomicBool::new(false);
 static RELAY: LazyLock<Mutex<relay::Watch>> = LazyLock::new(Default::default);
+/// Open decision cards by thread id, from the projects mod's feed.
+static DECISIONS: LazyLock<Mutex<HashMap<String, crate::projects::Decision>>> =
+	LazyLock::new(Default::default);
+/// Modified time of the projects feed last merged (0 = never read since start).
+static PROJECTS_MS: AtomicU64 = AtomicU64::new(0);
 /// Modified time (epoch ms) of the relay file last read; 0 = no relay.
 static RELAY_FILE_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -46,20 +51,62 @@ fn poll_once(initial: bool) -> Vec<Thread> {
 			Vec::new()
 		}
 	};
-	let snapshot = {
-		let mut watch = RELAY.lock().unwrap();
-		let first = watch.seen_ms == 0;
-		let snap = watch.poll();
-		RELAY_FILE_MS.store(watch.seen_ms, Ordering::Relaxed);
-		snap.map(|s| (s, first))
-	};
 	let now = crate::usage::now_ms();
+	// The projects mod's live feed wins while it's fresh; else the cloud relay file.
+	let live = crate::projects::read()
+		.filter(|(_, ms)| now.saturating_sub(*ms) < crate::projects::FRESH_MS);
+	let mut snapshots: Vec<(relay::Snapshot, bool)> = Vec::new();
+	let mut names = HashMap::new();
+	match live {
+		Some((state, ms)) => {
+			let last = PROJECTS_MS.swap(ms, Ordering::Relaxed);
+			if last != ms {
+				let (snaps, n, decisions) = crate::projects::snapshots(&state);
+				// First read since start: states changed while off show as unread, without a chime.
+				snapshots.extend(snaps.into_iter().map(|s| (s, last == 0)));
+				names = n;
+				*DECISIONS.lock().unwrap() = decisions;
+			}
+			RELAY_FILE_MS.store(ms, Ordering::Relaxed);
+		}
+		None => {
+			if PROJECTS_MS.swap(0, Ordering::Relaxed) != 0 {
+				// Back to the relay: read its file again even if unchanged.
+				*RELAY.lock().unwrap() = relay::Watch::default();
+				DECISIONS.lock().unwrap().clear();
+			}
+			let mut watch = RELAY.lock().unwrap();
+			let first = watch.seen_ms == 0;
+			if let Some(snap) = watch.poll() {
+				snapshots.push((snap, first));
+			}
+			RELAY_FILE_MS.store(watch.seen_ms, Ordering::Relaxed);
+		}
+	}
+	for outcome in crate::projects::take_results() {
+		if outcome.ok {
+			log::info!("projects: answer {} sent", outcome.id);
+		} else {
+			let why = outcome.error.unwrap_or_default();
+			log::warn!("projects: answer {} failed: {why}", outcome.id);
+			crate::deck::notify_for(
+				&format!("Couldn't answer from the deck: {why}"),
+				Some(Duration::from_secs(8)),
+			);
+		}
+	}
 	let mut book = BOOK.lock().unwrap();
 	let before = book.threads.clone();
 	let mut fresh = book.absorb(&toasts, initial);
-	if let Some((snap, first)) = &snapshot {
-		// First read since start: states changed while off show as unread, without a chime.
+	for (snap, first) in &snapshots {
 		fresh.extend(relay::merge(&mut book, snap, *first));
+	}
+	if !names.is_empty() {
+		for t in book.threads.iter_mut().filter(|t| t.thread_id.is_some()) {
+			if let Some(name) = names.get(&t.project_id).filter(|n| !n.is_empty()) {
+				t.project.clone_from(name);
+			}
+		}
 	}
 	book.prune(now);
 	if book.threads != before || !toasts.is_empty() {
@@ -217,6 +264,96 @@ async fn open(instance: &Instance, thread: Thread) {
 	}
 }
 
+/// Open decision card on a thread, if the projects mod reported one.
+pub fn decision_for(thread_id: &str) -> Option<crate::projects::Decision> {
+	DECISIONS.lock().unwrap().get(thread_id).cloned()
+}
+
+/// Press on a thread: answer its open decision on the deck's keys when the home row is on
+/// screen, else open it in the app.
+async fn press(instance: &Instance, thread: Thread) {
+	let decision = thread.thread_id.as_deref().and_then(decision_for);
+	match decision {
+		Some(d) if crate::questions::VISIBLE.load(Ordering::Relaxed) => ask(thread, d),
+		_ => open(instance, thread).await,
+	}
+}
+
+/// Put a thread's decision on the deck. The answer goes to the projects mod, which sends it.
+fn ask(thread: Thread, decision: crate::projects::Decision) {
+	let Some(thread_id) = thread.thread_id.clone() else {
+		return;
+	};
+	let question = crate::questions::Question {
+		text: decision.question.clone(),
+		header: String::new(),
+		options: decision.options.clone(),
+	};
+	let title = thread
+		.title
+		.clone()
+		.unwrap_or_else(|| thread.project.clone());
+	let project = thread.project_id.clone();
+	let card = decision.id.clone();
+	let key = thread.key.clone();
+	let shown = crate::questions::ask_external(
+		thread_id,
+		title,
+		question,
+		crate::questions::EXTERNAL_WAIT,
+		Box::new(move |index| {
+			let Some(index) = index else { return };
+			let action =
+				crate::projects::Action::choose(crate::projects::new_id(), &project, &card, index);
+			match crate::projects::send(&action) {
+				Ok(()) => {
+					log::info!(
+						"projects: answer {} queued ({card} option {index})",
+						action.id
+					);
+					let mut book = BOOK.lock().unwrap();
+					if book.mark_seen(&key) {
+						threads::save(&book);
+					}
+					DECISIONS.lock().unwrap().retain(|_, d| d.id != card);
+				}
+				Err(error) => {
+					log::warn!("projects: couldn't queue answer: {error}");
+					crate::deck::notify_for(
+						"Couldn't answer from the deck: is the projects mod running?",
+						Some(Duration::from_secs(8)),
+					);
+				}
+			}
+		}),
+	);
+	if shown {
+		crate::notify::clear(&crate::notify::Target::Project(thread.key.clone()));
+	}
+}
+
+/// Open a project thread by its `cmsg_` id (from a question passed to the app).
+pub async fn open_thread_id(instance: &Instance, thread_id: &str) {
+	let known = BOOK
+		.lock()
+		.unwrap()
+		.threads
+		.iter()
+		.find(|t| t.thread_id.as_deref() == Some(thread_id))
+		.cloned();
+	match known {
+		Some(thread) => open(instance, thread).await,
+		None => {
+			let _ = tokio::task::spawn_blocking(crate::system::focus_claude).await;
+			if let Some(url) = crate::desktop::thread_url(thread_id)
+				&& let Err(error) = open_url(url).await
+			{
+				log::warn!("open_url failed: {error}");
+			}
+		}
+	}
+}
+
 /// Project names seen in replies (for per-project mutes in Mission Control).
 pub fn project_names() -> Vec<String> {
 	BOOK.lock()
@@ -244,7 +381,16 @@ fn colours(thread: &Thread) -> (&'static str, &'static str, &'static str) {
 	// (background, text, label)
 	if let Some(state) = &thread.state {
 		// Relay threads: colour = real state; read/unread only changes order and flashing.
-		let label = relay::label(state);
+		let decides = state == "blocked"
+			&& thread
+				.thread_id
+				.as_deref()
+				.is_some_and(|id| DECISIONS.lock().unwrap().contains_key(id));
+		let label = if decides {
+			"decide"
+		} else {
+			relay::label(state)
+		};
 		return match state.as_str() {
 			"blocked" => ("#f59e0b", "#1c1917", label),
 			"failed" => ("#dc2626", "#fef2f2", label),
@@ -312,8 +458,9 @@ fn thread_key_at(thread: Option<&Thread>, now_ms: u64, first: bool, relay_ms: u6
 	data_url(&svg)
 }
 
-/// A relay thread: its title (up to 4 lines), then state + age. A stale relay says so instead
-/// of the state, since the state may be old.
+/// A relay thread, readable at the N3's 64 px: two short title words, big, and the state
+/// word underneath (no age: Guy dropped timers from tiles). A stale relay says "stale" instead
+/// of the state, since the state may be old. Unread = a bar on top.
 fn relay_key(
 	t: &Thread,
 	title: &str,
@@ -323,45 +470,28 @@ fn relay_key(
 	now_ms: u64,
 	relay_ms: u64,
 ) -> String {
-	let mut lines = text_lines(title, 12);
-	if lines.len() > 4 {
-		lines.truncate(4);
-		let last = lines.last_mut().unwrap();
-		*last = shorten(&format!("{last}…"), 12);
-	}
+	let words = crate::render::short_words(title, 2, 7);
 	let mut body = String::new();
-	for (i, line) in lines.iter().enumerate() {
+	for (i, word) in words.iter().enumerate() {
 		body.push_str(&format!(
-			r##"<text x="8" y="{}" font-size="20" font-weight="{}" fill="{ink}" font-family="Segoe UI, sans-serif">{}</text>"##,
-			28 + i as i32 * 24,
-			if i == 0 { 700 } else { 600 },
-			escape(line)
+			r##"<text x="72" y="{}" font-size="32" font-weight="700" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text>"##,
+			if words.len() == 1 { 66 } else { 48 + i as i32 * 38 },
+			escape(word)
 		));
 	}
 	let sub = if relay::is_stale(now_ms, relay_ms) {
-		format!("stale · {}", age(now_ms, relay_ms))
+		"stale"
 	} else {
-		let label = if !t.seen && t.unread > 1 {
-			format!("{label} ×{}", t.unread)
-		} else {
-			label.to_owned()
-		};
-		let ago = age(now_ms, t.at_ms);
-		if label.is_empty() {
-			ago
-		} else {
-			format!("{label} · {ago}")
-		}
+		label
 	};
-	// Unread: a bar on top, so a read "review" still looks different from a new one.
 	let bar = if t.seen {
 		String::new()
 	} else {
-		format!(r##"<rect x="0" y="0" width="144" height="6" fill="{ink}" opacity="0.8"/>"##)
+		format!(r##"<rect x="0" y="0" width="144" height="10" fill="{ink}" opacity="0.85"/>"##)
 	};
 	let svg = format!(
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{background}"/>{bar}{body}<text x="72" y="134" font-size="17" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text></svg>"##,
-		escape(&sub)
+		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{background}"/>{bar}{body}<text x="72" y="130" font-size="26" font-weight="600" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text></svg>"##,
+		escape(sub)
 	);
 	data_url(&svg)
 }
@@ -430,7 +560,7 @@ impl Action for ThreadAction {
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		let key = SHOWN.lock().unwrap().get(&instance.instance_id).cloned();
 		match key.and_then(|k| find(&k)) {
-			Some(thread) => open(instance, thread).await,
+			Some(thread) => press(instance, thread).await,
 			None => {
 				let _ = tokio::task::spawn_blocking(crate::system::focus_claude).await;
 			}
@@ -463,7 +593,7 @@ impl Action for ThreadsAction {
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		let first = BOOK.lock().unwrap().ordered().into_iter().next();
 		match first {
-			Some(thread) => open(instance, thread).await,
+			Some(thread) => press(instance, thread).await,
 			None => {
 				let _ = tokio::task::spawn_blocking(crate::system::focus_claude).await;
 			}
@@ -496,13 +626,47 @@ pub fn cli_dump() -> i32 {
 					.count(),
 				parsed
 			);
+			let now = crate::usage::now_ms();
+			let mut live_used = false;
+			match crate::projects::read() {
+				Some((state, ms)) => {
+					let age_s = now.saturating_sub(ms) / 1000;
+					let live = now.saturating_sub(ms) < crate::projects::FRESH_MS;
+					println!(
+						"projects mod: {} projects, {} threads, {age_s}s old ({})",
+						state.projects.len(),
+						state.threads.len(),
+						if live {
+							"live, used"
+						} else {
+							"stale, relay used"
+						}
+					);
+					if live {
+						live_used = true;
+						let (snaps, names, decisions) = crate::projects::snapshots(&state);
+						for snap in &snaps {
+							relay::merge(&mut book, snap, true);
+						}
+						for t in book.threads.iter_mut() {
+							if let Some(n) = names.get(&t.project_id).filter(|n| !n.is_empty()) {
+								t.project.clone_from(n);
+							}
+						}
+						println!("{} open decision cards", decisions.len());
+					}
+				}
+				None => println!("projects mod: no state file"),
+			}
 			match relay::path() {
 				None => println!(
 					"relay: not set up (AIDECK_RELAY_FILE or %LOCALAPPDATA%\\aideck\\relay.txt)"
 				),
 				Some(path) => match relay::Watch::default().poll() {
 					Some(snap) => {
-						relay::merge(&mut book, &snap, true);
+						if !live_used {
+							relay::merge(&mut book, &snap, true);
+						}
 						println!("relay: {} ({} threads)", path.display(), snap.threads.len());
 					}
 					None => println!("relay: {} unreadable", path.display()),
@@ -573,6 +737,7 @@ mod tests {
 		let k = thread_key_at(Some(&t), now, true, now - 60_000);
 		assert!(k.contains("needs you"), "real state shown even when read");
 		assert!(k.contains("Explore"));
+		assert!(k.contains("Claude"), "two meaningful words");
 		assert!(k.contains("%23f59e0b"), "amber");
 		let stale = thread_key_at(Some(&t), now + relay::STALE_MS, true, now - 60_000);
 		assert!(stale.contains("stale"));

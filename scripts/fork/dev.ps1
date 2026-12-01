@@ -2,8 +2,9 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1          # hot-reload dev build
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Check   # prerequisites only
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test    # local build + lint + tests, run before every PR
+#   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Test -Whisper # also the push-to-talk plugin's own checks (auto when its code changed)
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\dev.ps1 -Restart # stop dev OpenDeck builds (any checkout), relaunch this one hidden (output in %LOCALAPPDATA%\opendeck\logs\dev-<port>.log)
-param([switch]$Check, [switch]$Test, [switch]$Restart, [switch]$IncludeInstalled, [int]$Port = 5199)
+param([switch]$Check, [switch]$Test, [switch]$Whisper, [switch]$Restart, [switch]$IncludeInstalled, [int]$Port = 5199)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 
@@ -36,6 +37,39 @@ if ($Test) {
 	# Builds and tests run below normal priority (child processes inherit it), so the running dev
 	# app, push-to-talk audio and games stay smooth while they compile.
 	try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { }
+	# fork: speed. A fresh worktree used to rebuild everything, CUDA whisper.cpp included (30+ min).
+	# - Worktrees share one cargo target dir (%LOCALAPPDATA%\aideck\t\app) for the app and Claude
+	#   plugin checks, so deps compile once. Passed as --target-dir, not CARGO_TARGET_DIR, so nested
+	#   plugin builds (build.rs -> build.ts) keep their own dirs. The main checkout keeps
+	#   src-tauri\target, which the dev app runs from. Outside the repo so cleanup.ps1, deno and Vite
+	#   never walk it. Cargo locks it: parallel -Test runs take turns instead of cold-building at once.
+	# - The push-to-talk plugin's own fmt/clippy/test run only when its folder differs from
+	#   origin/main (or with -Whisper), in the shared folder its build.ts uses (%LOCALAPPDATA%\aideck\t\w).
+	# Continue: PowerShell 5.1 turns a redirected native stderr line into a terminating error under Stop.
+	$ErrorActionPreference = 'Continue'
+	$gitDir = git rev-parse --path-format=absolute --git-dir 2>$null
+	$commonDir = git rev-parse --path-format=absolute --git-common-dir 2>$null
+	$td = @()
+	if ($env:LOCALAPPDATA -and $gitDir -and $commonDir -and ($gitDir -ne $commonDir)) {
+		$sharedTarget = Join-Path $env:LOCALAPPDATA 'aideck\t\app'
+		$td = @('--target-dir', $sharedTarget)
+		Write-Host "Worktree: sharing cargo target dir $sharedTarget" -ForegroundColor DarkGray
+	}
+	$whisperDir = 'plugins/com.guybnd.aideck.whisper.sdPlugin'
+	$whisperTarget = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'aideck\t\w' } else { 'target' }
+	$runWhisper = [bool]$Whisper
+	if (-not $runWhisper) {
+		# Committed (vs merge base), staged/unstaged and untracked changes. Can't tell -> run them.
+		$base = git merge-base HEAD origin/main 2>$null
+		if (-not $base) { $runWhisper = $true; Write-Host 'No origin/main merge base: running push-to-talk checks.' }
+		else {
+			$changed = @(git diff --name-only $base -- $whisperDir) + @(git ls-files --others --exclude-standard -- $whisperDir)
+			$runWhisper = [bool]($changed | Where-Object { $_ })
+		}
+	}
+	$ErrorActionPreference = 'Stop'
+	if (-not $runWhisper) { Write-Host 'Push-to-talk plugin unchanged vs origin/main: skipping its checks (-Whisper forces them).' -ForegroundColor DarkGray }
+
 	# Same bar as upstream's contribution checklist, plus cargo test. Runs every step and sums up.
 	# KnownUpstream: fails on upstream main too, reported but not blocking.
 	$steps = @(
@@ -44,16 +78,16 @@ if ($Test) {
 		# rustfmt.toml's Unix setting would flag every file. CI (Linux) still enforces LF.
 		@{ Name = 'cargo fmt'; Dir = 'src-tauri'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		# fork: --locked fails if Cargo.lock is stale instead of silently re-resolving deps.
-		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
-		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test --locked } },
+		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
+		@{ Name = 'cargo test'; Dir = 'src-tauri'; Cmd = { cargo test --locked @td } },
 		# fork: our own plugins carry their own tests.
 		@{ Name = 'claude plugin fmt'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
-		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
-		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo test --locked } },
+		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
+		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo test --locked @td } },
 		@{ Name = 'plugin sync test'; Dir = '.'; Cmd = { rustc --edition 2024 --test src-tauri\build\plugin_sync.rs -o "$env:TEMP\plugin_sync_test.exe"; if ($LASTEXITCODE -eq 0) { & "$env:TEMP\plugin_sync_test.exe" } } },
 		@{ Name = 'whisper plugin fmt'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
-		@{ Name = 'whisper plugin clippy'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo clippy --locked --all-targets -- -D warnings } },
-		@{ Name = 'whisper plugin test'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo test --locked } },
+		@{ Name = 'whisper plugin clippy'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo clippy --locked --target-dir $whisperTarget --all-targets -- -D warnings } },
+		@{ Name = 'whisper plugin test'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo test --locked --target-dir $whisperTarget } },
 		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
 		@{ Name = 'deno test (fork)'; Dir = '.'; Cmd = { deno test --no-check scripts/fork/tests } },
 		# Deno doesn't know Vite's import.meta.glob (src/lib/i18n.ts).
@@ -62,13 +96,15 @@ if ($Test) {
 	)
 	# fork: whisper.cpp (push-to-talk plugin) needs CMake, and libclang to generate Windows bindings.
 	# Without them build.ts skips the plugin, so its test steps are skipped too.
-	$skipWhisper = $false
-	if (-not $env:LIBCLANG_PATH -and (Test-Path "$env:ProgramFiles\LLVM\bin\libclang.dll")) { $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin" }
-	if (-not $env:LIBCLANG_PATH) { $skipWhisper = $true; Write-Warning 'libclang (LLVM) not found: skipping push-to-talk plugin steps (install: winget install LLVM.LLVM).' }
-	if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-		$vsCmake = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe", "$env:ProgramFiles\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-		if ($vsCmake) { $env:PATH = "$($vsCmake.DirectoryName);$env:PATH" }
-		else { $skipWhisper = $true; Write-Warning 'CMake not found: skipping push-to-talk plugin steps (install: winget install Kitware.CMake).' }
+	$skipWhisper = -not $runWhisper
+	if (-not $skipWhisper) {
+		if (-not $env:LIBCLANG_PATH -and (Test-Path "$env:ProgramFiles\LLVM\bin\libclang.dll")) { $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin" }
+		if (-not $env:LIBCLANG_PATH) { $skipWhisper = $true; Write-Warning 'libclang (LLVM) not found: skipping push-to-talk plugin steps (install: winget install LLVM.LLVM).' }
+		if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+			$vsCmake = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe", "$env:ProgramFiles\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+			if ($vsCmake) { $env:PATH = "$($vsCmake.DirectoryName);$env:PATH" }
+			else { $skipWhisper = $true; Write-Warning 'CMake not found: skipping push-to-talk plugin steps (install: winget install Kitware.CMake).' }
+		}
 	}
 	if ($skipWhisper) { $steps = @($steps | Where-Object { $_.Name -notlike 'whisper plugin*' }) }
 	# fork: clang needs the MSVC / Windows SDK headers to generate whisper.cpp bindings (build.ts finds them).
