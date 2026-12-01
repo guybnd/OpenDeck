@@ -648,7 +648,10 @@ mod tests {
 		assert!(esc.contains(">R&amp;D&lt;x<"), "{esc}");
 		s.title = Some("Thanks!".into());
 		let chat = decode(&session_tile(&s, None, false, false));
-		assert!(!chat.contains("Thanks"), "chat-only title falls back to the project: {chat}");
+		assert!(
+			!chat.contains("Thanks"),
+			"chat-only title falls back to the project: {chat}"
+		);
 		assert!(!svg.contains("Bash npm test"), "no activity line");
 		assert!(svg.contains("stroke=\"#ffffff\""), "selected frame");
 		assert!(svg.contains(WORK), "working icon colour");

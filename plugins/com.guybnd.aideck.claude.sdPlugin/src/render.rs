@@ -126,13 +126,13 @@ fn key_full(
 /// titles that are really a first prompt ("Thanks, now fix the tests" -> "Fix").
 const FILLER: &[&str] = &[
 	"the", "a", "an", "to", "of", "for", "and", "or", "in", "on", "at", "by", "with", "from", "is",
-	"it", "my", "me", "up", "la", "le", "de", "thanks", "thank", "thx", "ty", "please", "pls", "ok",
-	"okay", "hi", "hey", "hello", "yes", "yeah", "yep", "no", "nope", "so", "now", "just", "also",
-	"can", "could", "would", "should", "you", "your", "we", "us", "our", "i", "im", "i'm", "lets",
-	"let's", "let", "do", "does", "did", "this", "that", "these", "those", "there", "here",
+	"it", "my", "me", "up", "la", "le", "de", "thanks", "thank", "thx", "ty", "please", "pls",
+	"ok", "okay", "hi", "hey", "hello", "yes", "yeah", "yep", "no", "nope", "so", "now", "just",
+	"also", "can", "could", "would", "should", "you", "your", "we", "us", "our", "i", "im", "i'm",
+	"lets", "let's", "let", "do", "does", "did", "this", "that", "these", "those", "there", "here",
 	"what", "how", "why", "its", "it's", "be", "are", "was", "will", "need", "want", "sure",
-	"great", "cool", "nice", "perfect", "awesome", "good", "again", "still", "some", "all",
-	"any", "more", "then", "but", "if", "as", "not",
+	"great", "cool", "nice", "perfect", "awesome", "good", "again", "still", "some", "all", "any",
+	"more", "then", "but", "if", "as", "not",
 ];
 
 /// The first `count` meaningful words of `text`, capitalised, punctuation trimmed and cut to
@@ -639,7 +639,10 @@ mod tests {
 		assert_eq!(short_words("Internationalisation", 1, 7), ["Intern…"]);
 		assert_eq!(short_words("aideck", 2, 7), ["Aideck"]);
 		assert_eq!(short_words("a", 2, 7), ["A"]);
-		assert_eq!(short_words("Thanks! Now fix the flaky tests", 1, 7), ["Fix"]);
+		assert_eq!(
+			short_words("Thanks! Now fix the flaky tests", 1, 7),
+			["Fix"]
+		);
 		assert_eq!(short_words("Partly. ok", 1, 7), ["Partly"]);
 		assert!(meaningful_words("thanks so much", 1, 7) == ["Much"]);
 		assert!(meaningful_words("ok thanks!", 1, 7).is_empty());
