@@ -14,6 +14,7 @@ history:
     user: Agent
     date: '2026-11-30T14:54:15.365Z'
     comment: Created ticket.
+    id: a-2026-11-30t14-54-15-365z
 ---
 > **TL;DR:** The fork rule "keep upstream mergeable" (fork code in new files, small `// fork:` edits to upstream files) is getting in the way of bigger changes like the Mission Control window and the editor rebuild. Rewrite it in CLAUDE.md to allow larger upstream edits where they're worth it.
 

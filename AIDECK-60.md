@@ -14,6 +14,7 @@ history:
     user: Agent
     date: '2026-11-30T14:54:17.562Z'
     comment: Created ticket.
+    id: a-2026-11-30t14-54-17-562z
 ---
 > **TL;DR:** Done 2026-11-30. Push-to-talk runs on the GPU (CUDA), offers Large v3 Turbo, has better accuracy and an instant start, with shared settings; plus the ProgramFiles(x86) build fix.
 

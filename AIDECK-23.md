@@ -14,6 +14,7 @@ history:
     user: Agent
     date: '2026-11-30T06:54:55.283Z'
     comment: Created ticket.
+    id: a-2026-11-30t06-54-55-283z
 ---
 > **TL;DR:** two agent sessions ran `dev.ps1 -Restart` a minute apart and killed each other's dev app. Add a guard so only one restart runs at a time.
 

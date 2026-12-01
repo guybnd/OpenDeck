@@ -14,6 +14,7 @@ history:
     user: Agent
     date: '2026-11-30T14:54:20.232Z'
     comment: Created ticket.
+    id: a-2026-11-30t14-54-20-232z
 ---
 > **TL;DR:** Done 2026-12-01. `scripts/fork/release.ps1` builds a 17 MB "AI Dock" NSIS installer (N3 + Claude plugins) and an optional 547 MB CUDA push-to-talk plugin file. Published as a pre-release on guybnd/OpenDeck.
 

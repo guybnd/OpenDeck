@@ -14,6 +14,7 @@ history:
     user: Agent
     date: '2026-12-01T11:03:47.866Z'
     comment: Created ticket.
+    id: a-2026-12-01t11-03-47-866z
 ---
 > **TL;DR:** In worktree -Test runs (shared --target-dir %LOCALAPPDATA%\aideck\t\app), the opendeck crate rebuilds in both clippy (~40 s) and test (~40-80 s) even with nothing changed. Likely build.rs rerunning (it has no rerun-if-changed in debug, and src-tauri\target is no longer the cargo target dir so its writes may count as package changes). Check with cargo clippy -v twice; fix by emitting precise rerun-if-changed lines.
 

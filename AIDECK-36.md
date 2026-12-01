@@ -14,7 +14,12 @@ history:
   - type: activity
     user: Agent
     date: '2026-11-30T10:00:45.302Z'
+    comment: Created ticket.
+  - type: activity
+    user: Agent
+    date: '2026-11-30T10:00:45.302Z'
     comment: Created as subtask of AIDECK-7.
+    id: a-2026-11-30t10-00-45-302z
 ---
 > **TL;DR:** A key that records speech with push-to-talk and sends the transcript to a Claude project routine as a field note.
 
