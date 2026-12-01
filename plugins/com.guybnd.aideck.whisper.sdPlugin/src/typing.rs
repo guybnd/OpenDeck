@@ -10,11 +10,14 @@ pub fn units(text: &str) -> Vec<u16> {
 #[path = "../../shared/paste.rs"]
 mod paste;
 
-/// fork: paste (instant) and fall back to typing key by key if the clipboard is unavailable.
-/// Typing ~1,000 chars into the Claude app took about a minute.
+/// fork: short text is typed; long text is pasted (instant), falling back to typing if the
+/// clipboard is unavailable. Typing ~600 chars into the Claude app took about a minute.
 #[cfg(windows)]
 pub fn type_text(text: &str, enter: bool) -> anyhow::Result<()> {
 	let flat = String::from_utf16_lossy(&units(text));
+	if !paste::should_paste(&flat) {
+		return type_keys(text, enter);
+	}
 	match paste::paste(&flat, enter) {
 		Ok(()) => Ok(()),
 		Err(error) => {

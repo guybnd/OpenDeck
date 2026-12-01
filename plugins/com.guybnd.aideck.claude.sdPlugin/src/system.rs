@@ -216,10 +216,10 @@ mod imp {
 	}
 
 	/// F6: put `text` into the focused window (the Claude composer), then Enter if `send`.
-	/// fork: pasted, not typed: typing ~1,000 chars into the Claude app took about a minute.
-	/// Falls back to typing if the clipboard is unavailable.
+	/// fork: long text is pasted, not typed: typing ~600 chars into the Claude app took about a
+	/// minute. Short text is typed (clipboard untouched); paste falls back to typing on error.
 	pub fn type_text(text: &str, send: bool) -> anyhow::Result<()> {
-		if text.trim().is_empty() {
+		if !super::paste::should_paste(text.trim()) {
 			return type_keys(text, send);
 		}
 		match super::paste::paste(text.trim_end_matches(['\r', '\n']), send) {

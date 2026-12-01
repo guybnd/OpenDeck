@@ -1,4 +1,4 @@
-//! fork: put text into the focused window by pasting it (clipboard + Ctrl+V) instead of typing
+//! fork: put long text into the focused window by pasting it (clipboard + Ctrl+V) instead of typing
 //! it one key at a time. Typing a long dictation into an Electron app (the Claude desktop
 //! composer) made it re-render per character: ~1,000 chars took close to a minute. A paste is
 //! one input event, so it lands at once.
@@ -12,6 +12,15 @@
 //! Win32_UI_Input_KeyboardAndMouse.
 
 use std::time::Duration;
+
+/// Text up to this many UTF-16 units is typed key by key (clipboard untouched); longer text is
+/// pasted. The Claude app keeps up with ~150 typed chars but crawled for a minute on ~600.
+pub const PASTE_OVER: usize = 200;
+
+/// Paste rather than type `text`?
+pub fn should_paste(text: &str) -> bool {
+	text.encode_utf16().count() > PASTE_OVER
+}
 
 /// Gap between Ctrl+V and Enter, so the paste has landed before the send.
 pub const SETTLE: Duration = Duration::from_millis(150);
@@ -197,6 +206,12 @@ pub fn paste(_text: &str, _enter: bool) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn only_long_text_is_pasted() {
+		assert!(!should_paste(&"a".repeat(PASTE_OVER)));
+		assert!(should_paste(&"a".repeat(PASTE_OVER + 1)));
+	}
 
 	#[test]
 	fn clipboard_text_uses_crlf_and_ends_in_nul() {
