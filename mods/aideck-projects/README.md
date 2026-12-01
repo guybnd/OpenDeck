@@ -20,6 +20,7 @@ claude --plugin-dir E:\Git\aideck\mods\aideck-projects
 | `D\lock.json` | mod | `{session, at, nonce}`: the one session that polls. Refreshed every 10 s, taken over after 30 s, released (`session: ""`) at session end. |
 | `D\state.json` | mod | The feed, written atomically (temp file + rename) on change and at least every 30 s. |
 | `D\actions\<any>.json` | deck | A request: `{"v":1,"id":"<[A-Za-z0-9_-]{1,64}>","kind":"choose","project":"chan_…","decision":"cmsg_…","option":0}` |
+| `D\actions\<any>.json` | deck | Or resolve a thread (deck project view): `{"v":1,"id":"…","kind":"resolve","project":"chan_…","thread":"cmsg_… (root)"}` → `PATCH /v1/code/channels/{chan}/threads/{root}` with `{"resolved":true}`, the app's own Resolve (sent with the app's `anthropic-beta: ccr-byoc-2025-07-29` and `anthropic-client-feature: ccr`). |
 | `D\results\<id>.json` | mod | `{"id","ok","status","error","at"}`. The action file is removed. |
 
 ### state.json (v 2)

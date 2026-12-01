@@ -14,6 +14,8 @@ pub enum Shortcut {
 	Model,
 	/// Ctrl+Shift+E: effort menu.
 	Effort,
+	/// fork: F6: put the cursor in the prompt box (the app's `focus_composer` shortcut).
+	FocusPrompt,
 }
 
 impl Shortcut {
@@ -26,6 +28,7 @@ impl Shortcut {
 			Shortcut::Mode => (true, true, b'M' as u16),
 			Shortcut::Model => (true, true, b'I' as u16),
 			Shortcut::Effort => (true, true, b'E' as u16),
+			Shortcut::FocusPrompt => (false, false, 0x75),
 		}
 	}
 }
@@ -347,6 +350,52 @@ mod imp {
 		}
 	}
 
+	/// fork: put the cursor in the Claude app's prompt box (the session it shows).
+	/// Is the keyboard focus in a prompt box (the app's ProseMirror editor)?
+	fn prompt_focused() -> Option<bool> {
+		use windows::Win32::UI::Accessibility::{
+			CUIAutomation, IUIAutomation, UIA_EditControlTypeId,
+		};
+		unsafe {
+			let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+			let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).ok()?;
+			let el = uia.GetFocusedElement().ok()?;
+			let edit = el.CurrentControlType().ok()? == UIA_EditControlTypeId;
+			let class = el.CurrentClassName().ok()?.to_string();
+			Some(edit && class.contains("ProseMirror"))
+		}
+	}
+
+	/// fork: cursor in the prompt box of the session the app shows. Opening a session link
+	/// usually focuses it already (the app refocuses its composer on a session change). If not,
+	/// F6 (the app's `focus_composer`) cycles the app's regions: press until the prompt has it.
+	/// Checked with UI Automation, since a blind F6 moves focus off a prompt that had it.
+	pub fn focus_prompt() -> anyhow::Result<()> {
+		if !claude_focused() {
+			focus_claude()?;
+			std::thread::sleep(std::time::Duration::from_millis(150));
+		}
+		// Give the link a moment to land: the app focuses the prompt itself on a session change.
+		for _ in 0..8 {
+			if prompt_focused() != Some(false) {
+				break;
+			}
+			std::thread::sleep(std::time::Duration::from_millis(150));
+		}
+		for _ in 0..5 {
+			match prompt_focused() {
+				Some(true) => return Ok(()),
+				// Can't tell: one F6 is the documented way in.
+				None => return send_shortcut(super::Shortcut::FocusPrompt),
+				Some(false) => {
+					send_shortcut(super::Shortcut::FocusPrompt)?;
+					std::thread::sleep(std::time::Duration::from_millis(150));
+				}
+			}
+		}
+		anyhow::bail!("prompt box didn't take the focus")
+	}
+
 	/// The Claude desktop app is the window in front (you're already looking at it).
 	pub fn claude_focused() -> bool {
 		unsafe {
@@ -402,6 +451,9 @@ mod imp {
 		anyhow::bail!("mute is only implemented on Windows")
 	}
 	pub fn play(_: crate::sound::Play) {}
+	pub fn focus_prompt() -> anyhow::Result<()> {
+		Ok(())
+	}
 	pub fn claude_focused() -> bool {
 		false
 	}
@@ -411,6 +463,22 @@ mod imp {
 }
 
 pub use imp::*;
+
+/// fork: open a folder in the file manager (project view's Open folder key).
+pub fn open_folder(path: &str) -> bool {
+	if path.is_empty() || !std::path::Path::new(path).is_dir() {
+		return false;
+	}
+	let program = if cfg!(windows) {
+		"explorer"
+	} else {
+		"xdg-open"
+	};
+	std::process::Command::new(program)
+		.arg(path)
+		.spawn()
+		.is_ok()
+}
 
 #[cfg(test)]
 mod tests {

@@ -8,6 +8,7 @@ mod feed;
 mod followup;
 mod home;
 mod hooks;
+mod icons; // fork: project icons (stable glyph + colour per project)
 mod logusage;
 mod mcp;
 mod menu;
@@ -21,6 +22,7 @@ mod questions;
 mod relay; // fork: real thread states from the deck relay file
 mod render;
 mod render_home;
+mod resolved; // fork: sessions resolved from the project view
 mod restore;
 mod server;
 mod sessions;
@@ -111,6 +113,10 @@ static NAV_BOTTOM: Mutex<Option<Vec<nav::Cell>>> = Mutex::new(None);
 /// fork: where you are in the folder drill-down.
 static NAV: LazyLock<Mutex<nav::Nav>> = LazyLock::new(Default::default);
 static HOME_ACTS: Mutex<Option<[home::Act; 3]>> = Mutex::new(None);
+/// fork: project view: the bottom row's acts and the item they act on, as last drawn.
+static PROJECT_ROW: Mutex<Option<ProjectRow>> = Mutex::new(None);
+/// fork: left knob turned: the projects row shows on top until then.
+static PEEK_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Home keys are on screen (enables takeovers, breathing).
 static HOME_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Breathing phase for "needs you" (true = dim).
@@ -1647,11 +1653,17 @@ fn pick(id: Option<String>) {
 /// The home page's selected session (your recent pick, else the most urgent).
 fn home_selected(sessions: &[sessions::Session]) -> Option<sessions::Session> {
 	// fork: inside a session (drill-down) that session is the selection, however long ago.
+	// In the project view the framed session is.
 	let inside = {
 		let nav = NAV.lock().unwrap();
-		(nav.level == nav::Level::Session)
-			.then(|| nav.session.clone())
-			.flatten()
+		match nav.level {
+			nav::Level::Session => nav.session.clone(),
+			nav::Level::Project => match &nav.framed {
+				Some(nav::Item::Session(id)) => Some(id.clone()),
+				_ => None,
+			},
+			nav::Level::Projects => None,
+		}
 	};
 	if let Some(s) = inside.and_then(|id| sessions.iter().find(|s| s.id == id)) {
 		return Some(s.clone());
@@ -1868,9 +1880,16 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 		nav.resolve(&groups);
 		nav.clone()
 	};
-	if nav.level == nav::Level::Session {
-		pick(nav.session.clone());
+	match nav.level {
+		nav::Level::Session => pick(nav.session.clone()),
+		nav::Level::Project => {
+			if let Some(nav::Item::Session(id)) = nav.framed_item(&groups) {
+				pick(Some(id));
+			}
+		}
+		nav::Level::Projects => {}
 	}
+	let peek = nav::peeking(*PEEK_UNTIL.lock().unwrap(), Instant::now());
 	let selected = home_selected(sessions);
 	let hooks = HOOKS_INSTALLED.load(Ordering::Relaxed);
 	let mut slot_map = HashMap::new();
@@ -1886,7 +1905,11 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 			}
 			continue;
 		}
-		for (i, (instance, cell)) in keys.iter().zip(nav.top(&groups, keys.len())).enumerate() {
+		for (i, (instance, cell)) in keys
+			.iter()
+			.zip(nav.top(&groups, keys.len(), peek))
+			.enumerate()
+		{
 			let image = match &cell {
 				nav::Cell::Empty => render_home::empty_tile(hooks || i > 0),
 				_ => nav_image(&cell, &groups, sessions, dim),
@@ -1904,6 +1927,14 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 	let bottom = (takeover == home::Takeover::None)
 		.then(|| nav.bottom(&groups))
 		.flatten();
+	// fork: project view: Chat / contextual / Resolve for the framed item.
+	let project_row = (takeover == home::Takeover::None && nav.level == nav::Level::Project)
+		.then(|| project_row(&nav, &groups, sessions))
+		.flatten();
+	let acts = match &project_row {
+		Some(row) => row.acts.clone(),
+		None => acts,
+	};
 	let hud = current_hud().filter(|_| home::hud_allowed(&takeover));
 	let hud_images = hud.as_ref().map(|h| render_home::hud(h, 3));
 	for (k, uuid) in [HOME_ACT_1, HOME_ACT_2, HOME_ACT_3].into_iter().enumerate() {
@@ -1913,7 +1944,16 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 				nav::Cell::Empty => render_home::action_key(&home::Act::Blank),
 				cell => nav_image(cell, &groups, sessions, dim),
 			},
-			(None, None) => render_home::action_key(&acts[k]),
+			(None, None) => match (&project_row, &acts[k]) {
+				(
+					Some(ProjectRow {
+						ping: Some((_, image)),
+						..
+					}),
+					home::Act::Ping,
+				) => image.clone(),
+				_ => render_home::action_key(&acts[k]),
+			},
 		};
 		for instance in visible_instances(uuid).await {
 			put(&instance, image.clone(), sent).await;
@@ -1921,6 +1961,75 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 	}
 	*HOME_ACTS.lock().unwrap() = Some(acts);
 	*NAV_BOTTOM.lock().unwrap() = bottom;
+	*PROJECT_ROW.lock().unwrap() = project_row;
+}
+
+/// fork: the project view's bottom row and what it acts on.
+#[derive(Clone, Debug)]
+struct ProjectRow {
+	item: nav::Item,
+	cloud: bool,
+	/// Repo folder (local) or `chan_…` (cloud).
+	open: String,
+	acts: [home::Act; 3],
+	/// The latest thing waiting in another project, shown instead of Chat: (item, its key image).
+	ping: Option<(nav::Item, String)>,
+}
+
+fn project_row(
+	nav: &nav::Nav,
+	groups: &[nav::Group],
+	sessions: &[sessions::Session],
+) -> Option<ProjectRow> {
+	let group = nav.group_of(groups)?;
+	let item = nav.framed_item(groups)?;
+	let ctx = match &item {
+		nav::Item::Session(id) => nav::contextual(
+			permissions::pending_for(id).is_some(),
+			questions::pending_for(id),
+			sessions
+				.iter()
+				.any(|s| &s.id == id && s.state == sessions::State::Working),
+			false,
+		),
+		nav::Item::Thread(key) => {
+			let (decision, working) = thread_keys::context(key);
+			nav::contextual(false, decision, working, true)
+		}
+	};
+	let middle = match ctx {
+		nav::Ctx::Allow => home::Act::Allow,
+		nav::Ctx::Answer => home::Act::Reply,
+		nav::Ctx::Stop => home::Act::Stop,
+		nav::Ctx::Open => home::Act::Open,
+	};
+	let waiting = waiting_items(groups, sessions);
+	let ping = nav::ping(&waiting, Some(&group.id)).map(|w| {
+		let words = match &w.item {
+			nav::Item::Session(id) => sessions
+				.iter()
+				.find(|s| &s.id == id)
+				.map(render_home::description)
+				.unwrap_or_default(),
+			nav::Item::Thread(key) => thread_keys::title(key),
+		};
+		let icon = item_icon(groups, &w.item).unwrap_or_else(|| icons::auto(&w.group));
+		(w.item.clone(), render_home::ping_key(&icon, &words))
+	});
+	let chat = if ping.is_some() {
+		home::Act::Ping
+	} else if group.cloud || group.open.is_empty() {
+		home::Act::Chat
+	} else {
+		home::Act::Folder
+	};
+	Some(ProjectRow {
+		item,
+		cloud: group.cloud,
+		open: group.open.clone(),
+		acts: [chat, middle, home::Act::Resolve],
+		ping,
+	})
 }
 
 /// fork: image for a drill-down cell (project, session or project thread).
@@ -1933,7 +2042,9 @@ fn nav_image(
 	match cell {
 		nav::Cell::Group { index, framed } => {
 			let g = &groups[*index];
-			let image = render_home::group_tile(&g.name, g.needs, g.working, g.cloud, *framed);
+			let icon = icons::for_project(&g.id, &g.name);
+			let image =
+				render_home::group_tile(&g.name, g.needs, g.working, g.cloud, *framed, &icon);
 			// Notification flash / badge of anything inside shows on the project.
 			let now = Instant::now();
 			let mark = g.items.iter().find_map(|item| {
@@ -1952,7 +2063,7 @@ fn nav_image(
 			framed,
 		} => match sessions.iter().find(|s| &s.id == id) {
 			Some(s) => notify::decorate_for(
-				render_home::session_tile_with(
+				render_home::session_tile_marked(
 					s,
 					permissions::pending_for(&s.id)
 						.or_else(|| questions::pending_for(&s.id).then(|| "answer".to_owned()))
@@ -1960,6 +2071,7 @@ fn nav_image(
 					*framed,
 					dim,
 					followup::queued_for(&s.id).as_deref(),
+					item_icon(groups, &nav::Item::Session(s.id.clone())).as_ref(),
 				),
 				&notify::Target::Session(s.id.clone()),
 			),
@@ -1967,10 +2079,51 @@ fn nav_image(
 		},
 		nav::Cell::Item {
 			item: nav::Item::Thread(key),
-			..
-		} => thread_keys::nav_tile(key),
+			framed,
+		} => match item_icon(groups, &nav::Item::Thread(key.clone())) {
+			Some(icon) => thread_keys::nav_tile_marked(key, *framed, &icon),
+			None => thread_keys::nav_tile(key),
+		},
 		nav::Cell::Empty => render_home::empty_tile(true),
 	}
+}
+
+/// fork: the icon of the project an item is in.
+fn item_icon(groups: &[nav::Group], item: &nav::Item) -> Option<icons::Icon> {
+	groups
+		.iter()
+		.find(|g| g.items.contains(item))
+		.map(|g| icons::for_project(&g.id, &g.name))
+}
+
+/// fork: everything waiting for you, for the project view's ping key.
+fn waiting_items(groups: &[nav::Group], sessions: &[sessions::Session]) -> Vec<nav::Waiting> {
+	let now = Instant::now();
+	let now_ms = usage::now_ms();
+	let threads = thread_keys::infos();
+	let mut out = Vec::new();
+	for g in groups {
+		for item in &g.items {
+			let age = match item {
+				nav::Item::Session(id) => sessions
+					.iter()
+					.find(|s| &s.id == id && s.state == sessions::State::Waiting)
+					.map(|s| now.saturating_duration_since(s.since)),
+				nav::Item::Thread(key) => threads
+					.iter()
+					.find(|t| &t.key == key && t.needs)
+					.map(|t| Duration::from_millis(now_ms.saturating_sub(t.at_ms))),
+			};
+			if let Some(age) = age {
+				out.push(nav::Waiting {
+					group: g.id.clone(),
+					item: item.clone(),
+					age,
+				});
+			}
+		}
+	}
+	out
 }
 
 /// fork: follow a new pick into its session's level when you're inside one.
@@ -2089,6 +2242,125 @@ async fn in_selected(instance: &Instance, shortcut: system::Shortcut) {
 	}
 }
 
+/// fork: go into a session: the deck shows its level, the app opens it with the cursor in the
+/// prompt box (so push-to-talk or typing goes straight in).
+async fn go_into(instance: &Instance, id: String) {
+	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	NAV.lock().unwrap().enter(&nav_groups(&sessions), &id);
+	pick(Some(id.clone()));
+	let seen = STORE.lock().unwrap().acknowledge(&id);
+	redraw().await;
+	open_session_focused(instance, id).await;
+	if seen {
+		spawn_redraw();
+	}
+}
+
+/// Open a session in the app and put the cursor in its prompt box.
+async fn open_session_focused(instance: &Instance, id: String) {
+	if !open_session_id(id).await {
+		focus_claude(instance).await;
+		return;
+	}
+	tokio::time::sleep(COMPOSER_DELAY).await;
+	if let Err(error) = tokio::task::spawn_blocking(system::focus_prompt)
+		.await
+		.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+	{
+		log::warn!("focus prompt: {error:#}");
+	}
+}
+
+/// fork: a press on the project view's bottom row.
+async fn run_project_act(instance: &Instance, act: home::Act, row: ProjectRow) {
+	use home::Act;
+	touched();
+	let ok = |b: bool| async move {
+		if b {
+			let _ = instance.show_ok().await;
+		} else {
+			let _ = instance.show_alert().await;
+		}
+	};
+	match (act, row.item) {
+		(Act::Chat, _) if row.cloud && !row.open.is_empty() => {
+			let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+			if let Err(error) = open_url(threads::project_url(&row.open)).await {
+				log::warn!("open_url failed: {error}");
+				let _ = instance.show_alert().await;
+			}
+		}
+		(Act::Chat, _) => focus_claude(instance).await,
+		// Jump to the latest ping: its project's view, it framed and open, cursor in the prompt.
+		(Act::Ping, _) => match row.ping.map(|(item, _)| item) {
+			Some(nav::Item::Session(id)) => {
+				let sessions = STORE.lock().unwrap().sessions().to_vec();
+				NAV.lock()
+					.unwrap()
+					.frame(&nav_groups(&sessions), &nav::Item::Session(id.clone()));
+				pick(Some(id.clone()));
+				redraw().await;
+				open_session_focused(instance, id).await;
+			}
+			Some(nav::Item::Thread(key)) => {
+				let sessions = STORE.lock().unwrap().sessions().to_vec();
+				NAV.lock()
+					.unwrap()
+					.frame(&nav_groups(&sessions), &nav::Item::Thread(key.clone()));
+				redraw().await;
+				thread_keys::open_key(instance, &key).await;
+			}
+			None => {}
+		},
+		(Act::Folder, _) => ok(system::open_folder(&row.open)).await,
+		(Act::Allow, nav::Item::Session(id)) => {
+			ok(permissions::decide_oldest_for(
+				Some(&id),
+				permissions::Decision::Allow,
+			))
+			.await
+		}
+		// A question shows on the deck once you're inside its session.
+		(Act::Reply, nav::Item::Session(id)) => {
+			let sessions = STORE.lock().unwrap().sessions().to_vec();
+			NAV.lock().unwrap().enter(&nav_groups(&sessions), &id);
+			redraw().await;
+		}
+		(Act::Stop, nav::Item::Session(id)) => {
+			pick(Some(id));
+			in_selected(instance, system::Shortcut::Stop).await;
+		}
+		(Act::Open, nav::Item::Session(id)) => {
+			let seen = STORE.lock().unwrap().acknowledge(&id);
+			open_session_focused(instance, id).await;
+			if seen {
+				spawn_redraw();
+			}
+		}
+		(Act::Reply | Act::Open, nav::Item::Thread(key)) => {
+			thread_keys::open_key(instance, &key).await
+		}
+		(Act::Resolve, nav::Item::Session(id)) => {
+			let resolved = {
+				let mut store = STORE.lock().unwrap();
+				store.resolve(&id);
+				store.resolved()
+			};
+			permissions::release_session(&id);
+			questions::release_session(&id);
+			notify::clear(&notify::Target::Session(id.clone()));
+			tokio::task::spawn_blocking(move || resolved::save(&resolved));
+			let _ = instance.show_ok().await;
+			redraw().await;
+		}
+		(Act::Resolve, nav::Item::Thread(key)) => {
+			ok(thread_keys::resolve(&key)).await;
+			redraw().await;
+		}
+		_ => {}
+	}
+}
+
 async fn run_act(instance: &Instance, act: home::Act) {
 	use home::Act;
 	touched();
@@ -2189,7 +2461,8 @@ async fn run_act(instance: &Instance, act: home::Act) {
 			away::end();
 			redraw().await;
 		}
-		Act::Blank => {}
+		// fork: project view keys run through run_project_act.
+		Act::Chat | Act::Folder | Act::Reply | Act::Resolve | Act::Ping | Act::Blank => {}
 	}
 }
 
@@ -2247,21 +2520,29 @@ impl Action for HomeSlotAction {
 					nav::Cell::Group { index, .. } => {
 						NAV.lock().unwrap().pick_group(&groups, index)
 					}
+					// Inside a session, its own key goes back to the project view.
 					nav::Cell::Item {
 						item: nav::Item::Session(_),
 						framed: true,
-					} => NAV.lock().unwrap().back(),
+					} if NAV.lock().unwrap().level == nav::Level::Session => NAV.lock().unwrap().back(),
+					// Any other session: go into it, in the app too (cursor in the prompt box).
 					nav::Cell::Item {
 						item: nav::Item::Session(id),
-						framed: false,
+						..
 					} => {
-						NAV.lock().unwrap().enter(&groups, &id);
-						pick(Some(id));
+						go_into(instance, id).await;
+						return Ok(());
 					}
 					nav::Cell::Item {
 						item: nav::Item::Thread(key),
 						..
-					} => thread_keys::open_key(instance, &key).await,
+					} => {
+						NAV.lock()
+							.unwrap()
+							.frame(&groups, &nav::Item::Thread(key.clone()));
+						redraw().await;
+						thread_keys::open_key(instance, &key).await;
+					}
 					nav::Cell::Empty => {
 						if !HOOKS_INSTALLED.load(Ordering::Relaxed) {
 							let _ = instance.show_alert().await;
@@ -2348,18 +2629,20 @@ impl<const K: u8> Action for HomeActAction<K> {
 				nav::Cell::Item {
 					item: nav::Item::Session(id),
 					..
-				} => {
-					let sessions = STORE.lock().unwrap().sessions().to_vec();
-					NAV.lock().unwrap().enter(&nav_groups(&sessions), &id);
-					pick(Some(id));
-					redraw().await;
-				}
+				} => go_into(instance, id).await,
 				nav::Cell::Item {
 					item: nav::Item::Thread(key),
 					..
 				} => thread_keys::open_key(instance, &key).await,
 				_ => {}
 			}
+			return Ok(());
+		}
+		// fork: project view: Chat / contextual / Resolve act on the framed item.
+		let row = PROJECT_ROW.lock().unwrap().clone();
+		if let Some(row) = row {
+			let act = row.acts[K as usize].clone();
+			run_project_act(instance, act, row).await;
 			return Ok(());
 		}
 		let act = HOME_ACTS
@@ -2470,12 +2753,24 @@ impl Action for SteerAction {
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		let groups = nav_groups(&sessions);
 		NAV.lock().unwrap().turn_groups(&groups, ticks as i64);
+		// fork: the projects row shows a moment (framed, with badges), then the project view.
+		let until = Instant::now() + nav::PEEK;
+		*PEEK_UNTIL.lock().unwrap() = Some(until);
+		if let Some(rt) = RUNTIME.get() {
+			rt.spawn(async move {
+				tokio::time::sleep(nav::PEEK + Duration::from_millis(30)).await;
+				if *PEEK_UNTIL.lock().unwrap() == Some(until) {
+					redraw().await;
+				}
+			});
+		}
 		redraw().await;
 		Ok(())
 	}
 
 	async fn dial_down(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		touched();
+		*PEEK_UNTIL.lock().unwrap() = None;
 		NAV.lock().unwrap().back();
 		redraw().await;
 		Ok(())
@@ -2529,6 +2824,24 @@ impl Action for LaunchItemAction {
 			log::warn!("open_url failed: {error}");
 		}
 		let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+		Ok(())
+	}
+}
+
+/// fork: global events: the plugin's global settings carry project icon overrides.
+struct GlobalHandler;
+#[async_trait]
+impl global_events::GlobalEventHandler for GlobalHandler {
+	async fn plugin_ready(&self) -> OpenActionResult<()> {
+		get_global_settings().await
+	}
+
+	async fn did_receive_global_settings(
+		&self,
+		event: global_events::DidReceiveGlobalSettingsEvent,
+	) -> OpenActionResult<()> {
+		icons::set_overrides(&event.payload.settings);
+		spawn_redraw();
 		Ok(())
 	}
 }
@@ -2693,6 +3006,16 @@ fn cli(args: &[String]) -> Option<i32> {
 		eprintln!("read in {} ms", started.elapsed().as_millis());
 		return Some(0);
 	}
+	// fork: put the cursor in the Claude app's prompt box (what a session key press does).
+	if command == "focus-prompt" {
+		return Some(match system::focus_prompt() {
+			Ok(()) => 0,
+			Err(error) => {
+				eprintln!("{error:#}");
+				1
+			}
+		});
+	}
 	if !matches!(
 		command,
 		"install-hooks" | "uninstall-hooks" | "hooks-status" | "install-mcp" | "uninstall-mcp"
@@ -2790,6 +3113,8 @@ async fn main() -> OpenActionResult<()> {
 		log::warn!("updating hooks failed: {error:#}");
 	}
 	refresh_hooks_installed();
+	// fork: sessions resolved from the deck stay off it (until prompted again).
+	STORE.lock().unwrap().set_resolved(resolved::load());
 	// Sessions that were live before this start: back on the board from their transcripts.
 	std::thread::spawn(|| {
 		let restored = restore::scan();
@@ -2878,6 +3203,8 @@ async fn main() -> OpenActionResult<()> {
 		}
 	});
 
+	// fork: project icon overrides live in the plugin's global settings.
+	global_events::set_global_event_handler(&GlobalHandler);
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
 	let _ = deck::ON_CHANGE.set(spawn_redraw);
 	let _ = notify::ON_CHANGE.set(notify_changed);

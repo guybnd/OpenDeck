@@ -175,12 +175,25 @@ fn phrase_text(lines: &[String], first: i32, avail: i32, fill: &str) -> String {
 /// colour and a small icon in the top-right corner. `pending`: a permission or question waits
 /// on it ("answer" = question). `queued`: a follow-up waits for it. `dim`: the "breathing" low
 /// phase for needs-you. `selected`: a white frame outside the state outline.
+#[cfg(test)]
 pub fn session_tile_with(
 	session: &Session,
 	pending: Option<&str>,
 	selected: bool,
 	dim: bool,
 	queued: Option<&str>,
+) -> String {
+	session_tile_marked(session, pending, selected, dim, queued, None)
+}
+
+/// fork: [`session_tile_with`] plus its project's icon in the top-left corner (`icon`).
+pub fn session_tile_marked(
+	session: &Session,
+	pending: Option<&str>,
+	selected: bool,
+	dim: bool,
+	queued: Option<&str>,
+	icon: Option<&crate::icons::Icon>,
 ) -> String {
 	let words = match pending {
 		Some("answer") => "Answer its question".to_owned(),
@@ -193,7 +206,10 @@ pub fn session_tile_with(
 	} else {
 		1.0
 	};
-	let body = status_phrase(&words, session.state, opacity, selected);
+	let mut body = status_phrase(&words, session.state, opacity, selected);
+	if let Some(icon) = icon {
+		body.push_str(&corner_mark(icon, selected));
+	}
 	face_with(&body, selected, 6)
 }
 
@@ -220,7 +236,14 @@ fn status_phrase(words: &str, state: State, opacity: f32, selected: bool) -> Str
 
 /// fork: drill-down project key. Name on top, a folder (or cloud for a Claude project) under it,
 /// amber with a count badge when something inside needs you, blue when something is working.
-pub fn group_tile(name: &str, needs: usize, working: bool, cloud: bool, framed: bool) -> String {
+pub fn group_tile(
+	name: &str,
+	needs: usize,
+	working: bool,
+	cloud: bool,
+	framed: bool,
+	icon: &crate::icons::Icon,
+) -> String {
 	// A short name reads best whole ("AI Dock", "aideck"); else its first real word.
 	let word = if name.chars().count() <= 8 {
 		name.to_owned()
@@ -242,15 +265,16 @@ pub fn group_tile(name: &str, needs: usize, working: bool, cloud: bool, framed: 
 		MUTED
 	};
 	let mut body = text(72, 56, size, 800, FG, "middle", &word);
-	body.push_str(&if cloud {
-		format!(
-			r#"<path d="M 50 122 a 13 13 0 0 1 0 -26 a 19 19 0 0 1 36 -5 a 14 14 0 0 1 6 31 z" fill="none" stroke="{colour}" stroke-width="7" stroke-linejoin="round"/>"#
-		)
-	} else {
-		format!(
-			r#"<path d="M 44 84 h 20 l 7 8 h 29 v 32 h -56 z" fill="none" stroke="{colour}" stroke-width="7" stroke-linejoin="round"/>"#
-		)
-	});
+	// fork: the project's own icon (icons.rs); state shows as a bar under it.
+	body.push_str(&crate::icons::svg(icon, 72.0, 100.0, 40.0));
+	if colour != MUTED {
+		body.push_str(&format!(
+			r#"<rect x="50" y="126" width="44" height="6" rx="3" fill="{colour}"/>"#
+		));
+	}
+	if cloud {
+		body.push_str(&cloud_mark());
+	}
 	if needs > 0 {
 		let n = if needs > 9 {
 			"9+".to_owned()
@@ -280,10 +304,49 @@ pub fn thread_tile(title: &str, state: State) -> String {
 		.unwrap_or_else(|| "Claude thread".to_owned());
 	let mut body = status_phrase(&words, state, 1.0, false);
 	// A small cloud top-left marks it as a cloud thread.
-	body.push_str(&format!(
-		r#"<path d="M 22 38 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}"/>"#
-	));
+	body.push_str(&cloud_mark());
 	face_with(&body, false, 6)
+}
+
+/// fork: a thread key with its project's icon in the top-left corner instead of the cloud.
+pub fn thread_tile_marked(
+	title: &str,
+	state: State,
+	framed: bool,
+	icon: &crate::icons::Icon,
+) -> String {
+	let words = Some(phrase(title, 5))
+		.filter(|p| !p.is_empty())
+		.unwrap_or_else(|| "Claude thread".to_owned());
+	let mut body = status_phrase(&words, state, 1.0, framed);
+	body.push_str(&corner_mark(icon, framed));
+	face_with(&body, framed, 6)
+}
+
+/// Small cloud, top-left: a Claude (cloud) project or thread.
+fn cloud_mark() -> String {
+	format!(
+		r#"<path d="M 22 38 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}"/>"#
+	)
+}
+
+/// fork: a project's icon as a small mark in a key's top-left corner (the state icon is top-right).
+fn corner_mark(icon: &crate::icons::Icon, framed: bool) -> String {
+	let at = if framed { 32.0 } else { 27.0 };
+	crate::icons::svg(icon, at, at + 1.0, 22.0)
+}
+
+/// fork: the project view's ping key: the latest session waiting in another project. Its
+/// project's icon, its words, and a "!" badge.
+pub fn ping_key(icon: &crate::icons::Icon, words: &str) -> String {
+	let mut body = crate::icons::svg(icon, 72.0, 40.0, 44.0);
+	body.push_str(&format!(
+		r#"<circle cx="114" cy="30" r="20" fill="{WAIT}" stroke="{BG}" stroke-width="4"/>"#
+	));
+	body.push_str(&text(114, 41, 32, 900, BG, "middle", "!"));
+	let lines: Vec<String> = phrase_lines(words).into_iter().take(2).collect();
+	body.push_str(&phrase_text(&lines, 90, 124, FG));
+	face(&body, Some((WAIT, 0.9)), false)
 }
 
 /// Empty home tile.
@@ -353,6 +416,24 @@ fn act_glyph(act: &Act, colour: &str) -> String {
 		}
 		Act::TourGo(_) => format!(r#"<path d="M 56 36 L 94 56 L 56 76 Z" fill="{colour}"/>"#),
 		Act::TourEnd => stroke("M 54 38 L 90 74 M 90 38 L 54 74", colour, 10),
+		// fork: project view keys.
+		Act::Chat => stroke(
+			"M 42 34 L 102 34 L 102 72 L 66 72 L 50 86 L 52 72 L 42 72 Z",
+			colour,
+			7,
+		),
+		Act::Folder => stroke(
+			"M 40 40 L 62 40 L 70 48 L 104 48 L 104 80 L 40 80 Z",
+			colour,
+			7,
+		),
+		Act::Reply => text(72, 78, 60, 700, colour, "middle", "?"),
+		Act::Resolve => {
+			format!(
+				r#"<circle cx="72" cy="56" r="26" fill="none" stroke="{colour}" stroke-width="7"/>"#
+			) + &stroke("M 58 57 L 69 68 L 88 46", colour, 8)
+		}
+		Act::Ping => text(72, 78, 60, 900, colour, "middle", "!"),
 		Act::Blank => String::new(),
 	}
 }
@@ -381,6 +462,11 @@ fn act_style(act: &Act) -> (&'static str, String) {
 		Act::Unqueue => (ERR, "Drop follow-up".into()),
 		Act::TourGo(label) => (DONE, label.clone()),
 		Act::TourEnd => (IDLE, "Later".into()),
+		Act::Chat => (VIOLET, "Project chat".into()),
+		Act::Folder => (IDLE, "Open folder".into()),
+		Act::Reply => (WAIT, "Answer question".into()),
+		Act::Resolve => (DONE, "Resolve".into()),
+		Act::Ping => (WAIT, "Needs you".into()),
 		Act::Blank => (BG, String::new()),
 	}
 }

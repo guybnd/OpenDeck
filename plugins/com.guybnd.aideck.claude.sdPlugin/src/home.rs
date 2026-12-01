@@ -218,6 +218,16 @@ pub enum Act {
 	TourGo(String),
 	/// End the walk-through.
 	TourEnd,
+	/// fork: project view. Open the project's chat (cloud) ...
+	Chat,
+	/// ... or its folder (local).
+	Folder,
+	/// Answer the framed item's question / decision on the deck.
+	Reply,
+	/// Done with the framed item: off the deck (and resolved in the app, for threads).
+	Resolve,
+	/// The latest thing waiting in another project (drawn as that project's ping key).
+	Ping,
 	/// Nothing on this key.
 	Blank,
 }
