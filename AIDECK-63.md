@@ -36,6 +36,7 @@ needsAction: null
 subtasks:
   - AIDECK-66
   - AIDECK-67
+  - AIDECK-68
 ---
 > **TL;DR:** App-wide look: Obsidian + Instrument design system (theme.css, Inter/JetBrains Mono, Mission Control, tray, popup, deck editor, settings, plugins). Merged in PR #39.
 
