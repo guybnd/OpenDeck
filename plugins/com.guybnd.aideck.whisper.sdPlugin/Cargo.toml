@@ -1,6 +1,6 @@
 [package]
 name = "aideck-whisper"
-version = "0.6.6"
+version = "0.6.7"
 authors = ["guybnd"]
 license = "GPL-3.0-or-later"
 edition = "2024"
@@ -24,4 +24,4 @@ sha1 = "=0.10.6"
 cuda = ["whisper-rs/cuda"]
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading"] }
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading"] }
