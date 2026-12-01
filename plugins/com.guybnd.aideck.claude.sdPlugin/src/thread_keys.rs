@@ -26,6 +26,11 @@ static SHOWN: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::
 /// The last read failed (logged once until it works again).
 static FAILING: AtomicBool = AtomicBool::new(false);
 static RELAY: LazyLock<Mutex<relay::Watch>> = LazyLock::new(Default::default);
+/// Open decision cards by thread id, from the projects mod's feed.
+static DECISIONS: LazyLock<Mutex<HashMap<String, crate::projects::Decision>>> =
+	LazyLock::new(Default::default);
+/// Modified time of the projects feed last merged (0 = never read since start).
+static PROJECTS_MS: AtomicU64 = AtomicU64::new(0);
 /// Modified time (epoch ms) of the relay file last read; 0 = no relay.
 static RELAY_FILE_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -46,20 +51,62 @@ fn poll_once(initial: bool) -> Vec<Thread> {
 			Vec::new()
 		}
 	};
-	let snapshot = {
-		let mut watch = RELAY.lock().unwrap();
-		let first = watch.seen_ms == 0;
-		let snap = watch.poll();
-		RELAY_FILE_MS.store(watch.seen_ms, Ordering::Relaxed);
-		snap.map(|s| (s, first))
-	};
 	let now = crate::usage::now_ms();
+	// The projects mod's live feed wins while it's fresh; else the cloud relay file.
+	let live = crate::projects::read()
+		.filter(|(_, ms)| now.saturating_sub(*ms) < crate::projects::FRESH_MS);
+	let mut snapshots: Vec<(relay::Snapshot, bool)> = Vec::new();
+	let mut names = HashMap::new();
+	match live {
+		Some((state, ms)) => {
+			let last = PROJECTS_MS.swap(ms, Ordering::Relaxed);
+			if last != ms {
+				let (snaps, n, decisions) = crate::projects::snapshots(&state);
+				// First read since start: states changed while off show as unread, without a chime.
+				snapshots.extend(snaps.into_iter().map(|s| (s, last == 0)));
+				names = n;
+				*DECISIONS.lock().unwrap() = decisions;
+			}
+			RELAY_FILE_MS.store(ms, Ordering::Relaxed);
+		}
+		None => {
+			if PROJECTS_MS.swap(0, Ordering::Relaxed) != 0 {
+				// Back to the relay: read its file again even if unchanged.
+				*RELAY.lock().unwrap() = relay::Watch::default();
+				DECISIONS.lock().unwrap().clear();
+			}
+			let mut watch = RELAY.lock().unwrap();
+			let first = watch.seen_ms == 0;
+			if let Some(snap) = watch.poll() {
+				snapshots.push((snap, first));
+			}
+			RELAY_FILE_MS.store(watch.seen_ms, Ordering::Relaxed);
+		}
+	}
+	for outcome in crate::projects::take_results() {
+		if outcome.ok {
+			log::info!("projects: answer {} sent", outcome.id);
+		} else {
+			let why = outcome.error.unwrap_or_default();
+			log::warn!("projects: answer {} failed: {why}", outcome.id);
+			crate::deck::notify_for(
+				&format!("Couldn't answer from the deck: {why}"),
+				Some(Duration::from_secs(8)),
+			);
+		}
+	}
 	let mut book = BOOK.lock().unwrap();
 	let before = book.threads.clone();
 	let mut fresh = book.absorb(&toasts, initial);
-	if let Some((snap, first)) = &snapshot {
-		// First read since start: states changed while off show as unread, without a chime.
+	for (snap, first) in &snapshots {
 		fresh.extend(relay::merge(&mut book, snap, *first));
+	}
+	if !names.is_empty() {
+		for t in book.threads.iter_mut().filter(|t| t.thread_id.is_some()) {
+			if let Some(name) = names.get(&t.project_id).filter(|n| !n.is_empty()) {
+				t.project.clone_from(name);
+			}
+		}
 	}
 	book.prune(now);
 	if book.threads != before || !toasts.is_empty() {
@@ -217,6 +264,96 @@ async fn open(instance: &Instance, thread: Thread) {
 	}
 }
 
+/// Open decision card on a thread, if the projects mod reported one.
+pub fn decision_for(thread_id: &str) -> Option<crate::projects::Decision> {
+	DECISIONS.lock().unwrap().get(thread_id).cloned()
+}
+
+/// Press on a thread: answer its open decision on the deck's keys when the home row is on
+/// screen, else open it in the app.
+async fn press(instance: &Instance, thread: Thread) {
+	let decision = thread.thread_id.as_deref().and_then(decision_for);
+	match decision {
+		Some(d) if crate::questions::VISIBLE.load(Ordering::Relaxed) => ask(thread, d),
+		_ => open(instance, thread).await,
+	}
+}
+
+/// Put a thread's decision on the deck. The answer goes to the projects mod, which sends it.
+fn ask(thread: Thread, decision: crate::projects::Decision) {
+	let Some(thread_id) = thread.thread_id.clone() else {
+		return;
+	};
+	let question = crate::questions::Question {
+		text: decision.question.clone(),
+		header: String::new(),
+		options: decision.options.clone(),
+	};
+	let title = thread
+		.title
+		.clone()
+		.unwrap_or_else(|| thread.project.clone());
+	let project = thread.project_id.clone();
+	let card = decision.id.clone();
+	let key = thread.key.clone();
+	let shown = crate::questions::ask_external(
+		thread_id,
+		title,
+		question,
+		crate::questions::EXTERNAL_WAIT,
+		Box::new(move |index| {
+			let Some(index) = index else { return };
+			let action =
+				crate::projects::Action::choose(crate::projects::new_id(), &project, &card, index);
+			match crate::projects::send(&action) {
+				Ok(()) => {
+					log::info!(
+						"projects: answer {} queued ({card} option {index})",
+						action.id
+					);
+					let mut book = BOOK.lock().unwrap();
+					if book.mark_seen(&key) {
+						threads::save(&book);
+					}
+					DECISIONS.lock().unwrap().retain(|_, d| d.id != card);
+				}
+				Err(error) => {
+					log::warn!("projects: couldn't queue answer: {error}");
+					crate::deck::notify_for(
+						"Couldn't answer from the deck: is the projects mod running?",
+						Some(Duration::from_secs(8)),
+					);
+				}
+			}
+		}),
+	);
+	if shown {
+		crate::notify::clear(&crate::notify::Target::Project(thread.key.clone()));
+	}
+}
+
+/// Open a project thread by its `cmsg_` id (from a question passed to the app).
+pub async fn open_thread_id(instance: &Instance, thread_id: &str) {
+	let known = BOOK
+		.lock()
+		.unwrap()
+		.threads
+		.iter()
+		.find(|t| t.thread_id.as_deref() == Some(thread_id))
+		.cloned();
+	match known {
+		Some(thread) => open(instance, thread).await,
+		None => {
+			let _ = tokio::task::spawn_blocking(crate::system::focus_claude).await;
+			if let Some(url) = crate::desktop::thread_url(thread_id)
+				&& let Err(error) = open_url(url).await
+			{
+				log::warn!("open_url failed: {error}");
+			}
+		}
+	}
+}
+
 /// Project names seen in replies (for per-project mutes in Mission Control).
 pub fn project_names() -> Vec<String> {
 	BOOK.lock()
@@ -244,7 +381,16 @@ fn colours(thread: &Thread) -> (&'static str, &'static str, &'static str) {
 	// (background, text, label)
 	if let Some(state) = &thread.state {
 		// Relay threads: colour = real state; read/unread only changes order and flashing.
-		let label = relay::label(state);
+		let decides = state == "blocked"
+			&& thread
+				.thread_id
+				.as_deref()
+				.is_some_and(|id| DECISIONS.lock().unwrap().contains_key(id));
+		let label = if decides {
+			"decide"
+		} else {
+			relay::label(state)
+		};
 		return match state.as_str() {
 			"blocked" => ("#f59e0b", "#1c1917", label),
 			"failed" => ("#dc2626", "#fef2f2", label),
@@ -414,7 +560,7 @@ impl Action for ThreadAction {
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		let key = SHOWN.lock().unwrap().get(&instance.instance_id).cloned();
 		match key.and_then(|k| find(&k)) {
-			Some(thread) => open(instance, thread).await,
+			Some(thread) => press(instance, thread).await,
 			None => {
 				let _ = tokio::task::spawn_blocking(crate::system::focus_claude).await;
 			}
@@ -447,7 +593,7 @@ impl Action for ThreadsAction {
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		let first = BOOK.lock().unwrap().ordered().into_iter().next();
 		match first {
-			Some(thread) => open(instance, thread).await,
+			Some(thread) => press(instance, thread).await,
 			None => {
 				let _ = tokio::task::spawn_blocking(crate::system::focus_claude).await;
 			}
