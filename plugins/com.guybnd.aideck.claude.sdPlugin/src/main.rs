@@ -1,14 +1,17 @@
 //! AI Dock: Claude Code on the deck. Session status keys fed by Claude Code hooks, a knob to
 //! scroll sessions, speaker/mic knobs, and a key to bring the Claude desktop app forward.
 
+mod away;
 mod deck;
 mod desktop;
+mod followup;
 mod home;
 mod hooks;
 mod logusage;
 mod mcp;
 mod menu;
 mod permissions;
+mod questions;
 mod render;
 mod render_home;
 mod server;
@@ -17,6 +20,7 @@ mod sessions;
 mod sound;
 mod system;
 mod talk;
+mod turns;
 mod usage;
 
 use std::collections::HashMap;
@@ -117,6 +121,14 @@ static SENT: LazyLock<tokio::sync::Mutex<HashMap<String, String>>> =
 static LOG_SCANNER: LazyLock<Mutex<logusage::Scanner>> = LazyLock::new(Default::default);
 /// Usage key view: 0 = 5-hour block, 1 = today, 2 = last 7 days. Pressing cycles.
 static USAGE_VIEW: AtomicUsize = AtomicUsize::new(0);
+/// Quick wins (welcome back): last press or turn on the deck, and presence from idle time.
+static LAST_DECK_INPUT: Mutex<Option<Instant>> = Mutex::new(None);
+static PRESENCE: Mutex<away::Presence> = Mutex::new(away::Presence::new());
+
+/// You used the deck: counts as being here.
+fn touched() {
+	*LAST_DECK_INPUT.lock().unwrap() = Some(Instant::now());
+}
 
 fn refresh_hooks_installed() {
 	let installed = hooks::settings_path().is_some_and(|p| hooks::installed_at(&p));
@@ -227,6 +239,7 @@ async fn redraw() {
 		|| !visible_instances(HOME_ACT_3).await.is_empty();
 	HOME_VISIBLE.store(home_visible, Ordering::Relaxed);
 	permissions::KEYS_VISIBLE.store(any || home_visible, Ordering::Relaxed);
+	questions::VISIBLE.store(home_visible, Ordering::Relaxed);
 
 	let waiting = sessions
 		.iter()
@@ -519,6 +532,16 @@ async fn deliver_talk(serial: Option<u64>, send: bool) {
 	let Some((text, session)) = talk::take_pending(serial) else {
 		return;
 	};
+	// Quick wins: a busy session gets it when it stops, not in the middle of its turn.
+	if send
+		&& let Some(id) = &session
+		&& followup::should_queue(STORE.lock().unwrap().state_of(id))
+	{
+		followup::queue(id, &text);
+		log::info!("talk: queued for a busy session");
+		redraw().await;
+		return;
+	}
 	redraw().await;
 	let opened = match session {
 		Some(id) => open_session_id(id).await,
@@ -532,6 +555,34 @@ async fn deliver_talk(serial: Option<u64>, send: bool) {
 		Ok(Ok(())) => log::info!("talk: sent to the selected session"),
 		Ok(Err(error)) => log::warn!("talk: {error:#}"),
 		Err(error) => log::error!("talk task failed: {error}"),
+	}
+}
+
+/// Quick wins: send a session's queued follow-up now that it stopped. Waits (up to
+/// [`followup::MAX_HOLD`]) until you aren't typing, since it takes focus to the Claude app.
+async fn deliver_followup(id: String) {
+	let started = Instant::now();
+	while started.elapsed() < followup::MAX_HOLD
+		&& system::idle_time().is_some_and(|idle| idle < followup::QUIET)
+	{
+		tokio::time::sleep(Duration::from_millis(250)).await;
+	}
+	// Still finished and still queued (a knob turn may have dropped it meanwhile)?
+	if !followup::ready(STORE.lock().unwrap().state_of(&id)) {
+		return;
+	}
+	let Some(text) = followup::take(&id) else {
+		return;
+	};
+	redraw().await;
+	if !open_session_id(id).await {
+		let _ = tokio::task::spawn_blocking(system::focus_claude).await;
+	}
+	tokio::time::sleep(COMPOSER_DELAY).await;
+	match tokio::task::spawn_blocking(move || system::type_text(&text, true)).await {
+		Ok(Ok(())) => log::info!("follow-up: sent"),
+		Ok(Err(error)) => log::warn!("follow-up: {error:#}"),
+		Err(error) => log::error!("follow-up task failed: {error}"),
 	}
 }
 
@@ -1528,12 +1579,17 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 		};
 		if let Some((phase, text)) = view {
 			let (here, level) = (t.here, t.level);
+			let queues = !here
+				&& t.session.as_ref().is_some_and(|id| {
+					followup::should_queue(sessions.iter().find(|s| &s.id == id).map(|s| s.state))
+				});
 			return (
 				home::Takeover::Talk {
 					phase,
 					text,
 					here,
 					level,
+					queues,
 				},
 				name,
 			);
@@ -1553,12 +1609,47 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 			name,
 		);
 	}
-	match deck::shown(Instant::now()) {
-		Some(deck::Shown::Question { text, options }) => {
-			(home::Takeover::Question { text, options }, None)
-		}
+	if let Some(q) = questions::current() {
+		let name = sessions
+			.iter()
+			.find(|s| s.id == q.session)
+			.map(|s| s.name());
+		return (
+			home::Takeover::Choice {
+				header: q.header,
+				text: q.text,
+				options: q.options,
+				more: q.more,
+				step: q.step,
+				steps: q.steps,
+			},
+			name,
+		);
+	}
+	let shown = deck::shown(Instant::now());
+	if let Some(deck::Shown::Question { text, options }) = shown {
+		return (home::Takeover::Question { text, options }, None);
+	}
+	if let Some(view) = away::view(sessions, Instant::now()) {
+		let name = match &view {
+			away::View::Visit { session, .. } => {
+				sessions.iter().find(|s| &s.id == session).map(|s| {
+					let what = match s.state {
+						sessions::State::Waiting => "needs you",
+						sessions::State::Done => "done",
+						sessions::State::Working => "working",
+						sessions::State::Idle => "seen",
+					};
+					format!("{} · {what}", s.name())
+				})
+			}
+			_ => None,
+		};
+		return (home::Takeover::Welcome(view), name);
+	}
+	match shown {
 		Some(deck::Shown::Message(text)) => (home::Takeover::Message(text), None),
-		None => (home::Takeover::None, None),
+		_ => (home::Takeover::None, None),
 	}
 }
 
@@ -1593,14 +1684,19 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 			.as_ref()
 			.and_then(|sel| order.iter().position(|s| s.id == sel.id));
 		let start = home::window_start(at, keys.len(), order.len());
+		let now = Instant::now();
 		for (i, instance) in keys.iter().enumerate() {
 			let session = order.get(start + i).copied();
 			let image = match session {
-				Some(s) => render_home::session_tile(
+				Some(s) => render_home::session_tile_with(
 					s,
-					permissions::pending_for(&s.id).as_deref(),
+					permissions::pending_for(&s.id)
+						.or_else(|| questions::pending_for(&s.id).then(|| "answer".to_owned()))
+						.as_deref(),
 					selected.as_ref().is_some_and(|x| x.id == s.id),
 					dim,
+					turns::corner(s, now).as_deref(),
+					followup::queued_for(&s.id).as_deref(),
 				),
 				None => render_home::empty_tile(hooks || i > 0),
 			};
@@ -1609,7 +1705,10 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 		}
 	}
 	*HOME_SLOTS.lock().unwrap() = slot_map;
-	let acts = home::actions(&takeover, selected.as_ref());
+	let queued = selected
+		.as_ref()
+		.is_some_and(|s| followup::queued_for(&s.id).is_some());
+	let acts = home::actions(&takeover, selected.as_ref(), queued);
 	let hud = current_hud().filter(|_| home::hud_allowed(&takeover));
 	let hud_images = hud.as_ref().map(|h| render_home::hud(h, 3));
 	for (k, uuid) in [HOME_ACT_1, HOME_ACT_2, HOME_ACT_3].into_iter().enumerate() {
@@ -1731,6 +1830,7 @@ async fn in_selected(instance: &Instance, shortcut: system::Shortcut) {
 
 async fn run_act(instance: &Instance, act: home::Act) {
 	use home::Act;
+	touched();
 	let sessions = STORE.lock().unwrap().sessions().to_vec();
 	let selected = home_selected(&sessions);
 	let ok = |b: bool| async move {
@@ -1797,7 +1897,39 @@ async fn run_act(instance: &Instance, act: home::Act) {
 			talk::cancel();
 			redraw().await;
 		}
+		Act::Choose(i, _) => ok(questions::choose(i)).await,
+		Act::More => {
+			questions::more();
+		}
+		Act::InApp => match questions::pass_oldest() {
+			Some(id) => open_session(instance, id).await,
+			None => focus_claude(instance).await,
+		},
+		Act::Unqueue => {
+			if let Some(s) = selected {
+				ok(followup::cancel(&s.id)).await;
+				redraw().await;
+			}
+		}
+		Act::TourGo(_) => tour_next(instance, &sessions).await,
+		Act::TourEnd => {
+			away::end();
+			redraw().await;
+		}
 		Act::Blank => {}
+	}
+}
+
+/// Welcome back: open the next session on the tour (marking a finished one seen).
+async fn tour_next(instance: &Instance, sessions: &[sessions::Session]) {
+	match away::advance(sessions, Instant::now()) {
+		Some(id) => {
+			pick(Some(id.clone()));
+			STORE.lock().unwrap().acknowledge(&id);
+			open_session(instance, id).await;
+			spawn_redraw();
+		}
+		None => redraw().await,
 	}
 }
 
@@ -1826,6 +1958,7 @@ impl Action for HomeSlotAction {
 	}
 
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		touched();
 		let shown = HOME_SLOTS
 			.lock()
 			.unwrap()
@@ -1850,6 +1983,12 @@ impl Action for HomeSlotAction {
 					home::Takeover::Approval { session, .. } => {
 						open_session(instance, session).await
 					}
+					// Quick wins: Claude's question → answer it in the app instead.
+					home::Takeover::Choice { .. } => match questions::pass_oldest() {
+						Some(id) => open_session(instance, id).await,
+						None => focus_claude(instance).await,
+					},
+					home::Takeover::Welcome(_) => tour_next(instance, &sessions).await,
 					_ => focus_claude(instance).await,
 				}
 			}
@@ -1917,6 +2056,7 @@ impl Action for HomeButtonAction {
 	type Settings = NoSettings;
 
 	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		touched();
 		let here = menu::profile_of(&instance.instance_id, &instance.device_id);
 		if here.as_deref() == Some(home::PROFILE) {
 			*SELECTED.lock().unwrap() = None;
@@ -1942,6 +2082,7 @@ impl Action for NextButtonAction {
 	type Settings = NoSettings;
 
 	async fn key_down(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		touched();
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		let current = home_selected(&sessions).map(|s| s.id);
 		pick(home::next_after(&sessions, current.as_deref()));
@@ -1995,8 +2136,17 @@ impl Action for SteerAction {
 		ticks: i16,
 		_: bool,
 	) -> OpenActionResult<()> {
+		touched();
 		if talk::cancel_pending() {
 			redraw().await;
+			return Ok(());
+		}
+		// Quick wins: a knob turn drops the selected session's queued follow-up.
+		let sessions = STORE.lock().unwrap().sessions().to_vec();
+		if let Some(s) = home_selected(&sessions)
+			&& followup::cancel(&s.id)
+		{
+			show_hud(home::Hud::new("Follow-up", "Unqueued"));
 			return Ok(());
 		}
 		let open = STEER_MENU_UNTIL
@@ -2026,6 +2176,7 @@ impl Action for SteerAction {
 	}
 
 	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		touched();
 		let open = STEER_MENU_UNTIL
 			.lock()
 			.unwrap()
@@ -2091,6 +2242,68 @@ impl Action for LaunchItemAction {
 		}
 		let _ = tokio::task::spawn_blocking(system::focus_claude).await;
 		Ok(())
+	}
+}
+
+/// Quick wins tick: how often presence and working-tile timers are checked.
+const QUICK_TICK: Duration = Duration::from_secs(5);
+
+/// A turn ended: count its tokens for the tile, and send a queued follow-up.
+fn on_turn_end(event: &sessions::HookEvent, after: Option<sessions::State>) {
+	if !matches!(event.hook_event_name.as_str(), "Stop" | "StopFailure") {
+		return;
+	}
+	if let Some(path) = event.transcript_path.clone().filter(|p| !p.is_empty()) {
+		let id = event.session_id.clone();
+		std::thread::spawn(move || {
+			// Let Claude finish writing the transcript.
+			std::thread::sleep(Duration::from_millis(1500));
+			let tokens = turns::read_last_turn_tokens(&path);
+			if tokens.is_some() && STORE.lock().unwrap().set_turn_tokens(&id, tokens) {
+				spawn_redraw();
+			}
+		});
+	}
+	if followup::ready(after)
+		&& followup::queued_for(&event.session_id).is_some()
+		&& let Some(rt) = RUNTIME.get()
+	{
+		rt.spawn(deliver_followup(event.session_id.clone()));
+	}
+}
+
+async fn quick_tick() {
+	let now = Instant::now();
+	let working = {
+		let mut store = STORE.lock().unwrap();
+		store.tick(now);
+		store
+			.sessions()
+			.iter()
+			.any(|s| s.state == sessions::State::Working)
+	};
+	let mut redraw_now = working;
+	// Away = no keyboard/mouse and no deck input. Off where idle time isn't known.
+	if let Some(pc_idle) = system::idle_time() {
+		let deck_idle = LAST_DECK_INPUT
+			.lock()
+			.unwrap()
+			.map_or(Duration::MAX, |t| now.saturating_duration_since(t));
+		let idle = pc_idle.min(deck_idle);
+		let back = PRESENCE.lock().unwrap().observe(idle, now);
+		if let Some(away_for) = back
+			&& HOME_VISIBLE.load(Ordering::Relaxed)
+		{
+			let sessions = STORE.lock().unwrap().sessions().to_vec();
+			let attention = sessions::needing_attention(&sessions);
+			if away::start(&attention, away_for, now) {
+				log::info!("welcome back after {} min", away_for.as_secs() / 60);
+				redraw_now = true;
+			}
+		}
+	}
+	if redraw_now {
+		redraw().await;
 	}
 }
 
@@ -2214,6 +2427,7 @@ async fn main() -> OpenActionResult<()> {
 		on_event: Box::new(|event| {
 			if permissions::releases(&event.hook_event_name) {
 				permissions::release_session(&event.session_id);
+				questions::release_session(&event.session_id);
 			}
 			let (changed, before, after) = {
 				let mut store = STORE.lock().unwrap();
@@ -2222,6 +2436,7 @@ async fn main() -> OpenActionResult<()> {
 				(changed, before, store.state_of(&event.session_id))
 			};
 			maybe_chime(before, after);
+			on_turn_end(&event, after);
 			if changed {
 				refresh_titles(false);
 				spawn_redraw();
@@ -2239,6 +2454,8 @@ async fn main() -> OpenActionResult<()> {
 		mcp: Box::new(|body| mcp::handle(body, &run_deck_call)),
 		talk: Box::new(on_talk),
 		usage: Box::new(usage_json),
+		// Runs on its own server thread, held while the deck shows the question.
+		ask: Box::new(|event| questions::wait(&event, questions::WAIT)),
 	});
 
 	tokio::spawn(async {
@@ -2246,6 +2463,10 @@ async fn main() -> OpenActionResult<()> {
 		loop {
 			tick.tick().await;
 			STORE.lock().unwrap().expire(Instant::now());
+			{
+				let store = STORE.lock().unwrap();
+				followup::retain(&|id| store.state_of(id).is_some());
+			}
 			refresh_titles(true);
 			refresh_hooks_installed();
 			redraw().await;
@@ -2271,6 +2492,16 @@ async fn main() -> OpenActionResult<()> {
 
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
 	let _ = deck::ON_CHANGE.set(spawn_redraw);
+	let _ = questions::ON_CHANGE.set(spawn_redraw);
+
+	// Quick wins: presence (welcome back) and the time on working tiles.
+	tokio::spawn(async {
+		let mut tick = tokio::time::interval(QUICK_TICK);
+		loop {
+			tick.tick().await;
+			quick_tick().await;
+		}
+	});
 	register_action(SessionAction).await;
 	register_action(NeedsAction).await;
 	register_action(ShortcutAction::<0>).await;

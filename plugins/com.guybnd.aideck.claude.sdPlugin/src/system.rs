@@ -326,6 +326,24 @@ mod imp {
 			);
 		}
 	}
+
+	/// Quick wins (welcome back, queued follow-ups): time since the last keyboard/mouse input.
+	pub fn idle_time() -> Option<std::time::Duration> {
+		use windows::Win32::System::SystemInformation::GetTickCount;
+		use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+		let mut info = LASTINPUTINFO {
+			cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+			dwTime: 0,
+		};
+		unsafe {
+			if !GetLastInputInfo(&mut info).as_bool() {
+				return None;
+			}
+			// Both wrap every ~49 days; wrapping_sub keeps the difference right.
+			let ms = GetTickCount().wrapping_sub(info.dwTime);
+			Some(std::time::Duration::from_millis(ms as u64))
+		}
+	}
 }
 
 #[cfg(not(windows))]
@@ -351,6 +369,9 @@ mod imp {
 		anyhow::bail!("mute is only implemented on Windows")
 	}
 	pub fn chime() {}
+	pub fn idle_time() -> Option<std::time::Duration> {
+		None
+	}
 }
 
 pub use imp::*;

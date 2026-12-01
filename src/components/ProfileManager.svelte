@@ -8,6 +8,7 @@
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
 	import Popup from "./Popup.svelte";
+	import LayoutShare from "./fork/LayoutShare.svelte"; // fork: layout export/import
 
 	import { t } from "$lib/i18n";
 	import { inspectedInstance } from "$lib/propertyInspector";
@@ -256,6 +257,15 @@
 		>
 			<Browsers size={24} />
 		</button>
+		<!-- fork: layout export/import -->
+		<LayoutShare
+			{device}
+			on:imported={async () => {
+				await getProfiles(device);
+				$inspectedInstance = null;
+				showPopup = false;
+			}}
+		/>
 	</div>
 
 	<div class="divide-y divide-neutral-500!">

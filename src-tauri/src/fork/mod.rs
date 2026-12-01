@@ -4,4 +4,5 @@
 pub mod deck_home;
 pub mod deck_menu;
 pub mod knob;
+pub mod layout_share;
 pub mod lockdown;
