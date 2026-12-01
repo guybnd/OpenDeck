@@ -202,7 +202,18 @@ pub fn send(action: &Action) -> Result<(), String> {
 	let text = serde_json::to_string(action).map_err(|e| e.to_string())?;
 	let temp = dir.join(format!("{}.json.temp", action.id));
 	std::fs::write(&temp, text).map_err(|e| e.to_string())?;
-	std::fs::rename(&temp, dir.join(format!("{}.json", action.id))).map_err(|e| e.to_string())
+	// Windows: a virus scanner may hold the new file for a moment ("Access is denied").
+	let target = dir.join(format!("{}.json", action.id));
+	let mut last = String::new();
+	for _ in 0..10 {
+		match std::fs::rename(&temp, &target) {
+			Ok(()) => return Ok(()),
+			Err(e) => last = e.to_string(),
+		}
+		std::thread::sleep(std::time::Duration::from_millis(50));
+	}
+	let _ = std::fs::remove_file(&temp);
+	Err(last)
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -294,7 +305,9 @@ mod tests {
 
 	#[test]
 	fn actions_round_trip() {
-		let dir = std::env::temp_dir().join(format!("aideck-projects-test-{}", std::process::id()));
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("target")
+			.join(format!("aideck-projects-test-{}", std::process::id()));
 		// SAFETY: only this test reads AIDECK_PROJECTS_DIR.
 		unsafe { std::env::set_var("AIDECK_PROJECTS_DIR", &dir) };
 		let a = Action::choose(new_id(), "chan_A", "cmsg_card", 1);
