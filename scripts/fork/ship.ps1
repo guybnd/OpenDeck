@@ -97,7 +97,8 @@ if (-not $NoRestart) {
 		Write-Host "The main checkout's dev.ps1 is too old to queue an idle restart. Pull main there, then restart." -ForegroundColor Yellow
 		exit 0
 	}
-	$cmd = "& '$dev' -Restart -Pull -WhenIdle $IdleMinutes *> '$log'"
+	# try/catch inside the redirect: a terminating error in dev.ps1 otherwise goes to the hidden console, not the log.
+	$cmd = "& { try { & '$dev' -Restart -Pull -WhenIdle $IdleMinutes } catch { 'FAILED: ' + (`$_ | Out-String) } } *> '$log'"
 	# Detached from this session's job: the agent that ran ship usually ends right after, which killed the waiter.
 	if (-not (Start-Detached $cmd $main)) { Write-Host 'Could not queue the idle restart; run dev.ps1 -Restart from the main checkout.' -ForegroundColor Red; exit 1 }
 	Write-Host "Restart queued: the dev app updates to main once you've been idle $IdleMinutes min (log: $log)." -ForegroundColor Green
