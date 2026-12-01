@@ -77,14 +77,42 @@ pub fn session_tile(session: &Session, pending: Option<&str>, selected: bool, di
 	session_tile_with(session, pending, selected, dim, None)
 }
 
-/// Session key fill per state (readable keys: the whole 64 px face is the state colour).
-fn fill(state: State) -> (&'static str, &'static str) {
+/// State colour for the session key's icon.
+pub fn state_colour(state: State) -> &'static str {
 	match state {
-		State::Working => ("#2f6fe4", "#ffffff"),
-		State::Waiting => ("#ffb02e", "#1a1204"),
-		State::Done => ("#22b96b", "#04150b"),
-		State::Idle => ("#3a404b", "#c9ced8"),
+		State::Idle => "#7b8494",
+		State::Working => WORK,
+		State::Waiting => WAIT,
+		State::Done => DONE,
 	}
+}
+
+/// The state icon, big enough to read on a 64 px key, centred on (cx, cy).
+fn state_glyph(state: State, cx: i32, cy: i32, colour: &str, opacity: f32) -> String {
+	let g = match state {
+		State::Waiting => format!(
+			r#"<circle cx="{cx}" cy="{cy}" r="24" fill="{colour}"/><rect x="{}" y="{}" width="8" height="20" rx="4" fill="{BG}"/><circle cx="{cx}" cy="{}" r="5" fill="{BG}"/>"#,
+			cx - 4,
+			cy - 16,
+			cy + 11
+		),
+		State::Done => format!(
+			r#"<polyline points="{},{} {},{} {},{}" fill="none" stroke="{colour}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>"#,
+			cx - 22,
+			cy,
+			cx - 7,
+			cy + 16,
+			cx + 22,
+			cy - 16
+		),
+		State::Working => format!(
+			r#"<circle cx="{cx}" cy="{cy}" r="20" fill="none" stroke="{colour}" stroke-opacity="0.3" stroke-width="9"/><path d="M {cx} {} A 20 20 0 0 1 {} {cy}" fill="none" stroke="{colour}" stroke-width="9" stroke-linecap="round"/>"#,
+			cy - 20,
+			cx + 20
+		),
+		State::Idle => format!(r#"<circle cx="{cx}" cy="{cy}" r="10" fill="{colour}"/>"#),
+	};
+	format!(r#"<g opacity="{opacity}">{g}</g>"#)
 }
 
 /// Font size so the longest line fits `avail` px (bold sans is ~0.6 em per char).
@@ -98,10 +126,10 @@ pub(crate) fn fit(lines: &[String], base: i32, avail: i32) -> i32 {
 	base.min((avail as f32 / (0.6 * n)) as i32)
 }
 
-/// Home key for a session. The N3 draws keys at 64×64, so only big text survives: one or two
-/// short words from the title, the state as the whole key colour. `pending`: a permission or
-/// question waits on it ("answer" = question). `queued`: a follow-up waits for it.
-/// `dim`: the "breathing" low phase for sessions that need you.
+/// Home key for a session. The N3 draws keys at 64×64, so only big things survive: one short
+/// word from the title, and a large state icon under it in the state colour. `pending`: a
+/// permission or question waits on it ("answer" = question), shown as the word instead.
+/// `queued`: a follow-up waits for it. `dim`: the "breathing" low phase for needs-you.
 pub fn session_tile_with(
 	session: &Session,
 	pending: Option<&str>,
@@ -109,43 +137,28 @@ pub fn session_tile_with(
 	dim: bool,
 	queued: Option<&str>,
 ) -> String {
-	let (bg, ink) = fill(session.state);
-	let name = session.name();
-	let ask = match pending {
-		Some("answer") => Some("Answer?"),
-		Some(_) => Some("Allow?"),
-		None if queued.is_some() => Some("Queued"),
-		None => None,
+	let word = match pending {
+		Some("answer") => "Answer?".to_owned(),
+		Some(_) => "Allow?".to_owned(),
+		None if queued.is_some() => "Queued".to_owned(),
+		None => short_words(&session.name(), 1, 7).remove(0),
 	};
-	let lines = match ask {
-		Some(ask) => {
-			let mut l = short_words(&name, 1, 7);
-			l.push(ask.to_owned());
-			l
-		}
-		None => short_words(&name, 2, 7),
-	};
-	let size = fit(&lines, 40, 124);
-	let gap = (size as f32 * 1.05) as i32;
-	let top = 72 - (lines.len() as i32 - 1) * gap / 2 + size * 36 / 100;
+	// 112: clear of the 8 px selection frame, with bold glyphs a little wider than 0.6 em.
+	let size = fit(std::slice::from_ref(&word), 44, 112);
 	let opacity = if dim && session.state == State::Waiting {
 		0.45
 	} else {
 		1.0
 	};
-	let mut body = format!(r#"<rect width="144" height="144" fill="{bg}" opacity="{opacity}"/>"#);
-	for (i, line) in lines.iter().enumerate() {
-		body.push_str(&text(
-			72,
-			top + i as i32 * gap,
-			size,
-			800,
-			ink,
-			"middle",
-			line,
-		));
-	}
-	face_with(&body, selected, 10)
+	let mut body = text(72, 56, size, 800, FG, "middle", &word);
+	body.push_str(&state_glyph(
+		session.state,
+		72,
+		100,
+		state_colour(session.state),
+		opacity,
+	));
+	face_with(&body, selected, 8)
 }
 
 /// Empty home tile.
@@ -620,23 +633,20 @@ mod tests {
 		let mut s = session(State::Working);
 		s.title = Some("Fix <html> & the tests".into());
 		let svg = decode(&session_tile(&s, None, true, false));
-		assert!(
-			svg.contains(">Fix<") && svg.contains(">&lt;html&gt;<"),
-			"{svg}"
-		);
+		assert!(svg.contains(">Fix<"), "{svg}");
+		s.title = Some("<html> fix".into());
+		let esc = decode(&session_tile(&s, None, false, false));
+		assert!(esc.contains(">&lt;html&gt;<"), "{esc}");
 		assert!(!svg.contains("Bash npm test"), "no activity line");
 		assert!(svg.contains("stroke=\"#ffffff\""), "selected frame");
-		assert!(svg.contains("#2f6fe4"), "working fill");
+		assert!(svg.contains(WORK), "working icon colour");
 		let wait = decode(&session_tile(
 			&session(State::Waiting),
 			Some("Bash"),
 			false,
 			true,
 		));
-		assert!(
-			wait.contains(">Price<") && wait.contains(">Allow?<"),
-			"{wait}"
-		);
+		assert!(wait.contains(">Allow?<"), "{wait}");
 		assert!(wait.contains("opacity=\"0.45\""), "dim breathing phase");
 		let ask = decode(&session_tile(
 			&session(State::Waiting),
@@ -656,8 +666,8 @@ mod tests {
 		);
 		let done = decode(&session_tile(&session(State::Done), None, false, false));
 		assert!(
-			done.contains("#22b96b") && !done.contains(">done<"),
-			"state is colour, not text"
+			done.contains(DONE) && !done.contains(">done<"),
+			"state is an icon, not text"
 		);
 	}
 
