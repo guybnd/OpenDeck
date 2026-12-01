@@ -3,7 +3,7 @@
 
 use crate::home::{Act, Hud, Risk, Takeover, TalkView, monogram, risk_label};
 use crate::render::{
-	data_url, escape, key_pages, meaningful_words, short_words, shorten, text_lines, wrap,
+	data_url, escape, key_pages, meaningful_words, phrase, short_words, shorten, wrap,
 };
 use crate::sessions::{Session, State};
 
@@ -128,10 +128,53 @@ pub(crate) fn fit(lines: &[String], base: i32, avail: i32) -> i32 {
 	base.min((avail as f32 / (0.6 * n)) as i32)
 }
 
-/// Home key for a session. The N3 draws keys at 64×64, so only big things survive: one short
-/// word from the title, and a large state icon under it in the state colour. `pending`: a
-/// permission or question waits on it ("answer" = question), shown as the word instead.
-/// `queued`: a follow-up waits for it. `dim`: the "breathing" low phase for needs-you.
+/// What a session key says: 3-5 words describing the work. The app title if there is one, else
+/// the first prompt with its chat filler dropped, else the project folder.
+pub fn description(session: &Session) -> String {
+	[session.title.as_deref(), session.topic.as_deref()]
+		.into_iter()
+		.flatten()
+		.map(|t| phrase(t, 5))
+		.find(|p| !p.is_empty())
+		.unwrap_or_else(|| project_words(session))
+}
+
+/// The project folder as words ("woke-poe-trade" -> "woke poe trade").
+fn project_words(session: &Session) -> String {
+	crate::sessions::project_name(&session.cwd).replace(['-', '_'], " ")
+}
+
+/// Lines for a phrase key: up to 3 lines of whole words, ~8 chars each (28 px on the 144
+/// canvas, ~12 real px on a 64 px key); an ellipsis when the phrase doesn't fit.
+pub(crate) fn phrase_lines(text: &str) -> Vec<String> {
+	let pages = key_pages(text, 8, 3, 1);
+	let mut lines = pages
+		.first()
+		.and_then(|p| p.first())
+		.cloned()
+		.unwrap_or_default();
+	if pages.len() > 1
+		&& let Some(last) = lines.last_mut()
+	{
+		*last = shorten(&format!("{last}…"), 9);
+	}
+	lines
+}
+
+/// Centred phrase lines, baselines from `first` 30 px apart, shrunk to fit `avail`.
+fn phrase_text(lines: &[String], first: i32, avail: i32, fill: &str) -> String {
+	let size = fit(lines, 28, avail).max(22);
+	lines
+		.iter()
+		.enumerate()
+		.map(|(i, l)| text(72, first + i as i32 * 30, size, 700, fill, "middle", l))
+		.collect()
+}
+
+/// Home key for a session: 3-5 words saying what it's about, with the state as the outline
+/// colour and a small icon in the top-right corner. `pending`: a permission or question waits
+/// on it ("answer" = question). `queued`: a follow-up waits for it. `dim`: the "breathing" low
+/// phase for needs-you. `selected`: a white frame outside the state outline.
 pub fn session_tile_with(
 	session: &Session,
 	pending: Option<&str>,
@@ -139,32 +182,40 @@ pub fn session_tile_with(
 	dim: bool,
 	queued: Option<&str>,
 ) -> String {
-	let word = match pending {
-		Some("answer") => "Answer?".to_owned(),
-		Some(_) => "Allow?".to_owned(),
-		None if queued.is_some() => "Queued".to_owned(),
-		// Title, else the project folder, when the title is only chat ("Thanks!").
-		None => meaningful_words(&session.name(), 1, 7)
-			.pop()
-			.or_else(|| meaningful_words(&crate::sessions::project_name(&session.cwd), 1, 7).pop())
-			.unwrap_or_else(|| short_words(&session.name(), 1, 7).remove(0)),
+	let words = match pending {
+		Some("answer") => "Answer its question".to_owned(),
+		Some(tool) => format!("Allow {}?", shorten(tool, 8)),
+		None if queued.is_some() => format!("Queued: {}", description(session)),
+		None => description(session),
 	};
-	// 112: clear of the 8 px selection frame, with bold glyphs a little wider than 0.6 em.
-	let size = fit(std::slice::from_ref(&word), 44, 112);
 	let opacity = if dim && session.state == State::Waiting {
 		0.45
 	} else {
 		1.0
 	};
-	let mut body = text(72, 56, size, 800, FG, "middle", &word);
-	body.push_str(&state_glyph(
-		session.state,
-		72,
-		100,
-		state_colour(session.state),
-		opacity,
+	let body = status_phrase(&words, session.state, opacity, selected);
+	face_with(&body, selected, 6)
+}
+
+/// A phrase key's body: the words over up to 3 lines, the state as a coloured outline plus a
+/// small icon in the top-right corner.
+fn status_phrase(words: &str, state: State, opacity: f32, selected: bool) -> String {
+	let colour = state_colour(state);
+	let inset = if selected { 11 } else { 4 };
+	let outline_width = if state == State::Idle { 4 } else { 8 };
+	let size = 144 - inset * 2;
+	let mut body = format!(
+		r#"<rect x="{inset}" y="{inset}" width="{size}" height="{size}" rx="14" fill="none" stroke="{colour}" stroke-width="{outline_width}" opacity="{opacity}"/>"#
+	);
+	body.push_str(&format!(
+		r#"<g transform="translate(118 28) scale(0.45) translate(-72 -100)">{}</g>"#,
+		state_glyph(state, 72, 100, colour, opacity)
 	));
-	face_with(&body, selected, 8)
+	// Lines sit low enough to clear the corner icon; fewer lines centre lower.
+	let lines = phrase_lines(words);
+	let first = 64 + (3 - lines.len().min(3) as i32) * 15;
+	body.push_str(&phrase_text(&lines, first, 112, FG));
+	body
 }
 
 /// fork: drill-down project key. Name on top, a folder (or cloud for a Claude project) under it,
@@ -222,18 +273,17 @@ pub fn group_tile(name: &str, needs: usize, working: bool, cloud: bool, framed: 
 	face_with(&body, framed, 8)
 }
 
-/// fork: drill-down key for a Claude project thread: title word + state icon + a small cloud.
+/// fork: drill-down key for a Claude project thread: 3-5 words + state outline/icon + a small cloud.
 pub fn thread_tile(title: &str, state: State) -> String {
-	let word = meaningful_words(title, 1, 7)
-		.pop()
-		.unwrap_or_else(|| short_words(title, 1, 7).remove(0));
-	let size = fit(std::slice::from_ref(&word), 44, 128);
-	let mut body = text(72, 56, size, 800, FG, "middle", &word);
-	body.push_str(&state_glyph(state, 64, 100, state_colour(state), 1.0));
+	let words = Some(phrase(title, 5))
+		.filter(|p| !p.is_empty())
+		.unwrap_or_else(|| "Claude thread".to_owned());
+	let mut body = status_phrase(&words, state, 1.0, false);
+	// A small cloud top-left marks it as a cloud thread.
 	body.push_str(&format!(
-		r#"<path d="M 102 124 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}"/>"#
+		r#"<path d="M 22 38 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}"/>"#
 	));
-	face_with(&body, false, 8)
+	face_with(&body, false, 6)
 }
 
 /// Empty home tile.
@@ -309,26 +359,26 @@ fn act_glyph(act: &Act, colour: &str) -> String {
 
 fn act_style(act: &Act) -> (&'static str, String) {
 	match act {
-		Act::Allow => (DONE, "Allow".into()),
-		Act::Always => (ALWAYS, "Always".into()),
+		Act::Allow => (DONE, "Allow once".into()),
+		Act::Always => (ALWAYS, "Always allow".into()),
 		Act::Deny => (ERR, "Deny".into()),
-		Act::Stop => (ERR, "Stop".into()),
-		Act::Open => (WORK, "Open".into()),
-		Act::Review => (DONE, "Review".into()),
-		Act::Ack => (IDLE, "Seen".into()),
-		Act::Next => (WAIT, "Next".into()),
-		Act::GoAhead => (WAIT, "Go ahead".into()),
-		Act::Launchpad => (WORK, "New".into()),
-		Act::OpenApp => (IDLE, "Claude".into()),
-		Act::Dismiss => (VIOLET, "Dismiss".into()),
+		Act::Stop => (ERR, "Stop Claude".into()),
+		Act::Open => (WORK, "Open session".into()),
+		Act::Review => (DONE, "Open and review".into()),
+		Act::Ack => (IDLE, "Mark as seen".into()),
+		Act::Next => (WAIT, "Next session".into()),
+		Act::GoAhead => (WAIT, "Say go ahead".into()),
+		Act::Launchpad => (WORK, "New session".into()),
+		Act::OpenApp => (IDLE, "Open Claude".into()),
+		Act::Dismiss => (VIOLET, "Dismiss message".into()),
 		Act::Answer(_, o) => (WAIT, o.clone()),
-		Act::SendNow => (DONE, "Send now".into()),
+		Act::SendNow => (DONE, "Send it now".into()),
 		Act::Cancel => (ERR, "Cancel".into()),
-		Act::Edit => (WORK, "Edit".into()),
+		Act::Edit => (WORK, "Edit the text".into()),
 		Act::Choose(_, o) => (WAIT, o.clone()),
-		Act::More => (IDLE, "More".into()),
-		Act::InApp => (WORK, "In app".into()),
-		Act::Unqueue => (ERR, "Unqueue".into()),
+		Act::More => (IDLE, "More choices".into()),
+		Act::InApp => (WORK, "Answer in app".into()),
+		Act::Unqueue => (ERR, "Drop follow-up".into()),
 		Act::TourGo(label) => (DONE, label.clone()),
 		Act::TourEnd => (IDLE, "Later".into()),
 		Act::Blank => (BG, String::new()),
@@ -336,27 +386,20 @@ fn act_style(act: &Act) -> (&'static str, String) {
 }
 
 /// A key on the action row.
+/// An action key: what it does in a few words, with its icon small in the top-left corner and
+/// its colour as the bottom bar (readable at 64 px; the old one-word labels were too terse).
 pub fn action_key(act: &Act) -> String {
 	if *act == Act::Blank {
 		return face("", None, false);
 	}
 	let (colour, label) = act_style(act);
-	let mut body = act_glyph(act, colour);
-	let lines = text_lines(&label, 10);
-	match lines.as_slice() {
-		[one] => body.push_str(&text(72, 114, 24, 700, FG, "middle", one)),
-		[a, b, ..] => {
-			// Answers can be longer: two smaller lines.
-			body.push_str(&text(72, 104, 19, 700, FG, "middle", a));
-			let b = if lines.len() > 2 {
-				shorten(&format!("{b}…"), 10)
-			} else {
-				b.clone()
-			};
-			body.push_str(&text(72, 125, 19, 700, FG, "middle", &b));
-		}
-		[] => {}
-	}
+	let mut body = format!(
+		r#"<g transform="translate(30 30) scale(0.42) translate(-72 -56)">{}</g>"#,
+		act_glyph(act, colour)
+	);
+	let lines = phrase_lines(&label);
+	let first = if lines.len() > 2 { 62 } else { 74 };
+	body.push_str(&phrase_text(&lines, first, 124, FG));
 	face(&body, Some((colour, 0.9)), false)
 }
 
@@ -562,6 +605,47 @@ pub fn strip(
 /// Knob feedback across the action row: label, big value, optional level bar.
 pub fn hud(hud: &Hud, keys: usize) -> Vec<String> {
 	let keys = keys.max(1);
+	if !hud.units.is_empty() {
+		return (0..keys)
+			.map(|k| match hud.units.get(k) {
+				Some((label, value)) => {
+					let lines = key_pages(value, 7, 2, 1)
+						.into_iter()
+						.next()
+						.and_then(|p| p.into_iter().next())
+						.unwrap_or_default();
+					let size = fit(&lines, 40, 124).max(24);
+					let mut body = String::new();
+					if !label.is_empty() {
+						body.push_str(&text(
+							72,
+							32,
+							20,
+							700,
+							MUTED,
+							"middle",
+							&label.to_uppercase(),
+						));
+					}
+					let gap = size + 4;
+					let top = 84 - (lines.len() as i32 - 1) * gap / 2 + size * 36 / 100;
+					for (i, line) in lines.iter().enumerate() {
+						body.push_str(&text(
+							72,
+							top + i as i32 * gap,
+							size,
+							800,
+							FG,
+							"middle",
+							line,
+						));
+					}
+					face(&body, None, false)
+				}
+				None => face("", None, false),
+			})
+			.collect();
+	}
 	let width = 144 * keys as i32;
 	// Like the strip: each title part and each value line stays inside one key.
 	let value_lines = if hud.level.is_some() { 1 } else { 2 };
@@ -711,10 +795,13 @@ mod tests {
 		let mut s = session(State::Working);
 		s.title = Some("Fix <html> & the tests".into());
 		let svg = decode(&session_tile(&s, None, true, false));
-		assert!(svg.contains(">Fix<"), "{svg}");
+		assert!(
+			svg.contains(">Fix<") && svg.contains(">&lt;html&gt; &amp;<"),
+			"{svg}"
+		);
 		s.title = Some("R&D<x> fix".into());
 		let esc = decode(&session_tile(&s, None, false, false));
-		assert!(esc.contains(">R&amp;D&lt;x<"), "{esc}");
+		assert!(esc.contains(">R&amp;D&lt;x&gt;<"), "{esc}");
 		s.title = Some("Thanks!".into());
 		let chat = decode(&session_tile(&s, None, false, false));
 		assert!(
@@ -730,7 +817,10 @@ mod tests {
 			false,
 			true,
 		));
-		assert!(wait.contains(">Allow?<"), "{wait}");
+		assert!(
+			wait.contains(">Allow<") && wait.contains(">Bash?<"),
+			"{wait}"
+		);
 		assert!(wait.contains("opacity=\"0.45\""), "dim breathing phase");
 		let ask = decode(&session_tile(
 			&session(State::Waiting),
@@ -738,7 +828,10 @@ mod tests {
 			false,
 			false,
 		));
-		assert!(ask.contains(">Answer?<"));
+		assert!(
+			ask.contains(">Answer<") && ask.contains(">question<"),
+			"{ask}"
+		);
 		assert_ne!(
 			session_tile(&session(State::Waiting), None, false, true),
 			session_tile(&session(State::Waiting), None, false, false)
@@ -750,9 +843,23 @@ mod tests {
 		);
 		let done = decode(&session_tile(&session(State::Done), None, false, false));
 		assert!(
-			done.contains(DONE) && !done.contains(">done<"),
-			"state is an icon, not text"
+			done.contains(&format!(r#"stroke="{DONE}" stroke-width="8""#))
+				&& !done.contains(">done<"),
+			"state is the outline and corner icon, not text"
 		);
+	}
+
+	#[test]
+	fn tiles_say_a_few_words() {
+		let mut s = session(State::Done);
+		s.title = None;
+		s.topic = Some("yes, set up the deck relay that reads threads".into());
+		let svg = decode(&session_tile(&s, None, false, false));
+		assert!(
+			svg.contains(">Set up<") && svg.contains(">the deck<") && svg.contains(">relay<"),
+			"{svg}"
+		);
+		assert_eq!(description(&s), "Set up the deck relay");
 	}
 
 	#[test]
@@ -768,8 +875,9 @@ mod tests {
 			let svg = decode(&session_tile(&s, None, false, false));
 			for size in svg.split("font-size=\"").skip(1) {
 				let px: i32 = size.split('"').next().unwrap().parse().unwrap();
-				// 144 px canvas -> 64 px key: 26 lands as ~11.5 real px.
-				assert!(px >= 26, "{title}: {px}px");
+				// 144 px canvas -> 64 px key: 22 lands as ~10 real px (only for one very long
+				// word); normal phrases get 28 (~12 px).
+				assert!(px >= 22, "{title}: {px}px");
 			}
 		}
 	}
@@ -903,7 +1011,10 @@ mod tests {
 			false,
 			Some("then <push>"),
 		));
-		assert!(tile.contains(">Queued<"), "queued follow-up marked");
+		assert!(
+			tile.contains(">Queued:<"),
+			"queued follow-up marked: {tile}"
+		);
 		let choice = decode(
 			&strip(
 				&Takeover::Choice {

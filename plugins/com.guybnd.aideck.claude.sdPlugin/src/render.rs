@@ -155,6 +155,42 @@ fn cap(w: &str, max: usize) -> String {
 	shorten(&(first + c.as_str()), max)
 }
 
+/// Words a cut phrase shouldn't end on.
+const DANGLING: &[&str] = &[
+	"a", "an", "the", "for", "to", "of", "and", "or", "with", "in", "on", "at", "from", "by",
+	"that", "which", "is", "are", "my", "our", "your", "its", "into",
+];
+
+/// A readable phrase for a key: leading chat filler dropped ("yes, set up the deck relay that
+/// reads..." -> "Set up the deck relay"), at most `max_words` words, first letter capitalised,
+/// trailing punctuation trimmed. Empty when nothing is left.
+pub(crate) fn phrase(text: &str, max_words: usize) -> String {
+	let words: Vec<&str> = text
+		.split_whitespace()
+		.skip_while(|w| {
+			let bare = w
+				.trim_matches(|c: char| !c.is_alphanumeric())
+				.to_lowercase();
+			bare.is_empty() || FILLER.contains(&bare.as_str())
+		})
+		.take(max_words)
+		.collect();
+	// Don't end on a dangling joiner ("Explore a Claude mod for").
+	let mut words = words;
+	while words.len() > 1
+		&& DANGLING.contains(
+			&words[words.len() - 1]
+				.trim_matches(|c: char| !c.is_alphanumeric())
+				.to_lowercase()
+				.as_str(),
+		) {
+		words.pop();
+	}
+	let joined = words.join(" ");
+	let trimmed = joined.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '?');
+	cap(trimmed, usize::MAX)
+}
+
 /// [`meaningful_words`], falling back to the whole text cut to `max`
 /// ("Review last test" -> ["Review", "Last"]).
 pub(crate) fn short_words(text: &str, count: usize, max: usize) -> Vec<String> {
@@ -646,6 +682,19 @@ mod tests {
 		assert_eq!(short_words("Partly. ok", 1, 7), ["Partly"]);
 		assert!(meaningful_words("thanks so much", 1, 7) == ["Much"]);
 		assert!(meaningful_words("ok thanks!", 1, 7).is_empty());
+		assert_eq!(
+			phrase("yes, set up the deck relay that reads threads", 5),
+			"Set up the deck relay"
+		);
+		assert_eq!(phrase("ok thanks!", 5), "");
+		assert_eq!(
+			phrase("Explore a Claude mod for deck integration", 5),
+			"Explore a Claude mod"
+		);
+		assert_eq!(
+			phrase("review last test, then merge.", 5),
+			"Review last test, then merge"
+		);
 		assert_eq!(short_words("", 2, 7), [""]);
 	}
 

@@ -327,6 +327,9 @@ pub struct Hud {
 	pub value: String,
 	/// 0..=1 for a level bar (volume, mic).
 	pub level: Option<f32>,
+	/// One whole unit per key (small label, big text) instead of title/value spread over the
+	/// keys, e.g. browsing: ("Session", "4/22") | ("", "Relay") | ("", "● Open").
+	pub units: Vec<(String, String)>,
 }
 
 /// How long knob feedback stays up.
@@ -338,6 +341,7 @@ impl Hud {
 			title: title.into(),
 			value: value.into(),
 			level: None,
+			units: Vec::new(),
 		}
 	}
 
@@ -352,6 +356,7 @@ impl Hud {
 				format!("{}%", (level * 100.0).round() as u32)
 			},
 			level: Some(if muted { 0.0 } else { level }),
+			units: Vec::new(),
 		}
 	}
 }
