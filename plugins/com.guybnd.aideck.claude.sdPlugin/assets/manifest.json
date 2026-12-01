@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.15.1",
+	"Version": "0.15.4",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -314,6 +314,21 @@
 			"SupportedInMultiActions": false,
 			"Tooltip": "Live Claude Code usage from its local logs (no network): the current 5-hour window's cost, tokens and time to reset, today, or the last 7 days. Press to switch. Shows the plan % too when the Claude app has a fresh one.",
 			"UUID": "com.guybnd.aideck.claude.usage"
+		},
+		{
+			"Icon": "icons/notifications",
+			"Name": "Notifications",
+			"States": [
+				{
+					"Image": "icons/notifications"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "Deck notifications on / needs-you only / muted. Tap to mute or unmute, hold to cycle. Sound, volume, which events notify and how they show are in AI Dock's Sessions tab, Notifications.",
+			"UUID": "com.guybnd.aideck.claude.notifications"
 		},
 		{
 			"Icon": "icons/thread",

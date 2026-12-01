@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 /// How long a question waits for a key press.
 pub const ASK_WAIT: Duration = Duration::from_secs(5 * 60);
-/// How long a message stays up unless dismissed.
-pub const MESSAGE_TTL: Duration = Duration::from_secs(10 * 60);
+/// The old fixed length of a message (tests; the notification settings set it now).
+#[cfg(test)]
+const MESSAGE_TTL: Duration = Duration::from_secs(10 * 60);
 pub const MAX_OPTIONS: usize = 3;
 
 struct Question {
@@ -20,7 +21,8 @@ struct Question {
 }
 
 static QUESTIONS: Mutex<Vec<Question>> = Mutex::new(Vec::new());
-static MESSAGE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// Text, when it went up, how long it stays (None = until dismissed).
+static MESSAGE: Mutex<Option<(String, Instant, Option<Duration>)>> = Mutex::new(None);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Set by the plugin when at least one Answer key is on screen.
 pub static ANSWER_KEYS_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -50,7 +52,7 @@ pub fn shown(now: Instant) -> Option<Shown> {
 	}
 	let mut message = MESSAGE.lock().unwrap();
 	match &*message {
-		Some((text, at)) if now.saturating_duration_since(*at) < MESSAGE_TTL => {
+		Some((text, at, ttl)) if ttl.is_none_or(|t| now.saturating_duration_since(*at) < t) => {
 			Some(Shown::Message(text.clone()))
 		}
 		Some(_) => {
@@ -61,8 +63,9 @@ pub fn shown(now: Instant) -> Option<Shown> {
 	}
 }
 
-pub fn notify(text: &str) {
-	*MESSAGE.lock().unwrap() = Some((text.trim().to_owned(), Instant::now()));
+/// Put a message up for `ttl` (None = until dismissed). fork: length from the notification settings.
+pub fn notify_for(text: &str, ttl: Option<Duration>) {
+	*MESSAGE.lock().unwrap() = Some((text.trim().to_owned(), Instant::now(), ttl));
 	changed();
 }
 
@@ -132,10 +135,17 @@ mod tests {
 		assert!(ask("Q", &[], ASK_WAIT).is_err());
 		assert!(ask("Q", &vec!["x".to_owned(); 4], ASK_WAIT).is_err());
 
-		notify("Build done");
+		notify_for("Build done", Some(MESSAGE_TTL));
 		assert_eq!(shown(now), Some(Shown::Message("Build done".into())));
 		assert_eq!(shown(Instant::now() + MESSAGE_TTL), None, "messages expire");
-		notify("again");
+		notify_for("forever", None);
+		assert_eq!(
+			shown(Instant::now() + MESSAGE_TTL * 100),
+			Some(Shown::Message("forever".into()))
+		);
+		notify_for("short", Some(Duration::from_secs(5)));
+		assert_eq!(shown(Instant::now() + Duration::from_secs(6)), None);
+		notify_for("again", Some(MESSAGE_TTL));
 		assert!(dismiss());
 		assert!(!dismiss());
 

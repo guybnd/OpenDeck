@@ -152,7 +152,8 @@ body {
 .ad-seg-item:hover {
 	color: var(--ad-ink-2);
 }
-.ad-seg-item[aria-selected="true"] {
+.ad-seg-item[aria-selected="true"],
+.ad-seg-item[aria-pressed="true"] {
 	color: var(--ad-ink);
 	background: var(--ad-s3);
 	box-shadow:
