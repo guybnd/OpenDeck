@@ -76,7 +76,16 @@ if ($Test) {
 		$sharedTarget = Join-Path $env:LOCALAPPDATA 'aideck\t\app'
 		$td = @('--target-dir', $sharedTarget)
 		Write-Host "Worktree: sharing cargo target dir $sharedTarget" -ForegroundColor DarkGray
-	}
+		# fork (AIDECK-71): cargo hashes a workspace member's units relative to its workspace root, so every worktree
+		# lands on the same opendeck / aideck-claude unit dirs in the shared target dir. Each -Test then sees another
+		# worktree's sources (other mtimes, other target\plugins) and rebuilds the crate and reruns its build script
+		# (which rebuilds every bundled plugin). A per-worktree codegen-units value on just these crates gives each
+		# worktree its own units; deps keep one shared hash. 256 is the dev default, so 256..511 only adds CGUs.
+		$sha = [Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($gitDir.ToLowerInvariant()))
+		$cgu = 256 + $sha[0]
+		$appTd = $td + @('--config', "profile.dev.package.opendeck.codegen-units=$cgu")
+		$claudeTd = $td + @('--config', "profile.dev.package.aideck-claude.codegen-units=$cgu")
+	} else { $appTd = @(); $claudeTd = @() }
 	$whisperDir = 'plugins/com.guybnd.aideck.whisper.sdPlugin'
 	$whisperTarget = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'aideck\t\w' } else { 'target' }
 	$runWhisper = [bool]$Whisper
@@ -108,18 +117,18 @@ if ($Test) {
 		# rustfmt.toml's Unix setting would flag every file. CI (Linux) still enforces LF.
 		@{ Name = 'cargo fmt'; Dir = 'src-tauri'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		# fork: --locked fails if Cargo.lock is stale instead of silently re-resolving deps.
-		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Area = @('src-tauri/'); Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
-		@{ Name = 'cargo test'; Dir = 'src-tauri'; Area = @('src-tauri/'); Cmd = { cargo test --locked @td } },
+		@{ Name = 'cargo clippy'; Dir = 'src-tauri'; Area = @('src-tauri/'); Cmd = { cargo clippy --locked @appTd --all-targets -- -D warnings } },
+		@{ Name = 'cargo test'; Dir = 'src-tauri'; Area = @('src-tauri/'); Cmd = { cargo test --locked @appTd } },
 		# fork: our own plugins carry their own tests.
 		@{ Name = 'claude plugin fmt'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
-		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Area = @('plugins/com.guybnd.aideck.claude.sdPlugin/'); Cmd = { cargo clippy --locked @td --all-targets -- -D warnings } },
-		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Area = @('plugins/com.guybnd.aideck.claude.sdPlugin/'); Cmd = { cargo test --locked @td } },
+		@{ Name = 'claude plugin clippy'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Area = @('plugins/com.guybnd.aideck.claude.sdPlugin/'); Cmd = { cargo clippy --locked @claudeTd --all-targets -- -D warnings } },
+		@{ Name = 'claude plugin test'; Dir = 'plugins\com.guybnd.aideck.claude.sdPlugin'; Area = @('plugins/com.guybnd.aideck.claude.sdPlugin/'); Cmd = { cargo test --locked @claudeTd } },
 		@{ Name = 'plugin sync test'; Dir = '.'; Area = @('src-tauri/build'); Cmd = { rustc --edition 2024 --test src-tauri\build\plugin_sync.rs -o "$env:TEMP\plugin_sync_test.exe"; if ($LASTEXITCODE -eq 0) { & "$env:TEMP\plugin_sync_test.exe" } } },
 		@{ Name = 'whisper plugin fmt'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo fmt --check -- --config newline_style=Auto } },
 		@{ Name = 'whisper plugin clippy'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo clippy --locked --target-dir $whisperTarget --all-targets -- -D warnings } },
 		@{ Name = 'whisper plugin test'; Dir = 'plugins\com.guybnd.aideck.whisper.sdPlugin'; Cmd = { cargo test --locked --target-dir $whisperTarget } },
 		@{ Name = 'deno lint'; Dir = '.'; Cmd = { deno lint } },
-		@{ Name = 'deno test (fork)'; Dir = '.'; Cmd = { deno test --no-check scripts/fork/tests } },
+		@{ Name = 'deno test (fork)'; Dir = '.'; Cmd = { deno test --no-check --allow-read=scripts/fork scripts/fork/tests } },
 		# ~3 min (hundreds of git spawns), so only when cleanup.ps1 or its test changed since main.
 		@{ Name = 'cleanup script test'; Dir = '.'; Cmd = {
 				git diff --quiet origin/main -- scripts/fork/cleanup.ps1 scripts/fork/tests/cleanup_test.ps1
