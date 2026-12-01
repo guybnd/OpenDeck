@@ -6,12 +6,18 @@ import {
 	counts,
 	describeEvent,
 	digest,
+	doing,
 	duration,
 	EVENTS_KEPT,
+	groups,
+	OLD_DONE_MS,
+	humanText,
 	type FeedEvent,
 	type FeedSession,
 	mergeEvents,
+	shownEvents,
 	timerLabel,
+	tokens,
 	usageTone,
 } from "../../../src/lib/fork/missionControl.ts";
 
@@ -102,4 +108,46 @@ Deno.test("event lines and usage tones", () => {
 	assert.equal(usageTone(41), "ok");
 	assert.equal(usageTone(68), "warn");
 	assert.equal(usageTone(90), "high");
+});
+
+Deno.test("humanText strips tool envelopes down to what a person typed", () => {
+	assert.equal(humanText("fix  the deck"), "fix the deck");
+	assert.equal(
+		humanText(`<wake reason="mention"><thread><message trigger="true" author="Guy">can you &#34;add&#34; a test?</message></thread><system-note>x</system-note></wake>`),
+		'can you "add" a test?',
+	);
+	assert.equal(humanText(`<coordinator-relay><relay><cited author="user">looks trash</cited><note>fix it</note></relay></coordinator-relay>`), "looks trash");
+	assert.equal(humanText("<task-notification> <task-id>by1</task-id></task-notification>"), "");
+	assert.equal(humanText(`<wake reason="mention" current-time="2026-12-01T03:04:37Z"> <project id="chan_x" type="project">…`), "", "cut-off envelope");
+	assert.equal(humanText(null), "");
+	const events = [
+		{ t: 1, session: "a", name: "a", kind: "prompt" as const, text: "<task-notification>x</task-notification>" },
+		{ t: 2, session: "a", name: "a", kind: "prompt" as const, text: "hi" },
+		{ t: 3, session: "a", name: "a", kind: "done" as const, text: "" },
+	];
+	assert.deepEqual(shownEvents(events).map((e) => e.t), [2, 3]);
+});
+
+Deno.test("tokens stay short at any size", () => {
+	assert.deepEqual([850, 12_400, 1_234_000, 497_700_000, 3_650_800_000].map(tokens), ["850 tok", "12k tok", "1.2M tok", "498M tok", "3.7B tok"]);
+});
+
+Deno.test("board groups: needs you, working, recent done; old done and idle fold", () => {
+	const g = groups([
+		s("w", "working", 5),
+		s("old", "done", OLD_DONE_MS + 1),
+		s("new", "done", 60_000),
+		s("newer", "done", 1_000),
+		s("ask", "waiting", 3),
+		s("idle", "idle", 10),
+	]);
+	assert.deepEqual(g.needsYou.map((x) => x.id), ["ask"]);
+	assert.deepEqual(g.working.map((x) => x.id), ["w"]);
+	assert.deepEqual(g.done.map((x) => x.id), ["newer", "new"]);
+	assert.deepEqual(g.earlier.map((x) => x.id), ["old", "idle"]);
+	assert.equal(doing("Bash npm test"), "Running npm test");
+	assert.equal(doing("Edit audio.rs"), "Editing audio.rs");
+	assert.equal(doing("Thinking"), "Thinking");
+	assert.equal(doing(null), "Working");
+	assert.equal(humanText('<project_claude_message session="session_01HX6DZRcgKMYqcPpbxZQ6x'), "", "cut-off tag");
 });

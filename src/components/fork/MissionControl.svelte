@@ -12,7 +12,7 @@
 	import SessionCard from "./SessionCard.svelte";
 
 	import { act, feedState, liveUsage, newSession, setBoardShown, startFeed, watching } from "$lib/fork/feedStore";
-	import { AWAY_MS, boardOrder, counts, describeEvent, digest, duration, tokens, usageTone } from "$lib/fork/missionControl";
+	import { AWAY_MS, boardOrder, counts, groups, describeEvent, digest, duration, shownEvents, tokens, usageTone } from "$lib/fork/missionControl";
 
 	import { onDestroy, onMount } from "svelte";
 
@@ -45,9 +45,38 @@
 
 	$: feed = $feedState.feed;
 	$: sessions = feed ? boardOrder(feed.sessions) : [];
+	$: board = groups(sessions);
+	$: sections = [
+		{ title: "Needs you", list: board.needsYou, tone: "text-amber-300" },
+		{ title: "Working", list: board.working, tone: "text-sky-300" },
+		{ title: "Done", list: board.done, tone: "text-emerald-300" },
+	];
+	let earlierOpen = false;
 	$: tally = counts(sessions);
 	$: pendingFor = (id: string) => feed?.pending.find((p) => p.session_id == id);
-	$: recent = [...$feedState.events].reverse().slice(0, 40);
+	$: recent = shownEvents($feedState.events).reverse().slice(0, 40);
+	// The app's plan % only leads while it's fresh; a days-old number misleads.
+	$: planFresh = !!feed?.usage && !feed.usage.stale && (feed.usage.five_hour != null || feed.usage.week != null);
+	$: blockPct = $liveUsage?.block
+		? Math.min(100, Math.max(0, ((Date.now() - $liveUsage.block.startMs) / ($liveUsage.block.endMs - $liveUsage.block.startMs)) * 100))
+		: 0;
+
+	const MIRROR_OPEN = "aidock.mirrorOpen";
+	let mirrorOpen = (() => {
+		try {
+			return localStorage.getItem(MIRROR_OPEN) == "1";
+		} catch {
+			return false;
+		}
+	})();
+	function saveMirror(open: boolean) {
+		try {
+			localStorage.setItem(MIRROR_OPEN, open ? "1" : "0");
+		} catch {
+			// Per-viewer convenience only.
+		}
+	}
+	$: saveMirror(mirrorOpen);
 
 	// You're here when the window is focused on this tab. Leaving starts an away stretch; coming back
 	// after AWAY_MS shows what happened in between.
@@ -202,25 +231,39 @@
 			</div>
 		{/if}
 
-		<div class="grid items-start gap-3" style="grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));">
-			{#each sessions as session (session.id)}
-				<SessionCard {session} pending={pendingFor(session.id)} deckAnswers={feed?.deck_answers ?? false} />
-			{/each}
-		</div>
+		{#each sections as { title, list, tone } (title)}
+			{#if list.length}
+				<h3 class="mt-1 text-xs font-semibold uppercase tracking-wide {tone}">{title} · {list.length}</h3>
+				<!-- Masonry columns: cards of different heights pack without holes. -->
+				<div style="columns: 20rem; column-gap: 0.75rem;">
+					{#each list as session (session.id)}
+						<div class="mb-3 break-inside-avoid">
+							<SessionCard {session} pending={pendingFor(session.id)} deckAnswers={feed?.deck_answers ?? false} />
+						</div>
+					{/each}
+				</div>
+			{/if}
+		{/each}
+
+		{#if board.earlier.length}
+			<details class="rounded-xl border border-neutral-700/70 bg-neutral-800/40 px-4 py-2" bind:open={earlierOpen}>
+				<summary class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-neutral-400">
+					Earlier · {board.earlier.length} finished or idle
+				</summary>
+				<ul class="mt-1 divide-y divide-neutral-700/60">
+					{#each board.earlier as session (session.id)}
+						<SessionCard {session} pending={undefined} compact />
+					{/each}
+				</ul>
+			</details>
+		{/if}
 	</section>
 
 	<!-- Side panel -->
-	<aside class="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto">
-		{#if device && profile}
-			<div class="rounded-xl border border-neutral-700 bg-neutral-800/50 p-3">
-				<h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Your deck, live</h3>
-				<DeckMirror {device} {profile} width={290} />
-			</div>
-		{/if}
-
+	<aside class="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto overflow-x-hidden">
 		<div class="rounded-xl border border-neutral-700 bg-neutral-800/50 p-3">
 			<h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Usage</h3>
-			{#if feed?.usage}
+			{#if planFresh && feed?.usage}
 				{#each [["5-hour", feed.usage.five_hour], ["Weekly", feed.usage.week]] as [label, pct]}
 					{#if pct != null}
 						<div class="mb-2">
@@ -231,28 +274,37 @@
 						</div>
 					{/if}
 				{/each}
-				<p class="text-xs" class:text-amber-400={feed.usage.stale} class:text-neutral-500={!feed.usage.stale}>
-					From the Claude app, {duration(feed.now_ms - feed.usage.at_ms)} ago{feed.usage.stale ? ": open its usage panel to refresh" : ""}
-				</p>
-			{:else if !$liveUsage}
-				<p class="text-sm text-neutral-500">No usage yet. Open the usage panel in the Claude app once.</p>
 			{/if}
 			{#if $liveUsage}
-				<div class="mt-2 border-t border-neutral-700 pt-2 text-sm">
-					{#if $liveUsage.block}
-						<div class="flex justify-between">
-							<span>This block</span><span class="tabular-nums">{money($liveUsage.block.costUsd)} · {tokens($liveUsage.block.totalTokens)}</span>
+				{#if $liveUsage.block}
+					<div class="mb-2">
+						<div class="flex justify-between text-sm">
+							<span>This 5-hour window</span><span class="tabular-nums">{money($liveUsage.block.costUsd)}</span>
 						</div>
-						<div class="flex justify-between text-neutral-400">
-							<span>Resets in</span><span class="tabular-nums">{duration($liveUsage.block.endMs - Date.now())}</span>
+						<div class="h-1.5 rounded bg-neutral-700" title="Time through the window">
+							<div class="h-1.5 rounded bg-sky-500" style="width: {blockPct}%"></div>
 						</div>
-					{/if}
-					<div class="flex justify-between text-neutral-400">
-						<span>Today</span><span class="tabular-nums">{money($liveUsage.today.costUsd)} · {tokens($liveUsage.today.totalTokens)}</span>
+						<div class="mt-1 flex justify-between text-xs text-neutral-400">
+							<span class="tabular-nums">{tokens($liveUsage.block.totalTokens)}</span>
+							<span class="tabular-nums">resets in {duration($liveUsage.block.endMs - Date.now())}</span>
+						</div>
 					</div>
-					<p class="mt-1 text-xs text-neutral-500">Live from local Claude Code logs, at API list price</p>
+				{:else}
+					<p class="mb-2 text-sm text-neutral-400">No Claude Code use in the last 5 hours.</p>
+				{/if}
+				<div class="flex justify-between text-sm text-neutral-300">
+					<span>Today</span><span class="tabular-nums">{money($liveUsage.today.costUsd)} · {tokens($liveUsage.today.totalTokens)}</span>
 				</div>
+				<div class="flex justify-between text-sm text-neutral-400">
+					<span>Last 7 days</span><span class="tabular-nums">{money($liveUsage.week.costUsd)} · {tokens($liveUsage.week.totalTokens)}</span>
+				</div>
+			{:else if !planFresh}
+				<p class="text-sm text-neutral-500">No usage yet.</p>
 			{/if}
+			<p class="mt-2 text-xs text-neutral-500">
+				{#if $liveUsage}Live from local Claude Code logs (cost at API list price).{/if}
+				{#if planFresh && feed?.usage}Plan % from the Claude app, {duration(feed.now_ms - feed.usage.at_ms)} ago.{/if}
+			</p>
 		</div>
 
 		<div class="flex min-h-40 flex-col rounded-xl border border-neutral-700 bg-neutral-800/50 p-3">
@@ -265,13 +317,20 @@
 					<li class="flex gap-2">
 						<span class="w-11 shrink-0 tabular-nums text-xs leading-5 text-neutral-500">{clock(e.t)}</span>
 						<span class="mt-1.5 h-2 w-2 shrink-0 rounded-full {KIND_DOT[e.kind] ?? 'bg-neutral-500'}"></span>
-						<span class="min-w-0">
+						<span class="line-clamp-3 min-w-0 break-words">
 							<span class="font-medium">{e.name}</span>
-							<span class="break-words text-neutral-400">{describeEvent(e)}</span>
+							<span class="text-neutral-400">{describeEvent(e)}</span>
 						</span>
 					</li>
 				{/each}
 			</ul>
 		</div>
+
+		{#if device && profile}
+			<details class="rounded-xl border border-neutral-700 bg-neutral-800/50 p-3" bind:open={mirrorOpen}>
+				<summary class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-neutral-400">Your deck, live</summary>
+				<div class="mt-2 overflow-hidden"><DeckMirror {device} {profile} width={280} /></div>
+			</details>
+		{/if}
 	</aside>
 </div>
