@@ -626,13 +626,47 @@ pub fn cli_dump() -> i32 {
 					.count(),
 				parsed
 			);
+			let now = crate::usage::now_ms();
+			let mut live_used = false;
+			match crate::projects::read() {
+				Some((state, ms)) => {
+					let age_s = now.saturating_sub(ms) / 1000;
+					let live = now.saturating_sub(ms) < crate::projects::FRESH_MS;
+					println!(
+						"projects mod: {} projects, {} threads, {age_s}s old ({})",
+						state.projects.len(),
+						state.threads.len(),
+						if live {
+							"live, used"
+						} else {
+							"stale, relay used"
+						}
+					);
+					if live {
+						live_used = true;
+						let (snaps, names, decisions) = crate::projects::snapshots(&state);
+						for snap in &snaps {
+							relay::merge(&mut book, snap, true);
+						}
+						for t in book.threads.iter_mut() {
+							if let Some(n) = names.get(&t.project_id).filter(|n| !n.is_empty()) {
+								t.project.clone_from(n);
+							}
+						}
+						println!("{} open decision cards", decisions.len());
+					}
+				}
+				None => println!("projects mod: no state file"),
+			}
 			match relay::path() {
 				None => println!(
 					"relay: not set up (AIDECK_RELAY_FILE or %LOCALAPPDATA%\\aideck\\relay.txt)"
 				),
 				Some(path) => match relay::Watch::default().poll() {
 					Some(snap) => {
-						relay::merge(&mut book, &snap, true);
+						if !live_used {
+							relay::merge(&mut book, &snap, true);
+						}
 						println!("relay: {} ({} threads)", path.display(), snap.threads.len());
 					}
 					None => println!("relay: {} unreadable", path.display()),

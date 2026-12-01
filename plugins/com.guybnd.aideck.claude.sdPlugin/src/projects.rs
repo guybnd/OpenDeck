@@ -24,10 +24,15 @@ use crate::relay::{Row, Snapshot};
 /// The mod writes at least every 30 s; older than this, the relay file is used instead.
 pub const FRESH_MS: u64 = 2 * 60 * 1000;
 
+/// A string field the mod may write as `null`: read as "".
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+	Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Project {
 	pub id: String,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "text")]
 	pub name: String,
 }
 
@@ -35,7 +40,7 @@ pub struct Project {
 pub struct Decision {
 	/// The card's message id (also its decision id).
 	pub id: String,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "text")]
 	pub question: String,
 	#[serde(default)]
 	pub options: Vec<String>,
@@ -47,15 +52,15 @@ pub struct Decision {
 pub struct ThreadRow {
 	pub id: String,
 	pub project: String,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "text")]
 	pub title: String,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "text")]
 	pub status: String,
 	#[serde(default)]
 	pub working: bool,
 	#[serde(default)]
 	pub unread: u32,
-	#[serde(default, rename = "lastActivity")]
+	#[serde(default, rename = "lastActivity", deserialize_with = "text")]
 	pub last_activity: String,
 	#[serde(default)]
 	pub decision: Option<Decision>,
@@ -250,7 +255,7 @@ mod tests {
 	  {"id":"cmsg_1","project":"chan_A","title":"Explore a Claude mod","status":"needs_input","working":false,"unread":2,
 	   "lastActivity":"2026-12-01T12:59:00Z","preview":"Which?","decision":{"id":"cmsg_card","question":"Ship it?","options":["Yes","No"],"recommended":0}},
 	  {"id":"cmsg_2","project":"chan_A","title":"Visual design","status":"idle","working":false,"unread":1,"lastActivity":"2026-12-01T12:00:00Z","preview":null,"decision":null},
-	  {"id":"cmsg_3","project":"chan_A","title":"Old","status":"idle","working":false,"unread":0,"lastActivity":"2026-12-01T10:00:00Z"},
+	  {"id":"cmsg_3","project":"chan_A","title":null,"status":"idle","working":false,"unread":0,"lastActivity":null},
 	  {"id":"cmsg_4","project":"chan_A","title":"Busy","status":"idle","working":true,"unread":0,"lastActivity":"2026-12-01T10:00:00Z"}
 	 ]}"#;
 
