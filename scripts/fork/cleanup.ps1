@@ -137,8 +137,7 @@ function Get-Worktrees {
 }
 
 if (-not $DryRun) { [void](Invoke-Git -C $main worktree prune) }
-$procs = @()
-try { $procs = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID }) } catch { }
+$procs = $null  # loaded on first need: Win32_Process takes seconds
 
 $gone = @()
 foreach ($wt in (Get-Worktrees)) {
@@ -152,6 +151,7 @@ foreach ($wt in (Get-Worktrees)) {
 	$ref = if ($wt.Branch) { "refs/heads/$($wt.Branch)" } else { $wt.Head }
 	$why = Test-Merged $wt.Branch $wt.Head $ref $wt.Path
 	if ($why) { $kept.Add("$label - $why"); continue }
+	if ($null -eq $procs) { $procs = @(); try { $procs = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID }) } catch { } }
 	$user = $procs | Where-Object { ("$($_.ExecutablePath)" -like "$($wt.Path)\*") -or ("$($_.CommandLine)" -like "*$($wt.Path)*") } | Select-Object -First 1
 	if ($user) { $kept.Add("$label - in use by $($user.Name) ($($user.ProcessId))"); continue }
 	if (-not $DryRun) {
@@ -170,11 +170,16 @@ foreach ($wt in (Get-Worktrees)) {
 # Deleted only when every file outside build-output folders has content git already stores (so nothing unsaved
 # is lost). Links outside build output, folders with a .git, and anything unreadable are kept.
 $buildDirs = @('target', 'node_modules', '.svelte-kit', '.deno', '.vite', 'plugins-build')
-# git reads stdin lines with CRLF stripped; send UTF-8 so non-ASCII paths survive Windows PowerShell's pipe.
-$OutputEncoding = New-Object System.Text.UTF8Encoding $false
+# Feed git's stdin from a BOM-free temp file: Windows PowerShell 5.1's native pipe prepends a BOM to UTF-8.
 function Invoke-GitStdin([string[]]$lines, [string[]]$gitArgs) {
-	$out = @($lines | & git @gitArgs 2>&1 | ForEach-Object { "$_" })
-	[pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Out = $out }
+	$in = [IO.Path]::GetTempFileName(); $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
+	try {
+		[IO.File]::WriteAllLines($in, $lines, (New-Object System.Text.UTF8Encoding $false))
+		$quoted = $gitArgs | ForEach-Object { '"' + $_ + '"' }
+		$p = Start-Process git -ArgumentList $quoted -NoNewWindow -Wait -PassThru -RedirectStandardInput $in -RedirectStandardOutput $out -RedirectStandardError $err
+		$text = @([IO.File]::ReadAllLines($out)) + @([IO.File]::ReadAllLines($err))
+		[pscustomobject]@{ Ok = ($p.ExitCode -eq 0); Out = @($text | Where-Object { $_ }) }
+	} finally { Remove-Item $in, $out, $err -Force -ErrorAction SilentlyContinue }
 }
 function Get-LeftoverReason([string]$p) {
 	$top = Get-Item -LiteralPath $p -Force
