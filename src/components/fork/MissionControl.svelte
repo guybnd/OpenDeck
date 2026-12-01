@@ -330,12 +330,13 @@
 			{/if}
 		</div>
 
-		<div class="ad-panel flex min-h-40 shrink-0 flex-col p-4">
+		<!-- Activity takes the rest of the sidebar and scrolls inside; min height keeps it usable in short windows. -->
+		<div class="ad-panel flex min-h-56 flex-1 flex-col p-4">
 			<h3 class="ad-label mb-3">Activity</h3>
 			{#if recent.length == 0}
 				<p class="text-[13px] text-neutral-500">Nothing yet.</p>
 			{/if}
-			<ul class="flex flex-col gap-2.5 text-[13px] leading-5">
+			<ul class="-mr-2 flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-2 text-[13px] leading-5">
 				{#each recent as e (e.t + e.session + e.kind + e.text)}
 					<li class="flex gap-2">
 						<span class="ad-mono w-10 shrink-0 text-[11px] tabular-nums text-neutral-500">{clock(e.t)}</span>
