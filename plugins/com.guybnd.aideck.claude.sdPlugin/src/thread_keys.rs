@@ -77,7 +77,7 @@ fn poll_once(initial: bool) -> Vec<Thread> {
 			let why = outcome.error.unwrap_or_default();
 			log::warn!("projects: answer {} failed: {why}", outcome.id);
 			crate::deck::notify_for(
-				&format!("Couldn't answer from the deck: {why}"),
+				&format!("Couldn't send from the deck: {why}"),
 				Some(Duration::from_secs(8)),
 			);
 		}
