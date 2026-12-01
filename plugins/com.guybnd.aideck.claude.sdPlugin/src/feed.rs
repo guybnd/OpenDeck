@@ -259,6 +259,12 @@ struct ActBody {
 	id: Option<u64>,
 	#[serde(default)]
 	session: Option<String>,
+	/// fork: notify_set / notify_test.
+	#[serde(default)]
+	settings: Option<Value>,
+	/// fork: notify_mode.
+	#[serde(default)]
+	mode: Option<crate::notify::Mode>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -269,6 +275,12 @@ pub enum Command {
 	/// Finished session looked at: back to idle.
 	Seen(String),
 	InstallHooks,
+	/// Save the notification settings.
+	NotifySet(crate::notify::Settings),
+	/// Play the sound these settings pick (Mission Control's Test).
+	NotifyTest(crate::notify::Settings),
+	/// The deck's quick toggle: on / needs you / muted.
+	NotifyMode(crate::notify::Mode),
 }
 
 /// Parse an action. Err = reason it was refused.
@@ -291,6 +303,20 @@ pub fn parse_act(body: &[u8], token_ok: impl Fn(&str) -> bool) -> Result<Command
 		"open" => session().map(Command::Open),
 		"seen" => session().map(Command::Seen),
 		"install_hooks" => Ok(Command::InstallHooks),
+		"notify_set" | "notify_test" => {
+			let settings: crate::notify::Settings = act
+				.settings
+				.clone()
+				.map(serde_json::from_value)
+				.ok_or("no settings")?
+				.map_err(|_| "bad settings")?;
+			Ok(if act.action == "notify_set" {
+				Command::NotifySet(settings)
+			} else {
+				Command::NotifyTest(settings)
+			})
+		}
+		"notify_mode" => act.mode.map(Command::NotifyMode).ok_or("no mode"),
 		_ => Err("unknown action"),
 	}
 }
@@ -410,5 +436,33 @@ mod tests {
 			Err("unknown action")
 		);
 		assert_eq!(parse_act(b"nope", ok), Err("bad request"));
+		match parse_act(
+			br#"{"token":"secret","action":"notify_set","settings":{"volume":10,"style":"badge"}}"#,
+			ok,
+		) {
+			Ok(Command::NotifySet(s)) => {
+				assert_eq!(s.volume, 10);
+				assert_eq!(s.style, crate::notify::Style::Badge);
+			}
+			other => panic!("{other:?}"),
+		}
+		assert_eq!(
+			parse_act(br#"{"token":"secret","action":"notify_test"}"#, ok),
+			Err("no settings")
+		);
+		assert_eq!(
+			parse_act(
+				br#"{"token":"secret","action":"notify_set","settings":{"style":"loud"}}"#,
+				ok
+			),
+			Err("bad settings")
+		);
+		assert_eq!(
+			parse_act(
+				br#"{"token":"secret","action":"notify_mode","mode":"muted"}"#,
+				ok
+			),
+			Ok(Command::NotifyMode(crate::notify::Mode::Muted))
+		);
 	}
 }

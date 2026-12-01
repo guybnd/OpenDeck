@@ -11,6 +11,8 @@ mod hooks;
 mod logusage;
 mod mcp;
 mod menu;
+mod notify; // fork: notification settings
+mod notify_key;
 mod permissions;
 mod prompt_text;
 mod questions;
@@ -107,7 +109,6 @@ static HOME_VISIBLE: AtomicBool = AtomicBool::new(false);
 static BREATH: AtomicBool = AtomicBool::new(false);
 /// Knob feedback over the action row, until the instant.
 static HUD: Mutex<Option<(home::Hud, Instant)>> = Mutex::new(None);
-static LAST_CHIME: Mutex<Option<Instant>> = Mutex::new(None);
 /// Steer knob: a Claude menu it opened stays "open" until this time.
 static STEER_MENU_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Launchpad: recent project folders, newest first.
@@ -173,6 +174,12 @@ fn clamp_offset(sessions: usize, keys: usize) {
 async fn redraw() {
 	let groups = session_keys().await;
 	let sessions = STORE.lock().unwrap().sessions().to_vec();
+	// fork: a session you answered or looked at loses its notification mark.
+	for s in &sessions {
+		if matches!(s.state, sessions::State::Idle | sessions::State::Working) {
+			notify::clear(&notify::Target::Session(s.id.clone()));
+		}
+	}
 	clamp_offset(
 		sessions.len(),
 		groups.iter().map(Vec::len).max().unwrap_or(0),
@@ -193,10 +200,13 @@ async fn redraw() {
 	for keys in groups {
 		for (i, instance) in keys.iter().enumerate() {
 			let image = match sessions.get(offset + i) {
-				Some(session) => render::session_key(
-					session,
-					permissions::pending_for(&session.id).as_deref(),
-					selected.as_deref() == Some(session.id.as_str()),
+				Some(session) => notify::decorate_for(
+					render::session_key(
+						session,
+						permissions::pending_for(&session.id).as_deref(),
+						selected.as_deref() == Some(session.id.as_str()),
+					),
+					&notify::Target::Session(session.id.clone()),
 				),
 				None => render::empty_key(hooks || i > 0),
 			};
@@ -637,6 +647,18 @@ fn on_act(body: &[u8]) -> Result<String, &'static str> {
 			let done = hooks::settings_path().map(|p| hooks::install(&p));
 			refresh_hooks_installed();
 			matches!(done, Some(Ok(_)))
+		}
+		feed::Command::NotifySet(settings) => {
+			notify::set(settings);
+			true
+		}
+		feed::Command::NotifyTest(settings) => {
+			notify::play(settings);
+			true
+		}
+		feed::Command::NotifyMode(mode) => {
+			notify::set_mode(mode);
+			true
 		}
 	};
 	Ok(serde_json::json!({ "ok": ok }).to_string())
@@ -1181,7 +1203,21 @@ fn run_deck_call(call: mcp::Call) -> Result<String, String> {
 			if message.trim().is_empty() {
 				return Err("message is empty".to_owned());
 			}
-			deck::notify(&message);
+			// fork: the notification settings decide if (and how long) it shows.
+			let settings = notify::get();
+			let decision = notify::decide(
+				&settings,
+				notify::Event::DeckMessage,
+				"",
+				settings.quiet_when_focused && system::claude_focused(),
+			);
+			if decision.sound {
+				notify::sound();
+			}
+			if decision.show.is_none() {
+				return Ok("The user turned deck messages off in AI Dock's notification settings, so this was not shown. Say it in chat instead.".to_owned());
+			}
+			deck::notify_for(&message, settings.duration());
 			Ok("Shown on the deck.".to_owned())
 		}
 		mcp::Call::Ask { question, options } => {
@@ -1755,6 +1791,11 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 					followup::queued_for(&s.id).as_deref(),
 				),
 				None => render_home::empty_tile(hooks || i > 0),
+			};
+			// fork: notification flash / badge on the session's tile.
+			let image = match session {
+				Some(s) => notify::decorate_for(image, &notify::Target::Session(s.id.clone())),
+				None => image,
 			};
 			slot_map.insert(instance.instance_id.clone(), session.map(|s| s.id.clone()));
 			put(instance, image, sent).await;
@@ -2370,14 +2411,81 @@ async fn quick_tick() {
 	}
 }
 
-/// Hook event arrived: chime if a session just started needing you.
-fn maybe_chime(before: Option<sessions::State>, after: Option<sessions::State>) {
-	let now = Instant::now();
-	let mut last = LAST_CHIME.lock().unwrap();
-	if home::should_chime(before, after, *last, now, Duration::from_secs(3)) {
-		*last = Some(now);
-		std::thread::spawn(system::chime);
+/// Hook event arrived: notify if a session just started needing you or finished, as the
+/// notification settings say (sound, key flash / badge / strip).
+fn notify_session(
+	event: &sessions::HookEvent,
+	before: Option<sessions::State>,
+	after: Option<sessions::State>,
+) {
+	use notify::{Event, Style, Target};
+	let target = Target::Session(event.session_id.clone());
+	if before == after {
+		return;
 	}
+	// It moved on: its old mark goes.
+	notify::clear(&target);
+	let kind = if home::should_chime(before, after, None, Instant::now(), Duration::ZERO) {
+		Event::SessionWaiting
+	} else if after == Some(sessions::State::Done) {
+		Event::SessionDone
+	} else {
+		return;
+	};
+	let settings = notify::get();
+	let project = sessions::project_name(&event.cwd);
+	let focused = settings.quiet_when_focused && system::claude_focused();
+	let decision = notify::decide(&settings, kind, &project, focused);
+	match decision.show {
+		Some(Style::Strip) => {
+			let name = STORE
+				.lock()
+				.unwrap()
+				.sessions()
+				.iter()
+				.find(|s| s.id == event.session_id)
+				.map(sessions::Session::name)
+				.unwrap_or(project);
+			let what = if kind == Event::SessionWaiting {
+				"needs you"
+			} else {
+				"finished"
+			};
+			deck::notify_for(&format!("{name} {what}"), settings.duration());
+		}
+		Some(style) => notify::raise(target, style),
+		None => {}
+	}
+	if decision.sound {
+		notify::sound();
+	}
+}
+
+/// Notification marks or mode changed: redraw everything that can carry them.
+fn notify_changed() {
+	spawn_redraw();
+	if let Some(rt) = RUNTIME.get() {
+		rt.spawn(async {
+			thread_keys::redraw().await;
+			notify_key::redraw().await;
+		});
+	}
+}
+
+/// `GET /claude/notify`: the settings and the project names seen (sessions and replies).
+fn on_notify() -> String {
+	let mut projects: Vec<String> = STORE
+		.lock()
+		.unwrap()
+		.sessions()
+		.iter()
+		.map(|s| sessions::project_name(&s.cwd))
+		.chain(thread_keys::project_names())
+		.chain(notify::get().muted_projects)
+		.collect();
+	projects.sort_by_key(|p| p.to_lowercase());
+	projects.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+	notify::json(projects)
 }
 
 /// `aideck-claude.exe install-hooks | uninstall-hooks | hooks-status`: same installer as the
@@ -2504,7 +2612,7 @@ async fn main() -> OpenActionResult<()> {
 				feed::record_event(&event, before, after, session);
 				(changed, before, after)
 			};
-			maybe_chime(before, after);
+			notify_session(&event, before, after);
 			on_turn_end(&event, after);
 			if changed {
 				refresh_titles(false);
@@ -2524,6 +2632,7 @@ async fn main() -> OpenActionResult<()> {
 		talk: Box::new(on_talk),
 		feed: Box::new(on_feed),
 		act: Box::new(on_act),
+		notify: Box::new(on_notify),
 		usage: Box::new(usage_json),
 		// Runs on its own server thread, held while the deck shows the question.
 		ask: Box::new(|event| questions::wait(&event, questions::WAIT)),
@@ -2563,6 +2672,7 @@ async fn main() -> OpenActionResult<()> {
 
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
 	let _ = deck::ON_CHANGE.set(spawn_redraw);
+	let _ = notify::ON_CHANGE.set(notify_changed);
 	thread_keys::spawn();
 	let _ = questions::ON_CHANGE.set(spawn_redraw);
 
@@ -2575,6 +2685,7 @@ async fn main() -> OpenActionResult<()> {
 		}
 	});
 	register_action(SessionAction).await;
+	register_action(notify_key::NotifyKeyAction).await;
 	register_action(NeedsAction).await;
 	register_action(ShortcutAction::<0>).await;
 	register_action(ShortcutAction::<1>).await;
