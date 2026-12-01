@@ -43,6 +43,7 @@ subtasks:
   - AIDECK-72
   - AIDECK-73
   - AIDECK-75
+  - AIDECK-76
 ---
 > **TL;DR:** Bundled "AI Deck" plugin that shows Claude Code session state on N3 keys and controls sessions from the deck. Subtasks hold the pieces. Plan: docs/fork/PLAN.md, Phase 2.
 
