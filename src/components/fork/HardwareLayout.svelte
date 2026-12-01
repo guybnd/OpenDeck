@@ -9,6 +9,7 @@
 
 	import Key from "../Key.svelte";
 
+	import { slotContext } from "$lib/fork/deviceLayouts";
 	import { describeControl } from "$lib/fork/knob";
 
 	import { t } from "$lib/i18n";
@@ -32,10 +33,6 @@
 
 	let available = 0;
 	$: fit = available > 0 ? Math.min(1, available / (layout.width + PAD * 2)) : 1;
-
-	function context(item: LayoutItem): Context {
-		return { device: device.id, profile: profile.id, controller: item.controller, position: item.position };
-	}
 
 	function label(item: LayoutItem): string {
 		if (item.controller == "Encoder") return `${$t("device_view.encoder")} ${item.position + 1}`;
@@ -67,7 +64,7 @@
 				<div class="absolute flex items-center justify-center" class:hw-button={item.shape == "button"} style={`${place(item)} margin: ${PAD}px;`} role="row">
 					{#if item.controller == "Encoder"}
 						<Key
-							context={context(item)}
+							context={slotContext(device.id, profile.id, item)}
 							bind:inslot={profile.sliders[item.position]}
 							on:dragover={handleDragOver}
 							on:drop={(event) => handleDrop(event, "Encoder", item.position)}
@@ -79,7 +76,7 @@
 						/>
 					{:else}
 						<Key
-							context={context(item)}
+							context={slotContext(device.id, profile.id, item)}
 							bind:inslot={profile.keys[item.position]}
 							on:dragover={handleDragOver}
 							on:drop={(event) => handleDrop(event, "Keypad", item.position)}

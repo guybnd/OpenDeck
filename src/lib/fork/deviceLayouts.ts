@@ -100,3 +100,11 @@ export function findLayout(device: LayoutDevice): DeviceLayout | null {
 	layout.items.sort((a, b) => (a.navRow - b.navRow) || (a.navCol - b.navCol));
 	return layout;
 }
+
+/** The slot context for `item` on `profile`. Call it with the ids in the template
+ * (`slotContext(device.id, profile.id, item)`): Svelte only re-runs a template expression for
+ * variables it can see there, so a helper that reads `profile` itself keeps the first page's
+ * context after a page switch, and that page's keys never draw on the deck. */
+export function slotContext(device: string, profile: string, item: LayoutItem): { device: string; profile: string; controller: Controller; position: number } {
+	return { device, profile, controller: item.controller, position: item.position };
+}

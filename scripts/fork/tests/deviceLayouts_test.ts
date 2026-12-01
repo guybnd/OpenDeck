@@ -1,6 +1,6 @@
 // fork: tests for src/lib/fork/deviceLayouts.ts. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { findLayout, type LayoutDevice } from "../../../src/lib/fork/deviceLayouts.ts";
+import { findLayout, slotContext, type LayoutDevice } from "../../../src/lib/fork/deviceLayouts.ts";
 
 const n3: LayoutDevice = { id: "n3-ABC123", name: "Mirabox N3 (6603:1003)", rows: 3, columns: 3, encoders: 3 };
 
@@ -56,4 +56,9 @@ Deno.test("other devices fall back to the upstream grid", () => {
 	assert.equal(findLayout({ id: "sd-XYZ", name: "Stream Deck", rows: 3, columns: 5, encoders: 0 }), null);
 	assert.equal(findLayout({ ...n3, id: "sd-ABC" }), null);
 	assert.equal(findLayout({ ...n3, encoders: 0 }), null);
+});
+
+Deno.test("slot context carries the page it is on", () => {
+	const item = findLayout(n3)!.items.find((i) => i.controller == "Keypad" && i.position == 3)!;
+	assert.deepEqual(slotContext("n3-ABC123", "page 2", item), { device: "n3-ABC123", profile: "page 2", controller: "Keypad", position: 3 });
 });
