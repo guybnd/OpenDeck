@@ -192,6 +192,12 @@ pub async fn redraw() {
 		let book = BOOK.lock().unwrap();
 		(book.ordered(), book.unseen())
 	};
+	// fork: resolved from the project view: off these keys too.
+	let resolved = RESOLVED.lock().unwrap().clone();
+	let order: Vec<Thread> = order
+		.into_iter()
+		.filter(|t| !hidden(resolved.get(&t.key).copied(), t.at_ms))
+		.collect();
 	// Read (here or in the Claude app): its flash or badge goes.
 	for t in order.iter().filter(|t| t.seen) {
 		crate::notify::clear(&crate::notify::Target::Project(t.key.clone()));
@@ -264,19 +270,74 @@ async fn open(instance: &Instance, thread: Thread) {
 	}
 }
 
-/// fork: threads for the home page's drill-down (projects level), from what the keys show.
+/// fork: threads resolved from the deck: book key -> their latest activity then. Hidden until
+/// something newer happens on them.
+static RESOLVED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+/// Still hidden after being resolved at `resolved_at` (nothing newer since)?
+pub fn hidden(resolved_at: Option<u64>, at_ms: u64) -> bool {
+	resolved_at.is_some_and(|r| at_ms <= r)
+}
+
+/// fork: threads for the home page's drill-down, from what the keys show.
 pub fn infos() -> Vec<crate::nav::ThreadInfo> {
+	let resolved = RESOLVED.lock().unwrap().clone();
 	BOOK.lock()
 		.unwrap()
 		.ordered()
 		.iter()
+		.filter(|t| !hidden(resolved.get(&t.key).copied(), t.at_ms))
 		.map(|t| crate::nav::ThreadInfo {
 			key: t.key.clone(),
 			project: t.project.clone(),
+			project_id: t.project_id.clone(),
 			needs: nav_state(t) == crate::sessions::State::Waiting,
 			working: nav_state(t) == crate::sessions::State::Working,
+			at_ms: t.at_ms,
 		})
 		.collect()
+}
+
+/// fork: project view: (has an open decision card, is working) for a thread.
+pub fn context(key: &str) -> (bool, bool) {
+	match find(key) {
+		Some(t) => (
+			t.thread_id.as_deref().and_then(decision_for).is_some(),
+			nav_state(&t) == crate::sessions::State::Working,
+		),
+		None => (false, false),
+	}
+}
+
+/// fork: Resolve on the project view: ask the projects mod to resolve it in the app, and hide
+/// it on the deck. False when the thread is gone.
+pub fn resolve(key: &str) -> bool {
+	let Some(thread) = find(key) else {
+		return false;
+	};
+	RESOLVED
+		.lock()
+		.unwrap()
+		.insert(thread.key.clone(), thread.at_ms);
+	crate::notify::clear(&crate::notify::Target::Project(thread.key.clone()));
+	{
+		let mut book = BOOK.lock().unwrap();
+		if book.mark_seen(&thread.key) {
+			threads::save(&book);
+		}
+	}
+	if let Some(thread_id) = &thread.thread_id {
+		let action = crate::projects::Action::resolve(
+			crate::projects::new_id(),
+			&thread.project_id,
+			thread_id,
+		);
+		match crate::projects::send(&action) {
+			Ok(()) => log::info!("projects: resolve {} queued ({thread_id})", action.id),
+			Err(error) => log::warn!("projects: couldn't queue resolve: {error}"),
+		}
+	}
+	true
 }
 
 /// A thread's state in session terms, for the drill-down's state icon.
@@ -307,6 +368,29 @@ pub fn nav_tile(key: &str) -> String {
 		),
 		None => crate::render_home::empty_tile(true),
 	}
+}
+
+/// fork: drill-down key for a thread with its project's icon (and the frame when framed).
+pub fn nav_tile_marked(key: &str, framed: bool, icon: &crate::icons::Icon) -> String {
+	match find(key) {
+		Some(t) => crate::notify::decorate_for(
+			crate::render_home::thread_tile_marked(
+				t.title.as_deref().unwrap_or(&t.project),
+				nav_state(&t),
+				framed,
+				icon,
+			),
+			&crate::notify::Target::Project(t.key.clone()),
+		),
+		None => crate::render_home::empty_tile(true),
+	}
+}
+
+/// fork: a thread's title (or its project's name), for the ping key.
+pub fn title(key: &str) -> String {
+	find(key)
+		.map(|t| t.title.unwrap_or(t.project))
+		.unwrap_or_default()
 }
 
 /// fork: press a thread in the drill-down: answer its open decision on the keys, else open it.
@@ -730,6 +814,14 @@ pub fn cli_dump() -> i32 {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn resolved_threads_hide_until_newer() {
+		assert!(!hidden(None, 5));
+		assert!(hidden(Some(5), 5));
+		assert!(hidden(Some(5), 3));
+		assert!(!hidden(Some(5), 6), "new activity brings it back");
+	}
 
 	fn thread(kind: Kind, seen: bool) -> Thread {
 		Thread {

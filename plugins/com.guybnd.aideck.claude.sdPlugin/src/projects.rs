@@ -171,15 +171,20 @@ pub fn read() -> Option<(State, u64)> {
 	Some((state, modified))
 }
 
-/// An answer for the mod to send: pick `option` on decision card `decision`.
+/// Something for the mod to send: pick `option` on decision card `decision` ("choose"), or
+/// fork: resolve thread `thread` ("resolve", from the deck's project view).
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Action {
 	pub v: u32,
 	pub id: String,
 	pub kind: &'static str,
 	pub project: String,
+	#[serde(skip_serializing_if = "String::is_empty")]
 	pub decision: String,
-	pub option: usize,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub option: Option<usize>,
+	#[serde(skip_serializing_if = "String::is_empty")]
+	pub thread: String,
 }
 
 impl Action {
@@ -190,7 +195,20 @@ impl Action {
 			kind: "choose",
 			project: project.to_owned(),
 			decision: decision.to_owned(),
-			option,
+			option: Some(option),
+			thread: String::new(),
+		}
+	}
+
+	pub fn resolve(id: String, project: &str, thread: &str) -> Self {
+		Action {
+			v: 1,
+			id,
+			kind: "resolve",
+			project: project.to_owned(),
+			decision: String::new(),
+			option: None,
+			thread: thread.to_owned(),
 		}
 	}
 }
@@ -318,6 +336,11 @@ mod tests {
 		.unwrap();
 		assert_eq!(written["kind"], "choose");
 		assert_eq!(written["option"], 1);
+		assert!(written.get("thread").is_none());
+		let r = serde_json::to_value(Action::resolve("r1".into(), "chan_A", "cmsg_t")).unwrap();
+		assert_eq!(r["kind"], "resolve");
+		assert_eq!(r["thread"], "cmsg_t");
+		assert!(r.get("decision").is_none() && r.get("option").is_none());
 		std::fs::create_dir_all(dir.join("results")).unwrap();
 		std::fs::write(
 			dir.join("results").join("x.json"),

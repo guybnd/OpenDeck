@@ -127,7 +127,9 @@ export function statusLine(feed: Feed): string {
   return `aideck: ${feed.projects.length} project${feed.projects.length === 1 ? '' : 's'}, ${need} need${need === 1 ? 's' : ''} you`
 }
 
-export type Action = { v: 1; id: string; kind: 'choose'; project: string; decision: string; option: number }
+export type Action =
+  | { v: 1; id: string; kind: 'choose'; project: string; decision: string; option: number }
+  | { v: 1; id: string; kind: 'resolve'; project: string; thread: string }
 export type Verdict = { ok: true; action: Action } | { ok: false; id: string | null; error: string }
 
 export const ACTION_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -138,8 +140,13 @@ export function checkAction(raw: unknown, feed: Feed | null): Verdict {
   const id = typeof a?.id === 'string' && ACTION_ID.test(a.id) ? a.id : null
   if (!a || typeof a !== 'object' || a.v !== ACTION_VERSION) return { ok: false, id, error: 'bad version' }
   if (!id) return { ok: false, id, error: 'bad id' }
-  if (a.kind !== 'choose') return { ok: false, id, error: 'unknown kind' }
+  if (a.kind !== 'choose' && a.kind !== 'resolve') return { ok: false, id, error: 'unknown kind' }
   if (typeof a.project !== 'string' || !a.project.startsWith('chan_')) return { ok: false, id, error: 'bad project' }
+  if (a.kind === 'resolve') {
+    // Resolve a thread (deck project view). Needs no feed: the thread may already be gone from it.
+    if (typeof a.thread !== 'string' || !/^cmsg_[A-Za-z0-9]{1,64}$/.test(a.thread)) return { ok: false, id, error: 'bad thread' }
+    return { ok: true, action: { v: 1, id, kind: 'resolve', project: a.project, thread: a.thread } }
+  }
   if (typeof a.decision !== 'string' || !a.decision.startsWith('cmsg_')) return { ok: false, id, error: 'bad decision' }
   if (!Number.isInteger(a.option)) return { ok: false, id, error: 'bad option' }
   if (!feed) return { ok: false, id, error: 'no feed yet' }

@@ -65,6 +65,13 @@ test('actions are checked against the feed', () => {
   expect(checkAction(good, null)).toEqual({ ok: false, id: 'a1', error: 'no feed yet' })
 })
 
+test('resolve actions name a thread and need no feed', () => {
+  const resolve = { v: 1, id: 'r1', kind: 'resolve', project: CHAN, thread: ROOT }
+  expect(checkAction(resolve, null)).toEqual({ ok: true, action: resolve })
+  expect(checkAction({ ...resolve, thread: '../x' }, null)).toEqual({ ok: false, id: 'r1', error: 'bad thread' })
+  expect(checkAction({ ...resolve, project: 'x' }, null)).toEqual({ ok: false, id: 'r1', error: 'bad project' })
+})
+
 test('feed sorts by urgency and the status line counts', () => {
   const feed = buildFeed(Date.parse('2026-12-01T00:00:00Z'), [{ id: CHAN, name: 'A', unread: false, deviceProtected: false }], toThreads(CHAN, {
     sections: [

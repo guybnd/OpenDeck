@@ -116,6 +116,8 @@ pub fn project_name(cwd: &str) -> String {
 #[derive(Default, Debug)]
 pub struct Store {
 	sessions: Vec<Session>,
+	/// fork: resolved from the deck (hidden until you prompt them again).
+	resolved: std::collections::HashSet<String>,
 }
 
 impl Store {
@@ -127,6 +129,13 @@ impl Store {
 	pub fn apply(&mut self, event: &HookEvent, now: Instant) -> bool {
 		if event.session_id.is_empty() {
 			return false;
+		}
+		// fork: a resolved session stays hidden until you prompt it again.
+		if self.resolved.contains(&event.session_id) {
+			if event.hook_event_name != "UserPromptSubmit" {
+				return false;
+			}
+			self.resolved.remove(&event.session_id);
 		}
 		if event.hook_event_name == "SessionEnd" {
 			let before = self.sessions.len();
@@ -229,7 +238,7 @@ impl Store {
 
 	/// Bring back a session from its transcript (startup). Live hook data wins: known ids are left alone.
 	pub fn restore(&mut self, r: crate::restore::Restored, now: Instant) -> bool {
-		if self.sessions.iter().any(|s| s.id == r.id) {
+		if self.resolved.contains(&r.id) || self.sessions.iter().any(|s| s.id == r.id) {
 			return false;
 		}
 		let then = now.checked_sub(r.age).unwrap_or(now);
@@ -285,6 +294,27 @@ impl Store {
 			}
 			_ => false,
 		}
+	}
+
+	/// fork: Resolve from the deck: done with it, off the deck until you prompt it again.
+	/// Returns true if it was shown.
+	pub fn resolve(&mut self, id: &str) -> bool {
+		self.resolved.insert(id.to_owned());
+		let before = self.sessions.len();
+		self.sessions.retain(|s| s.id != id);
+		self.sessions.len() != before
+	}
+
+	/// fork: resolved ids (saved across restarts).
+	pub fn resolved(&self) -> Vec<String> {
+		let mut ids: Vec<String> = self.resolved.iter().cloned().collect();
+		ids.sort();
+		ids
+	}
+
+	/// fork: load saved resolved ids (startup, before restoring transcripts).
+	pub fn set_resolved(&mut self, ids: impl IntoIterator<Item = String>) {
+		self.resolved.extend(ids);
 	}
 
 	/// Drop sessions that went quiet. Returns true if any were dropped.
@@ -413,6 +443,24 @@ mod tests {
 		assert_eq!(state(&s, "a"), State::Done);
 		assert!(s.apply(&ev("SessionEnd", "a"), now));
 		assert!(s.sessions().is_empty());
+	}
+
+	#[test]
+	fn resolved_stays_hidden_until_prompted() {
+		let mut s = Store::default();
+		let now = Instant::now();
+		s.apply(&ev("Stop", "a"), now);
+		assert!(s.resolve("a"));
+		assert!(s.sessions().is_empty());
+		assert!(!s.apply(&ev("Stop", "a"), now), "late events stay hidden");
+		assert!(s.sessions().is_empty());
+		assert_eq!(s.resolved(), ["a"]);
+		assert!(
+			s.apply(&ev("UserPromptSubmit", "a"), now),
+			"prompting brings it back"
+		);
+		assert_eq!(state(&s, "a"), State::Working);
+		assert!(s.resolved().is_empty());
 	}
 
 	#[test]

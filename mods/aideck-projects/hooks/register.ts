@@ -47,18 +47,20 @@ let timer: { cancel: () => void } | undefined
 
 const path = (...parts: string[]) => [dir, ...parts].join(sep)
 
-function headers(): Record<string, string> {
+function headers(app = false): Record<string, string> {
   const h: Record<string, string> = { accept: 'application/json', 'anthropic-version': '2023-06-01' }
   if (org) h['x-organization-uuid'] = org
+  // The Claude app's own default headers, sent on thread updates (resolve) like the app does.
+  if (app) { h['anthropic-beta'] = 'ccr-byoc-2025-07-29'; h['anthropic-client-feature'] = 'ccr' }
   return h
 }
 
 /** One API call; a 401 is retried once after 2 s. Rejects `{ status }` on a non-2xx. */
-async function api($: $, method: 'GET' | 'POST', url: string, body?: unknown): Promise<any> {
+async function api($: $, method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown): Promise<any> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const auth = (await $.session.authorize())?.handle
     if (!auth) throw { status: 0 } satisfies HttpErr
-    const h = headers()
+    const h = headers(method === 'PATCH')
     if (body !== undefined) h['content-type'] = 'application/json'
     const res = await $.http.fetch(API + url, { method, headers: h, auth, ...(body !== undefined && { body: JSON.stringify(body) }) })
     if (res.ok) return res.text ? JSON.parse(res.text) : {}
@@ -190,13 +192,19 @@ async function handleActions($: $) {
     } else {
       const a = verdict.action
       try {
-        const r = await api($, 'POST', `/v1/code/channels/${encodeURIComponent(a.project)}/decisions/${encodeURIComponent(a.decision)}/choose`, { option_index: a.option })
-        result = { id, ok: true, status: 200, error: r?.already_decided === true ? 'already decided' : null, at: new Date(await $.clock.now()).toISOString() }
+        if (a.kind === 'resolve') {
+          // The app's "Resolve": PATCH the thread (root message id) with resolved: true.
+          await api($, 'PATCH', `/v1/code/channels/${encodeURIComponent(a.project)}/threads/${encodeURIComponent(a.thread)}`, { resolved: true })
+          result = { id, ok: true, status: 200, error: null, at: new Date(await $.clock.now()).toISOString() }
+        } else {
+          const r = await api($, 'POST', `/v1/code/channels/${encodeURIComponent(a.project)}/decisions/${encodeURIComponent(a.decision)}/choose`, { option_index: a.option })
+          result = { id, ok: true, status: 200, error: r?.already_decided === true ? 'already decided' : null, at: new Date(await $.clock.now()).toISOString() }
+        }
       } catch (err) {
         const e = err as { status?: number; reason?: string }
         result = { id, ok: false, status: e.status ?? null, error: e.reason || `http ${e.status ?? 'error'}`, at: new Date(await $.clock.now()).toISOString() }
       }
-      decisionCache.delete(feed?.threads.find(t => t.decision?.id === a.decision)?.id ?? '')
+      if (a.kind === 'choose') decisionCache.delete(feed?.threads.find(t => t.decision?.id === a.decision)?.id ?? '')
       projectAt.set(a.project, 0)
       await pollProject($, a.project, await $.clock.now())
     }
