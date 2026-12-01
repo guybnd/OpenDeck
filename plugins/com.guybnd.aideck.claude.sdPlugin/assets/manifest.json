@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.14.0",
+	"Version": "0.15.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -312,7 +312,7 @@
 				"Keypad"
 			],
 			"SupportedInMultiActions": false,
-			"Tooltip": "Plan usage (5-hour and weekly %) as the Claude app last saw it, and how old that is. Press to open the app; opening its usage panel refreshes the number.",
+			"Tooltip": "Live Claude Code usage from its local logs (no network): the current 5-hour window's cost, tokens and time to reset, today, or the last 7 days. Press to switch. Shows the plan % too when the Claude app has a fresh one.",
 			"UUID": "com.guybnd.aideck.claude.usage"
 		},
 		{

@@ -8,6 +8,7 @@ mod feed;
 mod followup;
 mod home;
 mod hooks;
+mod logusage;
 mod mcp;
 mod menu;
 mod permissions;
@@ -119,6 +120,10 @@ static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 /// Last image sent per instance, so we only send changes.
 static SENT: LazyLock<tokio::sync::Mutex<HashMap<String, String>>> =
 	LazyLock::new(Default::default);
+/// Live usage: Claude Code's session logs, read incrementally.
+static LOG_SCANNER: LazyLock<Mutex<logusage::Scanner>> = LazyLock::new(Default::default);
+/// Usage key view: 0 = 5-hour block, 1 = today, 2 = last 7 days. Pressing cycles.
+static USAGE_VIEW: AtomicUsize = AtomicUsize::new(0);
 /// Quick wins (welcome back): last press or turn on the deck, and presence from idle time.
 static LAST_DECK_INPUT: Mutex<Option<Instant>> = Mutex::new(None);
 static PRESENCE: Mutex<away::Presence> = Mutex::new(away::Presence::new());
@@ -1358,21 +1363,54 @@ impl Action for LaunchAction {
 	}
 }
 
-/// F9: draw every Usage key from the desktop app's local usage file.
+/// Everything the usage key and `GET /claude/usage` show: live totals from the session logs,
+/// plus the plan % the desktop app last saw. Blocking (reads files).
+fn usage_snapshot() -> (logusage::Summary, Option<usage::Usage>) {
+	let now = usage::now_ms();
+	let roots = logusage::roots();
+	let mut summary = {
+		let mut scanner = LOG_SCANNER.lock().unwrap();
+		scanner.scan(&roots, now);
+		scanner.summary(now, logusage::utc_offset_min())
+	};
+	summary.sources = roots.iter().map(|p| p.display().to_string()).collect();
+	(summary, usage::read())
+}
+
+/// JSON for `GET /claude/usage` (Mission Control, scripts). Times are epoch ms; cost is the
+/// API list price in US$.
+fn usage_json() -> String {
+	let (summary, plan) = usage_snapshot();
+	let now = usage::now_ms();
+	let mut value = serde_json::to_value(&summary).unwrap_or_default();
+	value["plan"] = match plan {
+		Some(p) => json!({
+			"fiveHourPct": p.five_hour,
+			"weekPct": p.week,
+			"atMs": p.at_ms,
+			"stale": now.saturating_sub(p.at_ms) > usage::STALE_MS,
+		}),
+		None => serde_json::Value::Null,
+	};
+	value.to_string()
+}
+
+/// F9: draw every Usage key: live totals from Claude Code's logs (+ the app's plan %).
 async fn redraw_usage() {
 	let instances = visible_instances(USAGE).await;
 	if instances.is_empty() {
 		return;
 	}
-	let usage = tokio::task::spawn_blocking(usage::read)
-		.await
-		.ok()
-		.flatten();
+	let Ok((summary, plan)) = tokio::task::spawn_blocking(usage_snapshot).await else {
+		return;
+	};
 	let now = usage::now_ms();
+	let plan = plan.filter(|u| now.saturating_sub(u.at_ms) <= usage::STALE_MS);
 	let image = render::usage_key(
-		usage.as_ref(),
-		&usage.map(|u| usage::age(now, u.at_ms)).unwrap_or_default(),
-		usage.is_none_or(|u| now.saturating_sub(u.at_ms) > usage::STALE_MS),
+		USAGE_VIEW.load(Ordering::Relaxed) % 3,
+		&summary,
+		plan.as_ref(),
+		now,
 	);
 	let mut sent = SENT.lock().await;
 	for instance in instances {
@@ -1384,7 +1422,8 @@ async fn redraw_usage() {
 	}
 }
 
-/// F9: plan usage (5-hour and weekly %) from the app's local file. Press: re-read and open the app.
+/// F9: live usage. Shows the 5-hour block (cost, tokens, time to reset), today, or the last
+/// 7 days; press to switch.
 struct UsageAction;
 #[async_trait]
 impl Action for UsageAction {
@@ -1405,8 +1444,8 @@ impl Action for UsageAction {
 		Ok(())
 	}
 
-	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
-		focus_claude(instance).await;
+	async fn key_down(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		USAGE_VIEW.fetch_add(1, Ordering::Relaxed);
 		redraw_usage().await;
 		Ok(())
 	}
@@ -2337,6 +2376,13 @@ fn maybe_chime(before: Option<sessions::State>, after: Option<sessions::State>) 
 /// Session key's buttons, for scripts and debugging. Returns None when not a CLI call.
 fn cli(args: &[String]) -> Option<i32> {
 	let command = args.get(1)?.as_str();
+	if command == "usage" {
+		// Same JSON as GET /claude/usage, straight from the logs.
+		let started = Instant::now();
+		println!("{}", usage_json());
+		eprintln!("read in {} ms", started.elapsed().as_millis());
+		return Some(0);
+	}
 	if !matches!(
 		command,
 		"install-hooks" | "uninstall-hooks" | "hooks-status" | "install-mcp" | "uninstall-mcp"
@@ -2470,6 +2516,7 @@ async fn main() -> OpenActionResult<()> {
 		talk: Box::new(on_talk),
 		feed: Box::new(on_feed),
 		act: Box::new(on_act),
+		usage: Box::new(usage_json),
 		// Runs on its own server thread, held while the deck shows the question.
 		ask: Box::new(|event| questions::wait(&event, questions::WAIT)),
 	});
@@ -2486,6 +2533,14 @@ async fn main() -> OpenActionResult<()> {
 			refresh_titles(true);
 			refresh_hooks_installed();
 			redraw().await;
+		}
+	});
+
+	tokio::spawn(async {
+		// Live usage: only new log bytes are read each time, so this is cheap.
+		let mut tick = tokio::time::interval(Duration::from_secs(20));
+		loop {
+			tick.tick().await;
 			redraw_usage().await;
 		}
 	});

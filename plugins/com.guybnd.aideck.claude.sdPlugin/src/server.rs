@@ -38,6 +38,8 @@ pub struct Handlers {
 	pub feed: FeedHandler,
 	/// Mission Control actions (feed.rs); Err = refused.
 	pub act: ActHandler,
+	/// Live usage JSON (`GET /claude/usage`).
+	pub usage: Box<dyn Fn() -> String + Send + Sync>,
 	/// Quick wins: the AskUserQuestion hook (questions.rs); returns the hook reply.
 	pub ask: Box<dyn Fn(HookEvent) -> String + Send + Sync>,
 }
@@ -64,6 +66,7 @@ pub fn route(method: &str, url: &str, origin: Option<&str>, body: &[u8], h: &Han
 			}
 		},
 		("GET", "/claude/status") => Reply::Json((h.status)()),
+		("GET", "/claude/usage") => Reply::Json((h.usage)()),
 		("POST", crate::mcp::PATH) => match std::str::from_utf8(body) {
 			Ok(text) => match (h.mcp)(text) {
 				Some(reply) => Reply::Json(reply),
@@ -162,6 +165,7 @@ mod tests {
 					Err("bad token")
 				}
 			}),
+			usage: Box::new(|| r#"{"block":null}"#.to_owned()),
 			ask: Box::new(|e: HookEvent| format!("ask:{}", e.session_id)),
 		};
 		let body = br#"{"hook_event_name":"Stop","session_id":"s","cwd":"/x"}"#;
@@ -216,10 +220,24 @@ mod tests {
 			Reply::Json(s) if s.contains("since=1")
 		));
 		assert!(matches!(
+			route("GET", "/claude/usage", None, b"", &h),
+			Reply::Json(s) if s.contains("block")
+		));
+		assert!(matches!(
 			route(
 				"GET",
 				"/claude/feed",
 				Some("http://localhost:5199"),
+				b"",
+				&h
+			),
+			Reply::Forbidden
+		));
+		assert!(matches!(
+			route(
+				"GET",
+				"/claude/usage",
+				Some("http://tauri.localhost"),
 				b"",
 				&h
 			),

@@ -331,37 +331,65 @@ pub fn launch_key(project: &str, prompt: &str) -> String {
 	key("#052e16", &lines, "new session", "#86efac")
 }
 
-/// F9 usage key: percent used of the 5-hour and weekly windows, and how old the number is.
-pub fn usage_key(usage: Option<&crate::usage::Usage>, age: &str, stale: bool) -> String {
-	let Some(u) = usage else {
-		return key("#18181b", &["Usage".to_owned()], "no data", "#71717a");
-	};
-	let pct = |p: Option<u8>| p.map(|p| format!("{p}%")).unwrap_or_else(|| "–".to_owned());
-	let lines = [
-		format!("5h {}", pct(u.five_hour)),
-		format!("wk {}", pct(u.week)),
-	];
-	let worst = u.five_hour.unwrap_or(0).max(u.week.unwrap_or(0));
-	let background = if stale {
-		"#27272a"
-	} else if worst >= 80 {
+/// Background for a "percent used" number.
+fn pct_background(pct: u8) -> &'static str {
+	if pct >= 80 {
 		"#7f1d1d"
-	} else if worst >= 50 {
+	} else if pct >= 50 {
 		"#78350f"
 	} else {
 		"#14532d"
-	};
-	let sub = if age == "now" {
-		"now".to_owned()
-	} else {
-		format!("{age} ago")
-	};
-	key(
-		background,
-		&lines,
-		&sub,
-		if stale { "#a1a1aa" } else { "#e4e4e7" },
-	)
+	}
+}
+
+/// F9 usage key. `view` 0: the running 5-hour block (cost, tokens, time to reset);
+/// 1: today; 2: last 7 days. `plan`: the app's plan % when it's fresh, shown and used for
+/// the colour.
+pub fn usage_key(
+	view: usize,
+	summary: &crate::logusage::Summary,
+	plan: Option<&crate::usage::Usage>,
+	now_ms: u64,
+) -> String {
+	use crate::logusage::{count, left, money};
+	match view {
+		0 => {
+			let five = plan.and_then(|p| p.five_hour);
+			let Some(b) = &summary.block else {
+				let mut lines = vec!["5h idle".to_owned()];
+				if let Some(p) = five {
+					lines.push(format!("{p}%"));
+				}
+				return key("#18181b", &lines, "no session", "#a1a1aa");
+			};
+			let lines = match five {
+				Some(p) => vec![format!("5h {p}%"), money(b.totals.cost_usd)],
+				None => vec![money(b.totals.cost_usd), count(b.totals.total_tokens)],
+			};
+			let background = five.map_or("#1e3a8a", pct_background);
+			let sub = format!("↻ {}", left(b.end_ms.saturating_sub(now_ms)));
+			key(background, &lines, &sub, "#e4e4e7")
+		}
+		1 => key(
+			"#27272a",
+			&["today".to_owned(), money(summary.today.cost_usd)],
+			&format!("{} tok", count(summary.today.total_tokens)),
+			"#e4e4e7",
+		),
+		_ => {
+			let week = plan.and_then(|p| p.week);
+			let sub = match week {
+				Some(p) => format!("plan {p}%"),
+				None => format!("{} tok", count(summary.week.total_tokens)),
+			};
+			key(
+				week.map_or("#27272a", pct_background),
+				&["7 days".to_owned(), money(summary.week.cost_usd)],
+				&sub,
+				"#e4e4e7",
+			)
+		}
+	}
 }
 
 /// F10 answer key: option `index` of Claude's question. `None` = no question;
@@ -517,17 +545,39 @@ mod tests {
 	}
 
 	#[test]
-	fn usage_keys_show_percent_and_age() {
-		let u = crate::usage::Usage {
-			five_hour: None,
-			week: Some(86),
+	fn usage_keys_show_block_today_and_week() {
+		use crate::logusage::{Block, Summary, Totals};
+		let totals = Totals {
+			total_tokens: 1_234_567,
+			cost_usd: 4.21,
+			requests: 3,
+			..Totals::default()
+		};
+		let mut s = Summary {
+			block: Some(Block {
+				start_ms: 0,
+				end_ms: 112 * 60_000,
+				totals: totals.clone(),
+				..Block::default()
+			}),
+			today: totals.clone(),
+			week: totals,
+			..Summary::default()
+		};
+		let svg = decode(&usage_key(0, &s, None, 0));
+		assert!(svg.contains("$4.21") && svg.contains("1.2M") && svg.contains("1h52m"));
+		let plan = crate::usage::Usage {
+			five_hour: Some(85),
+			week: Some(32),
 			at_ms: 0,
 		};
-		let svg = decode(&usage_key(Some(&u), "8d", true));
-		assert!(svg.contains("wk 86%") && svg.contains("5h –") && svg.contains("8d ago"));
-		assert!(svg.contains("#27272a"), "stale is grey");
-		assert!(decode(&usage_key(Some(&u), "now", false)).contains("#7f1d1d"));
-		assert!(decode(&usage_key(None, "", false)).contains("no data"));
+		let svg = decode(&usage_key(0, &s, Some(&plan), 0));
+		assert!(svg.contains("5h 85%") && svg.contains("#7f1d1d"));
+		assert!(decode(&usage_key(1, &s, None, 0)).contains("today"));
+		let svg = decode(&usage_key(2, &s, Some(&plan), 0));
+		assert!(svg.contains("7 days") && svg.contains("plan 32%"));
+		s.block = None;
+		assert!(decode(&usage_key(0, &s, None, 0)).contains("5h idle"));
 	}
 
 	#[test]
