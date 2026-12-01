@@ -4,10 +4,12 @@
 	import { act, feedState, liveUsage, startFeed } from "$lib/fork/feedStore";
 	import { boardOrder, counts, duration, timerLabel } from "$lib/fork/missionControl";
 
+	import Logo from "../../components/fork/Logo.svelte";
+
 	import { invoke } from "@tauri-apps/api/core";
 	import { onDestroy, onMount } from "svelte";
 
-	const DOT: Record<string, string> = { waiting: "bg-amber-400", working: "bg-sky-400", done: "bg-emerald-400", idle: "bg-neutral-500" };
+	const DOT: Record<string, string> = { waiting: "ad-dot--warn ad-dot--live", working: "ad-dot--info", done: "ad-dot--ok", idle: "" };
 
 	$: feed = $feedState.feed;
 	$: sessions = feed ? boardOrder(feed.sessions) : [];
@@ -34,43 +36,46 @@
 	onDestroy(() => stop?.());
 </script>
 
-<div class="flex h-screen flex-col overflow-hidden border border-neutral-700 bg-neutral-900 text-neutral-200 select-none">
-	<header class="flex items-center gap-2 border-b border-neutral-800 px-3 py-2">
-		<span class="text-sm font-semibold text-violet-400">AI Dock</span>
-		<span class="text-xs text-neutral-400">{$feedState.status == "offline" ? "Claude plugin offline" : `${sessions.length} live`}</span>
-		{#if tally.waiting}<span class="text-xs text-amber-300">{tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span>{/if}
+<div class="ad-ground flex h-screen flex-col overflow-hidden border border-white/10 text-neutral-200 select-none">
+	<header class="flex items-center gap-2 border-b border-white/5 px-3.5 py-3">
+		<Logo size={18} />
+		<span class="ad-wordmark mr-1">AI Dock</span>
+		<span class="ad-pill">{$feedState.status == "offline" ? "Claude plugin offline" : `${sessions.length} live`}</span>
+		{#if tally.waiting}<span class="ad-pill text-amber-200"
+				><span class="ad-dot ad-dot--warn"></span>{tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span
+			>{/if}
 	</header>
 
 	{#if prompt}
-		<div class="m-2 rounded-lg border border-amber-500/60 bg-neutral-800 p-2">
-			<p class="truncate text-xs text-neutral-400">
+		<div class="ad-card ad-card--need m-2.5 p-3">
+			<p class="truncate text-[12px] text-neutral-400">
 				<span class="font-semibold text-neutral-100">{promptSession?.name ?? "Claude"}</span> wants to use {prompt.tool}
 			</p>
-			<code class="my-1 line-clamp-2 block break-all font-mono text-xs text-neutral-100">{prompt.detail}</code>
+			<code class="my-2 line-clamp-2 block break-all font-mono text-[12px] text-neutral-50">{prompt.detail}</code>
 			<div class="flex gap-1.5">
-				<button class="rounded bg-emerald-600 px-2 py-0.5 text-xs text-white hover:bg-emerald-500" on:click={() => act({ action: "allow", id: prompt.id })}
-					>Allow</button
-				>
+				<button class="ad-btn ad-btn--sm ad-btn--ok" on:click={() => act({ action: "allow", id: prompt.id })}>Allow</button>
 				{#if prompt.has_suggestions}
-					<button class="rounded bg-neutral-700 px-2 py-0.5 text-xs hover:bg-neutral-600" on:click={() => act({ action: "always", id: prompt.id })}
-						>Always</button
-					>
+					<button class="ad-btn ad-btn--sm" on:click={() => act({ action: "always", id: prompt.id })}>Always</button>
 				{/if}
-				<button class="rounded bg-neutral-700 px-2 py-0.5 text-xs hover:bg-red-600" on:click={() => act({ action: "deny", id: prompt.id })}>Deny</button>
+				<button class="ad-btn ad-btn--sm ad-btn--danger" on:click={() => act({ action: "deny", id: prompt.id })}>Deny</button>
 			</div>
 		</div>
 	{/if}
 
-	<ul class="min-h-0 grow overflow-y-auto px-1 py-1">
-		{#each sessions as s (s.id)}
+	<ul class="min-h-0 grow overflow-y-auto px-1.5 py-1.5">
+		{#each sessions.filter((s) => s.id != prompt?.session_id) as s (s.id)}<!-- the prompt card above already shows that one -->
 			<li>
-				<button class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-neutral-800" on:click={() => open(s.id)} title="Open in Claude">
-					<span class="h-2 w-2 shrink-0 rounded-full {DOT[s.state]}"></span>
+				<button
+					class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/5"
+					on:click={() => open(s.id)}
+					title="Open in Claude"
+				>
+					<span class="ad-dot {DOT[s.state]}"></span>
 					<span class="min-w-0 grow">
-						<span class="block truncate text-sm">{s.name}</span>
-						<span class="block truncate text-xs text-neutral-500">{s.activity ?? s.project}</span>
+						<span class="block truncate text-[13px] font-medium text-neutral-100">{s.name}</span>
+						<span class="ad-mono block truncate text-[11px] text-neutral-500">{s.activity ?? s.project}</span>
 					</span>
-					<span class="shrink-0 text-xs tabular-nums text-neutral-500">{timerLabel(s)}</span>
+					<span class="ad-mono shrink-0 text-[11px] tabular-nums text-neutral-500">{timerLabel(s)}</span>
 				</button>
 			</li>
 		{:else}
@@ -78,18 +83,23 @@
 		{/each}
 	</ul>
 
-	<div class="border-t border-neutral-800 px-3 py-2 text-xs text-neutral-400">
+	<div class="ad-mono border-t border-white/5 px-3.5 py-2 text-[11px] text-neutral-500">
 		{#if feed?.usage}
-			5h {feed.usage.five_hour ?? "–"}% · week {feed.usage.week ?? "–"}%
+			{[feed.usage.five_hour != null ? `5h ${feed.usage.five_hour}%` : "", feed.usage.week != null ? `week ${feed.usage.week}%` : ""]
+				.filter(Boolean)
+				.join(" · ")}
 		{/if}
 		{#if $liveUsage?.block}
-			· resets in {duration($liveUsage.block.endMs - Date.now())}
+			{feed?.usage ? "·" : "5h window"} ${$liveUsage.block.costUsd < 10
+				? $liveUsage.block.costUsd.toFixed(2)
+				: Math.round($liveUsage.block.costUsd).toLocaleString("en-US")} · resets in
+			{duration($liveUsage.block.endMs - Date.now())}
 		{/if}
 	</div>
 
-	<footer class="flex items-center gap-2 border-t border-neutral-800 px-3 py-2 text-sm">
-		<button class="rounded-lg bg-neutral-700 px-2.5 py-1 hover:bg-neutral-600" on:click={() => showMain("sessions")}>Open AI Dock</button>
-		<button class="rounded-lg px-2 py-1 text-neutral-300 hover:bg-neutral-800" on:click={() => showMain("deck")}>Edit deck…</button>
+	<footer class="flex items-center gap-2 border-t border-white/5 bg-black/20 px-3 py-2.5 text-sm">
+		<button class="ad-btn ad-btn--sm ad-btn--primary" on:click={() => showMain("sessions")}>Open AI Dock</button>
+		<button class="ad-btn ad-btn--sm ad-btn--ghost" on:click={() => showMain("deck")}>Edit deck…</button>
 		<label class="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-neutral-400" title="Pop up Claude's permission prompts over other windows">
 			<input type="checkbox" checked={popup} on:change={togglePopup} />
 			Popup

@@ -51,30 +51,33 @@
 
 <svelte:window on:keydown={key} />
 
-<div class="flex h-screen flex-col gap-2 overflow-hidden border border-amber-500/70 bg-neutral-900 p-3 text-neutral-200 select-none">
+<div
+	class="ad-ground flex h-screen flex-col gap-2.5 overflow-hidden border p-3.5 {prompt
+		? 'border-amber-400/45'
+		: 'border-white/10'} text-neutral-200 shadow-[inset_0_1px_0_rgb(255_255_255/0.05)] select-none"
+>
 	{#if prompt}
 		<div class="flex items-center gap-2 text-xs">
-			<span class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-400"></span>
+			<span class="ad-dot ad-dot--warn ad-dot--live"></span>
+			<span class="ad-risk shrink-0 {RISK[prompt.risk] ?? RISK.tool}">{prompt.risk}</span>
 			<span class="truncate font-semibold text-neutral-100">{session?.name ?? "Claude"}</span>
 			<span class="truncate text-neutral-400">wants to use {prompt.tool}</span>
-			<span class="ml-auto shrink-0 tabular-nums text-neutral-500" title="Then Claude asks in the app as usual">{duration(prompt.left_ms)}</span>
-		</div>
-		<div class="flex min-h-0 grow items-start gap-2">
-			<span class="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide {RISK[prompt.risk] ?? RISK.tool}">{prompt.risk}</span
+			<span class="ad-mono ml-auto shrink-0 text-[11px] tabular-nums text-neutral-500" title="Then Claude asks in the app as usual"
+				>{duration(prompt.left_ms)}</span
 			>
-			<code class="line-clamp-4 break-all font-mono text-sm text-neutral-100">{prompt.detail}</code>
+		</div>
+		<div class="flex min-h-0 grow items-stretch">
+			<code class="ad-inset line-clamp-4 grow wrap-anywhere px-2.5 py-2 font-mono text-[13px] text-neutral-50">{prompt.detail}</code>
 		</div>
 		<div class="flex items-center gap-2">
-			<button class="rounded-lg bg-emerald-600 px-3 py-1 text-sm text-white hover:bg-emerald-500" disabled={sending} on:click={() => decide("allow")}
-				>Allow</button
-			>
+			<button class="ad-btn ad-btn--ok" disabled={sending} on:click={() => decide("allow")}>Allow</button>
 			{#if prompt.has_suggestions}
-				<button class="rounded-lg bg-neutral-700 px-3 py-1 text-sm hover:bg-neutral-600" disabled={sending} on:click={() => decide("always")}>Always</button>
+				<button class="ad-btn" disabled={sending} on:click={() => decide("always")}>Always</button>
 			{/if}
-			<button class="rounded-lg bg-neutral-700 px-3 py-1 text-sm hover:bg-red-600" disabled={sending} on:click={() => decide("deny")}>Deny</button>
+			<button class="ad-btn ad-btn--danger" disabled={sending} on:click={() => decide("deny")}>Deny</button>
 			<span class="ml-auto text-xs text-neutral-500">{pending.length > 1 ? `1 of ${pending.length}` : ""}</span>
-			<button class="rounded-lg px-2 py-1 text-sm text-neutral-400 hover:bg-neutral-800" on:click={open}>Open</button>
-			<button class="rounded-lg px-2 py-1 text-sm text-neutral-400 hover:bg-neutral-800" on:click={later} title="Esc">Later</button>
+			<button class="ad-btn ad-btn--ghost" on:click={open}>Open</button>
+			<button class="ad-btn ad-btn--ghost" on:click={later} title="Esc">Later</button>
 		</div>
 	{:else}
 		<div class="flex grow items-center justify-center text-sm text-neutral-500">All answered.</div>

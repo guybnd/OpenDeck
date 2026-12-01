@@ -229,10 +229,7 @@
 	});
 </script>
 
-<button
-	class="px-3 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-	on:click={() => (showPopup = true)}
->
+<button class="px-3 py-1 ad-btn" on:click={() => (showPopup = true)}>
 	{$t("plugin_manager.button")}
 </button>
 
@@ -248,11 +245,12 @@
 
 <Popup show={showPopup} label={$t("plugin_manager.title")}>
 	<svelte:fragment slot="header">
-		<button class="mr-2 my-1 float-right text-xl text-neutral-300" on:click={() => (showPopup = false)} aria-label={$t("settings.close")}>✕</button>
-		<h2 class="m-2 font-semibold text-xl text-neutral-300">{$t("plugin_manager.title")}</h2>
+		<!-- fork: same header as Settings -->
+		<button class="ad-icon-btn float-right text-base" on:click={() => (showPopup = false)} aria-label={$t("settings.close")}>✕</button>
+		<h2 class="ad-h1 m-2 mb-4">{$t("plugin_manager.title")}</h2>
 	</svelte:fragment>
 
-	<h2 class="mx-2 mt-4 mb-2 text-lg text-neutral-400">{$t("plugin_manager.installed")}</h2>
+	<h2 class="ad-label mx-2 mt-4 mb-2">{$t("plugin_manager.installed")}</h2>
 	<div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 		<!-- prettier-ignore -->
 		{#each installed.sort((a, b) =>
@@ -307,11 +305,8 @@
 	</div>
 
 	<div class="flex flex-row justify-between items-center mx-2 mt-6 mb-2">
-		<h2 class="text-lg text-neutral-400">{$t("plugin_manager.store")}</h2>
-		<button
-			class="flex flex-row items-center mt-2 px-1 py-0.5 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-			on:click={installPluginFile}
-		>
+		<h2 class="ad-label">{$t("plugin_manager.store")}</h2>
+		<button class="flex flex-row items-center mt-2 px-1 py-0.5 ad-btn" on:click={installPluginFile}>
 			<FileArrowUp />
 			<span class="ml-1">{$t("plugin_manager.install_from_file")}</span>
 		</button>
@@ -381,7 +376,7 @@
 		<!-- fork: Elgato archive and Tacto hidden while the remote catalogue is off -->
 	{:else if !showArchive}
 		<button
-			class="ml-2 mt-2 mb-2 px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
+			class="ml-2 mt-2 mb-2 px-2 py-1 ad-btn"
 			on:click={async () => {
 				showArchive = true;
 				archivePlugins = await (await fetch("https://plugins.amankhanna.me/catalogue.json")).json();

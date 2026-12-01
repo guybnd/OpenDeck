@@ -19,13 +19,13 @@
 
 {#if shown.length}
 	<details open>
-		<summary class="pl-4 py-3 text-lg font-semibold text-neutral-300 hover:bg-neutral-800 transition-colors cursor-pointer">
+		<summary class="ad-label px-4 py-3 text-neutral-400! hover:text-neutral-200! transition-colors cursor-pointer">
 			<span class="ml-1">Recipes</span>
 		</summary>
 		<div role="list" aria-label="Recipes">
 			{#each shown as recipe (recipe.id)}
 				<div
-					class="p-2 pl-6 bg-neutral-950 hover:bg-neutral-900 transition-colors border-t border-neutral-800 cursor-grab active:cursor-grabbing"
+					class="p-2 pl-6 hover:bg-neutral-900 transition-colors border-t border-neutral-800 cursor-grab active:cursor-grabbing"
 					draggable="true"
 					role="listitem"
 					title="Drag onto a {recipe.controller == 'Encoder' ? 'knob' : 'key'}: fills {recipe.controller == 'Encoder' ? 'the knobs' : 'its row'}"
