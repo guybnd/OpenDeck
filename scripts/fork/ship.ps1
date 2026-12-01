@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Continue' # PS 5.1 turns native stderr into errors und
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $root = (Get-Location).Path
 $repo = 'guybnd/OpenDeck'
+# Loaded now: cleanup below may delete this worktree (and this script's folder) before the restart is queued.
+. (Join-Path $PSScriptRoot 'detached.ps1')
 
 function Fail([string]$msg, [int]$code = 1) { Write-Host "SHIP FAILED: $msg" -ForegroundColor Red; exit $code }
 function Git1 { $o = & git @args 2>$null; if ($LASTEXITCODE -ne 0) { return $null }; "$(@($o)[0])".Trim() }
@@ -97,8 +99,7 @@ if (-not $NoRestart) {
 	}
 	$cmd = "& '$dev' -Restart -Pull -WhenIdle $IdleMinutes *> '$log'"
 	# Detached from this session's job: the agent that ran ship usually ends right after, which killed the waiter.
-	. (Join-Path $PSScriptRoot 'detached.ps1')
-	Start-Detached $cmd $main | Out-Null
+	if (-not (Start-Detached $cmd $main)) { Write-Host 'Could not queue the idle restart; run dev.ps1 -Restart from the main checkout.' -ForegroundColor Red; exit 1 }
 	Write-Host "Restart queued: the dev app updates to main once you've been idle $IdleMinutes min (log: $log)." -ForegroundColor Green
 }
 exit 0
