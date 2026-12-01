@@ -5,7 +5,7 @@
 	import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOut";
 
 	import { act } from "$lib/fork/feedStore";
-	import { duration, timerLabel } from "$lib/fork/missionControl";
+	import { duration, timerLabel, tokens } from "$lib/fork/missionControl";
 
 	export let session: FeedSession;
 	export let pending: FeedPending | undefined;
@@ -30,7 +30,12 @@
 	};
 
 	$: look = STATE[session.state] ?? STATE.idle;
-	$: subtitle = [session.project, look.label, session.turn_tools ? `${session.turn_tools} tool ${session.turn_tools == 1 ? "call" : "calls"}` : ""]
+	$: subtitle = [
+		session.project,
+		look.label,
+		session.turn_tools ? `${session.turn_tools} tool ${session.turn_tools == 1 ? "call" : "calls"}` : "",
+		session.state == "done" && session.last_turn_tokens ? tokens(session.last_turn_tokens) : "",
+	]
 		.filter(Boolean)
 		.join(" · ");
 

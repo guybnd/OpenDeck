@@ -87,8 +87,11 @@ async fn main() {
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
 			frontend::instances::trigger_virtual_press,
-			// fork: knob slots, Mission Control feed, tray companion, native settings panels
+			// fork: knob slots, layout share, Mission Control feed, tray companion, native settings panels
 			fork::knob::set_knob_slot,
+			fork::layout_share::fork_export_layout,
+			fork::layout_share::fork_preview_layout,
+			fork::layout_share::fork_import_layout,
 			fork::feed::fork_feed,
 			fork::feed::fork_feed_act,
 			fork::feed::fork_usage,

@@ -1,8 +1,8 @@
 // fork: Mission Control's live feed. Polls the Claude plugin (through the app backend, src-tauri/src/fork/feed.rs)
 // once a second while the window is on screen. Later features (tray panel, approval popup) reuse this store.
-import type { Feed, FeedEvent } from "./missionControl";
+import type { Feed, FeedEvent } from "./missionControl.ts";
 
-import { mergeEvents } from "./missionControl";
+import { mergeEvents } from "./missionControl.ts";
 
 import { invoke } from "@tauri-apps/api/core";
 import { writable } from "svelte/store";

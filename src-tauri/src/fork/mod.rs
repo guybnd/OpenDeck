@@ -7,4 +7,5 @@ pub mod deck_menu;
 pub mod feed;
 pub mod inspector;
 pub mod knob;
+pub mod layout_share;
 pub mod lockdown;

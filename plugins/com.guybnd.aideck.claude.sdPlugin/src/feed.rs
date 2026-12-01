@@ -155,6 +155,8 @@ struct SessionView<'a> {
 	activity: Option<&'a str>,
 	prompt: Option<&'a str>,
 	turn_tools: u32,
+	/// Tokens the last finished turn used (quick wins' turns.rs).
+	last_turn_tokens: Option<u64>,
 	/// ms in the current state
 	state_ms: u64,
 	/// ms since first seen
@@ -194,6 +196,7 @@ pub fn build(s: Snapshot) -> Value {
 			activity: x.activity.as_deref(),
 			prompt: x.prompt.as_deref(),
 			turn_tools: x.turn_tools,
+			last_turn_tokens: x.last_turn_tokens,
 			state_ms: ms(s.now, x.since),
 			age_ms: ms(s.now, x.started),
 			quiet_ms: ms(s.now, x.last_event),

@@ -39,6 +39,40 @@ pub fn hook_url() -> String {
 	format!("http://127.0.0.1:{PORT}{HOOK_PATH}")
 }
 
+/// Quick wins: a second PreToolUse hook, only for Claude's multiple-choice questions, held while
+/// the deck shows the question (questions.rs). Longer than questions::WAIT.
+pub const ASK_TIMEOUT: u64 = 75;
+
+pub fn ask_url() -> String {
+	format!("http://127.0.0.1:{PORT}{}", crate::questions::PATH)
+}
+
+fn ask_group() -> Value {
+	json!({ "matcher": crate::sessions::ASK_TOOL, "hooks": [{ "type": "http", "url": ask_url(), "timeout": ASK_TIMEOUT }] })
+}
+
+/// The timeout this version wants for one of our hook entries.
+fn wanted_timeout(event: &str, hook: &Value) -> u64 {
+	if hook.get("url").and_then(Value::as_str) == Some(ask_url().as_str()) {
+		ASK_TIMEOUT
+	} else {
+		timeout_for(event)
+	}
+}
+
+/// Our ask hook is in PreToolUse.
+fn has_ask(settings: &Value) -> bool {
+	let url = ask_url();
+	settings
+		.pointer("/hooks/PreToolUse")
+		.and_then(Value::as_array)
+		.into_iter()
+		.flatten()
+		.filter_map(|g| g.get("hooks").and_then(Value::as_array))
+		.flatten()
+		.any(|h| h.get("url").and_then(Value::as_str) == Some(url.as_str()))
+}
+
 /// `%USERPROFILE%\.claude\settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` if set.
 pub fn settings_path() -> Option<PathBuf> {
 	if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
@@ -101,23 +135,27 @@ pub fn add(settings: &mut Value) -> anyhow::Result<()> {
 		groups.push(
 			json!({ "hooks": [{ "type": "http", "url": hook_url(), "timeout": timeout_for(event) }] }),
 		);
+		if *event == "PreToolUse" {
+			groups.push(ask_group());
+		}
 	}
 	Ok(())
 }
 
 pub fn is_installed(settings: &Value) -> bool {
-	EVENTS.iter().all(|event| {
-		settings
-			.pointer(&format!("/hooks/{event}"))
-			.and_then(Value::as_array)
-			.is_some_and(|groups| {
-				groups
-					.iter()
-					.filter_map(|g| g.get("hooks").and_then(Value::as_array))
-					.flatten()
-					.any(is_ours)
-			})
-	})
+	has_ask(settings)
+		&& EVENTS.iter().all(|event| {
+			settings
+				.pointer(&format!("/hooks/{event}"))
+				.and_then(Value::as_array)
+				.is_some_and(|groups| {
+					groups
+						.iter()
+						.filter_map(|g| g.get("hooks").and_then(Value::as_array))
+						.flatten()
+						.any(is_ours)
+				})
+		})
 }
 
 /// Some of our hooks are there but not all (installed by an older version).
@@ -147,7 +185,7 @@ fn timeouts_current(settings: &Value) -> bool {
 			.filter_map(|g| g.get("hooks").and_then(Value::as_array))
 			.flatten()
 			.filter(|h| is_ours(h))
-			.all(|h| h.get("timeout").and_then(Value::as_u64) == Some(timeout_for(event)))
+			.all(|h| h.get("timeout").and_then(Value::as_u64) == Some(wanted_timeout(event, h)))
 	})
 }
 
@@ -401,6 +439,21 @@ mod tests {
 			v["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
 			40
 		);
+		// Hooks from before the ask hook: upgrade.
+		let mut old = v.clone();
+		old["hooks"]["PreToolUse"]
+			.as_array_mut()
+			.unwrap()
+			.retain(|g| g.get("matcher").and_then(Value::as_str) != Some("AskUserQuestion"));
+		assert!(partly_installed(&old) && !is_installed(&old));
+		let ask = v["hooks"]["PreToolUse"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.find(|g| g["matcher"] == "AskUserQuestion")
+			.expect("ask hook");
+		assert_eq!(ask["hooks"][0]["timeout"], ASK_TIMEOUT);
+		assert_eq!(ask["hooks"][0]["url"], "http://127.0.0.1:47392/claude/ask");
 		// Same events but an old timeout also counts as needing an upgrade.
 		v["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"] = json!(2);
 		assert!(partly_installed(&v));

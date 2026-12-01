@@ -1,11 +1,11 @@
 // fork: put a recipe's actions on the deck (editor library, redesign B).
-import type { ActionInstance } from "$lib/ActionInstance";
-import type { Action } from "$lib/Action";
-import type { DeviceInfo } from "$lib/DeviceInfo";
-import type { Profile } from "$lib/Profile";
-import type { Recipe } from "./recipes";
+import type { ActionInstance } from "../ActionInstance.ts";
+import type { Action } from "../Action.ts";
+import type { DeviceInfo } from "../DeviceInfo.ts";
+import type { Profile } from "../Profile.ts";
+import type { Recipe } from "./recipes.ts";
 
-import { placements } from "./recipes";
+import { placements } from "./recipes.ts";
 
 import { invoke } from "@tauri-apps/api/core";
 

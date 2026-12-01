@@ -12,6 +12,7 @@ export interface FeedSession {
 	activity: string | null;
 	prompt: string | null;
 	turn_tools: number;
+	last_turn_tokens?: number | null;
 	state_ms: number;
 	age_ms: number;
 	quiet_ms: number;
@@ -175,6 +176,11 @@ export function describeEvent(e: FeedEvent): string {
 		case "failed":
 			return e.text ? `Failed: ${e.text}` : "Failed";
 	}
+}
+
+/** "850 tok", "12k tok", "1.2M tok". */
+export function tokens(n: number): string {
+	return (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n)) + " tok";
 }
 
 /** Bar fill colour for a usage percentage. */

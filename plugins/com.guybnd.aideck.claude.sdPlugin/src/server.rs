@@ -38,6 +38,8 @@ pub struct Handlers {
 	pub feed: FeedHandler,
 	/// Mission Control actions (feed.rs); Err = refused.
 	pub act: ActHandler,
+	/// Quick wins: the AskUserQuestion hook (questions.rs); returns the hook reply.
+	pub ask: Box<dyn Fn(HookEvent) -> String + Send + Sync>,
 }
 
 /// Route one request. Split out from the socket loop so it can be tested.
@@ -51,6 +53,13 @@ pub fn route(method: &str, url: &str, origin: Option<&str>, body: &[u8], h: &Han
 			Ok(event) => Reply::Ok((h.on_event)(event)),
 			Err(error) => {
 				log::warn!("bad hook payload: {error}");
+				Reply::BadRequest
+			}
+		},
+		("POST", crate::questions::PATH) => match serde_json::from_slice::<HookEvent>(body) {
+			Ok(event) => Reply::Ok((h.ask)(event)),
+			Err(error) => {
+				log::warn!("bad ask payload: {error}");
 				Reply::BadRequest
 			}
 		},
@@ -153,6 +162,7 @@ mod tests {
 					Err("bad token")
 				}
 			}),
+			ask: Box::new(|e: HookEvent| format!("ask:{}", e.session_id)),
 		};
 		let body = br#"{"hook_event_name":"Stop","session_id":"s","cwd":"/x"}"#;
 		assert!(matches!(
@@ -222,6 +232,14 @@ mod tests {
 		assert!(matches!(
 			route("POST", "/claude/act", None, b"bad", &h),
 			Reply::BadRequest
+		));
+		assert!(matches!(
+			route("POST", "/claude/ask", None, body, &h),
+			Reply::Ok(r) if r == "ask:s"
+		));
+		assert!(matches!(
+			route("POST", "/claude/ask", Some("x"), body, &h),
+			Reply::Forbidden
 		));
 		assert_eq!(*got.lock().unwrap(), ["Stop"]);
 	}

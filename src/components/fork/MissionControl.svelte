@@ -12,7 +12,7 @@
 	import SessionCard from "./SessionCard.svelte";
 
 	import { act, feedState, liveUsage, newSession, setBoardShown, startFeed, watching } from "$lib/fork/feedStore";
-	import { AWAY_MS, boardOrder, counts, describeEvent, digest, duration, usageTone } from "$lib/fork/missionControl";
+	import { AWAY_MS, boardOrder, counts, describeEvent, digest, duration, tokens, usageTone } from "$lib/fork/missionControl";
 
 	import { onDestroy, onMount } from "svelte";
 
@@ -87,7 +87,6 @@
 	};
 
 	const money = (usd: number) => "$" + (usd < 10 ? usd.toFixed(2) : String(Math.round(usd)));
-	const tokens = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n)) + " tok";
 
 	const TONE = { ok: "bg-sky-500", warn: "bg-amber-500", high: "bg-red-500" };
 

@@ -430,6 +430,10 @@ mod tests {
 			started: Instant::now(),
 			turn_tools: 0,
 			prompt: None,
+			turn_started: None,
+			turn_ended: None,
+			last_turn_tokens: None,
+			turn_secs: None,
 		};
 		let svg = decode(&session_key(&s, None, false));
 		assert!(decode(&session_key(&s, None, true)).contains("stroke-width"));
