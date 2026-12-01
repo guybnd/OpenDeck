@@ -1,6 +1,6 @@
 {
   "name": "aideck-projects",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Feeds the AI Dock deck with Claude Code project threads and answers their decision cards.",
   "author": { "name": "guybnd" },
   "license": "GPL-3.0-or-later"
