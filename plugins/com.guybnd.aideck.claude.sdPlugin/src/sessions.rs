@@ -227,6 +227,33 @@ impl Store {
 		}
 	}
 
+	/// Bring back a session from its transcript (startup). Live hook data wins: known ids are left alone.
+	pub fn restore(&mut self, r: crate::restore::Restored, now: Instant) -> bool {
+		if self.sessions.iter().any(|s| s.id == r.id) {
+			return false;
+		}
+		let then = now.checked_sub(r.age).unwrap_or(now);
+		self.sessions.push(Session {
+			id: r.id,
+			cwd: r.cwd,
+			state: r.state,
+			title: None,
+			topic: r.topic,
+			activity: None,
+			last_event: then,
+			since: then,
+			started: then,
+			turn_tools: 0,
+			prompt: r.prompt,
+			turn_started: None,
+			turn_ended: None,
+			last_turn_tokens: None,
+			reply: r.reply,
+			turn_secs: None,
+		});
+		true
+	}
+
 	/// Refresh `turn_secs` for the status feed.
 	pub fn tick(&mut self, now: Instant) {
 		for s in &mut self.sessions {

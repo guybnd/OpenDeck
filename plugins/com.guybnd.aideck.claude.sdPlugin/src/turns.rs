@@ -47,7 +47,7 @@ pub fn last_turn_tokens(jsonl: &str) -> Option<u64> {
 }
 
 /// A prompt you typed (not a tool result, not a meta/command line).
-fn is_prompt(line: &Value) -> bool {
+pub fn is_prompt(line: &Value) -> bool {
 	if line.get("type").and_then(Value::as_str) != Some("user")
 		|| line.get("isMeta").and_then(Value::as_bool) == Some(true)
 		|| line.get("isSidechain").and_then(Value::as_bool) == Some(true)

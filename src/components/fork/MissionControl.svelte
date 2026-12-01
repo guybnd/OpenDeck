@@ -14,7 +14,7 @@
 	import SessionCard from "./SessionCard.svelte";
 
 	import { act, feedState, liveUsage, newSession, setBoardShown, startFeed, watching } from "$lib/fork/feedStore";
-	import { AWAY_MS, boardOrder, counts, groups, describeEvent, digest, duration, shownEvents, tokens, usageTone } from "$lib/fork/missionControl";
+	import { AWAY_MS, boardOrder, counts, groups, describeEvent, digest, duration, liveName, shownEvents, tokens, usageTone } from "$lib/fork/missionControl";
 
 	import { onDestroy, onMount } from "svelte";
 
@@ -341,7 +341,7 @@
 						<span class="ad-mono w-10 shrink-0 text-[11px] tabular-nums text-neutral-500">{clock(e.t)}</span>
 						<span class="ad-dot mt-1.5 {KIND_DOT[e.kind] ?? ''}"></span>
 						<span class="line-clamp-3 min-w-0 break-words">
-							<span class="font-medium text-neutral-100">{e.name}</span>
+							<span class="font-medium text-neutral-100">{liveName(e, feed?.sessions)}</span>
 							<span class="text-neutral-400">{describeEvent(e)}</span>
 						</span>
 					</li>
