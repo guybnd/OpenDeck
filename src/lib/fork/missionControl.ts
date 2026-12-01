@@ -11,6 +11,8 @@ export interface FeedSession {
 	state: SessionState;
 	activity: string | null;
 	prompt: string | null;
+	/** Start of Claude's last reply (plugin 0.15.1+). */
+	reply?: string | null;
 	turn_tools: number;
 	last_turn_tokens?: number | null;
 	state_ms: number;
@@ -65,6 +67,51 @@ export const EVENTS_KEPT = 300;
 
 const RANK: Record<SessionState, number> = { waiting: 0, done: 1, working: 2, idle: 3 };
 
+/** Done this long ago or more folds into "Earlier". */
+export const OLD_DONE_MS = 30 * 60 * 1000;
+
+export interface BoardGroups {
+	needsYou: FeedSession[];
+	working: FeedSession[];
+	done: FeedSession[];
+	/** Done a while ago, plus idle: folded by default. */
+	earlier: FeedSession[];
+}
+
+/** Sessions by what they need from you; each group longest-in-state first (done: most recent first). */
+export function groups(sessions: FeedSession[]): BoardGroups {
+	const by = (st: SessionState) => sessions.filter((s) => s.state == st);
+	const done = by("done").sort((a, b) => a.state_ms - b.state_ms);
+	return {
+		needsYou: by("waiting").sort((a, b) => b.state_ms - a.state_ms),
+		working: by("working").sort((a, b) => b.state_ms - a.state_ms),
+		done: done.filter((s) => s.state_ms < OLD_DONE_MS),
+		earlier: [...done.filter((s) => s.state_ms >= OLD_DONE_MS), ...by("idle").sort((a, b) => a.state_ms - b.state_ms)],
+	};
+}
+
+/** "Bash npm test" -> "Running npm test", "Edit audio.rs" -> "Editing audio.rs". */
+export function doing(activity: string | null | undefined): string {
+	if (!activity) return "Working";
+	const [tool, ...rest] = activity.split(" ");
+	const arg = rest.join(" ");
+	const verb: Record<string, string> = {
+		Bash: "Running",
+		Edit: "Editing",
+		MultiEdit: "Editing",
+		Write: "Writing",
+		Read: "Reading",
+		Grep: "Searching",
+		Glob: "Finding files",
+		WebFetch: "Reading",
+		WebSearch: "Searching the web for",
+		Task: "Running an agent:",
+		Agent: "Running an agent:",
+		TodoWrite: "Updating its to-do list",
+	};
+	return verb[tool] ? `${verb[tool]}${arg ? " " + arg : ""}` : activity;
+}
+
 /** Board order: needs you, done, working, idle; longest in that state first. */
 export function boardOrder(sessions: FeedSession[]): FeedSession[] {
 	return [...sessions].sort((a, b) => RANK[a.state] - RANK[b.state] || b.state_ms - a.state_ms);
@@ -103,6 +150,11 @@ export function timerLabel(s: FeedSession): string {
 	}
 }
 
+/** Log entries worth showing a person: drops prompts that were only a tool's envelope. */
+export function shownEvents(events: FeedEvent[]): FeedEvent[] {
+	return events.filter((e) => e.kind != "prompt" || !e.text || humanText(e.text) != "");
+}
+
 /** Merge newly polled log entries into what the window already has (no duplicates, capped). */
 export function mergeEvents(have: FeedEvent[], fresh: FeedEvent[]): FeedEvent[] {
 	if (!fresh.length) return have;
@@ -134,7 +186,7 @@ export interface Digest {
 
 /** What happened since `since` (epoch ms), or null if nothing worth a banner. */
 export function digest(events: FeedEvent[], sessions: FeedSession[], since: number, now: number): Digest | null {
-	const recent = events.filter((e) => e.t > since);
+	const recent = shownEvents(events).filter((e) => e.t > since);
 	if (!recent.length) return null;
 	const live = new Map(sessions.map((s) => [s.id, s]));
 	const bySession = new Map<string, FeedEvent[]>();
@@ -159,8 +211,10 @@ export function digest(events: FeedEvent[], sessions: FeedSession[], since: numb
 /** One line for the activity list. */
 export function describeEvent(e: FeedEvent): string {
 	switch (e.kind) {
-		case "prompt":
-			return e.text ? `You: "${e.text}"` : "You sent a prompt";
+		case "prompt": {
+			const text = humanText(e.text);
+			return text ? `You: "${text}"` : "You sent a prompt";
+		}
 		case "waiting":
 			return e.text ? `Needs you: ${e.text}` : "Needs you";
 		case "done":
@@ -178,13 +232,51 @@ export function describeEvent(e: FeedEvent): string {
 	}
 }
 
-/** "850 tok", "12k tok", "1.2M tok". */
+/** "850 tok", "12k tok", "1.2M tok", "498M tok", "3.7B tok". */
 export function tokens(n: number): string {
-	return (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n)) + " tok";
+	const short = n >= 1e9
+		? (n / 1e9).toFixed(1) + "B"
+		: n >= 1e8
+		? Math.round(n / 1e6) + "M"
+		: n >= 1e6
+		? (n / 1e6).toFixed(1) + "M"
+		: n >= 1e3
+		? Math.round(n / 1e3) + "k"
+		: String(n);
+	return short + " tok";
 }
 
 /** Bar fill colour for a usage percentage. */
 export function usageTone(pct: number | null): "ok" | "warn" | "high" {
 	if (pct == null || pct < 60) return "ok";
 	return pct < 85 ? "warn" : "high";
+}
+
+/**
+ * What a person typed, from a prompt that may be a tool's envelope (`<wake>…<message>`, `<coordinator-relay>…
+ * <cited>`, `<task-notification>`). Mirrors the plugin's prompt_text.rs, for logs an older plugin recorded.
+ * "" when there's no human text.
+ */
+export function humanText(raw: string | null | undefined): string {
+	if (!raw) return "";
+	let t = raw.replace(/<(system-reminder|system-note|untrusted-uploads|remote-control-device-report)\b[\s\S]*?(<\/\1>|$)/g, " ");
+	if (/^\s*(<task-notification|\[SYSTEM NOTIFICATION|<cross-session-message|<local-command|<command-name>)/.test(t)) return "";
+	const messages = [...t.matchAll(/<message\b([^>]*)>([\s\S]*?)<\/message>/g)];
+	const picked =
+		messages.find((m) => m[1].includes('trigger="true"'))?.[2] ??
+		messages[messages.length - 1]?.[2] ??
+		t.match(/<cited\b[^>]*>([\s\S]*?)<\/cited>/)?.[1] ??
+		t.match(/<note\b[^>]*>([\s\S]*?)<\/note>/)?.[1];
+	if (picked != null) t = picked;
+	// An envelope cut off before its message (the plugin caps prompts at 200 chars) has nothing human left.
+	else if (/^\s*<(wake|coordinator-relay|relay)\b/.test(t)) return "";
+	t = t
+		.replace(/<\/?[a-zA-Z!][^>]*>/g, " ")
+		.replace(/<[a-zA-Z_][^>]*$/, " ")
+		.replace(/&quot;|&#34;/g, '"')
+		.replace(/&#39;|&apos;/g, "'")
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&amp;/g, "&");
+	return t.split(/\s+/).filter(Boolean).join(" ");
 }

@@ -522,6 +522,7 @@ mod tests {
 			cwd: "E:\\Git\\a<b>&c".into(),
 			state: State::Waiting,
 			title: None,
+			topic: None,
 			activity: None,
 			last_event: Instant::now(),
 			since: Instant::now(),
@@ -531,6 +532,7 @@ mod tests {
 			turn_started: None,
 			turn_ended: None,
 			last_turn_tokens: None,
+			reply: None,
 			turn_secs: None,
 		};
 		let svg = decode(&session_key(&s, None, false));
