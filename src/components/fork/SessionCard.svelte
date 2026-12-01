@@ -92,7 +92,8 @@
 				<span class="font-normal text-neutral-500">· answer in Claude{deckAnswers ? " or on the deck" : ""}</span>
 			</p>
 		{:else if session.state == "working"}
-			<p class="truncate text-[13px] font-medium text-sky-300" title={session.activity ?? ""}>{doing(session.activity)}…</p>
+			<p class="truncate text-[13px] font-medium text-sky-300" title={session.activity ?? ""}>{doing(session.activity).replace(/(\.{2,}|…)+$/, "")}…</p>
+			<!-- plugin text can arrive already cut with "..." -->
 		{/if}
 
 		{#if session.state == "done" || session.state == "idle"}
