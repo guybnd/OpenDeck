@@ -34,7 +34,8 @@ pub enum Kind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
-	/// The toast's Tag (stable per thread).
+	/// `chan_<id>`: replies are grouped per project, because every toast's Tag is unique
+	/// (`cm~<hash>` is per message) and carries no thread id.
 	pub key: String,
 	/// `chan_<id>`.
 	pub project_id: String,
@@ -46,6 +47,9 @@ pub struct Thread {
 	pub at_ms: u64,
 	/// Pressed (or seen on start) since the latest reply.
 	pub seen: bool,
+	/// Replies since it was last pressed.
+	#[serde(default)]
+	pub unread: u32,
 }
 
 /// One toast row from the database.
@@ -210,17 +214,18 @@ pub fn parse(toast: &Toast) -> Option<Thread> {
 		.trim()
 		.to_owned();
 	Some(Thread {
-		key: toast.tag.clone(),
+		key: project_id.clone(),
 		project_id,
 		project,
 		kind: classify(&text),
 		text,
 		at_ms: filetime_ms(toast.arrival),
 		seen: false,
+		unread: 1,
 	})
 }
 
-/// Threads seen so far, newest reply per thread.
+/// Projects seen so far, newest reply per project.
 #[derive(Default, Debug, Serialize, Deserialize)]
 pub struct Book {
 	pub threads: Vec<Thread>,
@@ -238,10 +243,27 @@ impl Book {
 			let Some(mut thread) = parse(toast) else {
 				continue;
 			};
-			thread.seen = initial;
+			if initial {
+				thread.seen = true;
+				thread.unread = 0;
+			}
 			match self.threads.iter_mut().find(|t| t.key == thread.key) {
-				Some(old) if old.at_ms >= thread.at_ms && old.text == thread.text => continue,
-				Some(old) => *old = thread.clone(),
+				Some(old)
+					if old.at_ms > thread.at_ms
+						|| (old.at_ms == thread.at_ms && old.text == thread.text) =>
+				{
+					continue;
+				}
+				Some(old) => {
+					if !initial && !old.seen {
+						thread.unread += old.unread;
+						// An unread reply that needed you still does.
+						if old.kind == Kind::NeedsYou {
+							thread.kind = Kind::NeedsYou;
+						}
+					}
+					*old = thread.clone();
+				}
 				None => self.threads.push(thread.clone()),
 			}
 			if !initial {
@@ -277,6 +299,7 @@ impl Book {
 		match self.threads.iter_mut().find(|t| t.key == key && !t.seen) {
 			Some(t) => {
 				t.seen = true;
+				t.unread = 0;
 				true
 			}
 			None => false,
@@ -473,35 +496,45 @@ mod tests {
 		assert!(fresh.is_empty());
 		assert_eq!(book.last_arrival, T);
 		assert_eq!(book.unseen(), (0, 0));
-		// A new reply in thread a.
-		let fresh = book.absorb(&[toast("a", "Which option?", T + 5)], false);
+		assert_eq!(book.threads.len(), 1, "one entry per project");
+		assert_eq!(book.threads[0].text, "Done, merged");
+		// A reply that needs you, then a plain one: still needs you, 2 unread.
+		let fresh = book.absorb(&[toast("c", "Which option?", T + 5)], false);
 		assert_eq!(fresh.len(), 1);
-		assert_eq!(book.threads.len(), 2);
+		book.absorb(&[toast("d", "Working on it", T + 6)], false);
+		assert_eq!(book.threads.len(), 1);
 		assert_eq!(book.unseen(), (1, 0));
 		let order = book.ordered();
-		assert!(order[0].key.ends_with("~a"));
+		assert_eq!(order[0].kind, Kind::NeedsYou);
+		assert_eq!(order[0].unread, 2);
+		assert_eq!(order[0].text, "Working on it");
 		// Same row read twice: no news.
 		assert!(
-			book.absorb(&[toast("a", "Which option?", T + 5)], false)
+			book.absorb(&[toast("d", "Working on it", T + 6)], false)
 				.is_empty()
 		);
 		assert!(book.mark_seen(&order[0].key));
 		assert!(!book.mark_seen(&order[0].key));
 		assert_eq!(book.unseen(), (0, 0));
+		assert_eq!(book.threads[0].unread, 0);
+		// Another project is its own entry.
+		let mut other = toast("e", "Hi", T + 7);
+		other.group = "group-chan_02OTHER".into();
+		other.tag = "channel-thread-chan_02OTHER-cm~e".into();
+		book.absorb(&[other], false);
+		assert_eq!(book.threads.len(), 2);
+		assert_eq!(book.unseen(), (0, 1));
 	}
 
 	#[test]
 	fn prune_keeps_recent() {
 		let mut book = Book::default();
-		book.absorb(
-			&[
-				toast("old", "x", T - 25 * 3600 * 10_000_000),
-				toast("new", "y", T),
-			],
-			false,
-		);
+		let mut old = toast("old", "x", T - 25 * 3600 * 10_000_000);
+		old.group = "group-chan_02OLD".into();
+		old.tag = "channel-thread-chan_02OLD-cm~old".into();
+		book.absorb(&[old, toast("new", "y", T)], false);
 		book.prune(filetime_ms(T));
 		assert_eq!(book.threads.len(), 1);
-		assert!(book.threads[0].key.ends_with("~new"));
+		assert_eq!(book.threads[0].text, "y");
 	}
 }

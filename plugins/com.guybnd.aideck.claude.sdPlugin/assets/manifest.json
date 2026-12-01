@@ -317,7 +317,7 @@
 		},
 		{
 			"Icon": "icons/thread",
-			"Name": "Project Thread",
+			"Name": "Claude Project",
 			"States": [
 				{
 					"Image": "icons/thread"
@@ -327,12 +327,12 @@
 				"Keypad"
 			],
 			"SupportedInMultiActions": false,
-			"Tooltip": "One Claude project thread per key (read from the Claude app's Windows notifications): amber = its latest reply needs you, blue = new reply, green = done, grey = read. Press to open its project in the Claude app and mark it read.",
+			"Tooltip": "One Claude project per key with its latest reply (read from the Claude app's Windows notifications): amber = an unread reply needs you, blue = new replies, green = done, grey = read. Press to open the project in the Claude app and mark it read.",
 			"UUID": "com.guybnd.aideck.claude.thread"
 		},
 		{
 			"Icon": "icons/threads",
-			"Name": "Project Threads",
+			"Name": "Project Replies",
 			"States": [
 				{
 					"Image": "icons/threads"
@@ -343,7 +343,7 @@
 				"Encoder"
 			],
 			"SupportedInMultiActions": false,
-			"Tooltip": "How many Claude project threads have unread replies, and how many need you. Press to open the most urgent one's project.",
+			"Tooltip": "How many Claude projects have unread replies, and how many need you. Press to open the most urgent project.",
 			"UUID": "com.guybnd.aideck.claude.threads"
 		},
 		{

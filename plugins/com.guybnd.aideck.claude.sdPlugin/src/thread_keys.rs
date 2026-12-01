@@ -1,4 +1,4 @@
-//! Project threads on the deck: the poll loop, the Project Thread keys and the Project Threads
+//! Claude projects on the deck: the poll loop, the Claude Project keys and the Project Replies
 //! summary key. Data comes from [`crate::threads`] (the Claude app's Windows toasts, read-only).
 
 use std::collections::HashMap;
@@ -206,6 +206,11 @@ pub fn thread_key(thread: Option<&Thread>, now_ms: u64, first: bool) -> String {
 		));
 	}
 	let ago = age(now_ms, t.at_ms);
+	let label = if t.unread > 1 && !t.seen {
+		format!("{} new", t.unread)
+	} else {
+		label.to_owned()
+	};
 	let sub = if label.is_empty() {
 		ago
 	} else {
@@ -382,6 +387,7 @@ mod tests {
 			kind,
 			at_ms: 1_000,
 			seen,
+			unread: 1,
 		}
 	}
 
