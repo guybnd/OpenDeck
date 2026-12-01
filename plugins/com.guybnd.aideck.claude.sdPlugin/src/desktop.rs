@@ -71,22 +71,37 @@ pub fn thread_url(thread: &str) -> Option<String> {
 	Some(format!("claude://code/project/{chan}?thread={thread}"))
 }
 
-/// The thread id in a Remote Control session's transcript: the project's relayed messages
-/// carry `thread_id="cmsg_…"` (JSON-escaped in the file).
-pub fn thread_in_transcript(text: &str) -> Option<String> {
+/// A real thread id (not a doc example like `cmsg_A` or `cmsg_…`): the 24-char project id plus
+/// a message part.
+fn real_thread_id(text: &str) -> Option<String> {
+	first_id(text, "cmsg_").filter(|id| id.len() >= 5 + 24 + 4)
+}
+
+/// Every real thread id right after `marker` in `text`, first one wins.
+fn after_marker(text: &str, marker: &str) -> Option<String> {
 	let mut rest = text;
-	while let Some(i) = rest.find("thread_id=") {
-		rest = &rest[i + 10..];
-		let near = rest.get(..12.min(rest.len()))?;
-		if near.contains("cmsg_") {
-			return first_id(rest, "cmsg_");
+	while let Some(i) = rest.find(marker) {
+		rest = &rest[i + marker.len()..];
+		let near = rest.trim_start_matches(['\\', '"']);
+		if near.starts_with("cmsg_")
+			&& let Some(id) = real_thread_id(near)
+		{
+			return Some(id);
 		}
 	}
 	None
 }
 
-/// Only the start of a transcript is read (the first relayed message names the thread).
-const TRANSCRIPT_HEAD: u64 = 512 * 1024;
+/// The thread id in a Remote Control session's transcript. The session's opening instructions
+/// carry its link (`/code/project/chan_…?thread=cmsg_…`); the project's relayed messages carry
+/// `thread_id="cmsg_…"` (JSON-escaped), but often only megabytes in.
+pub fn thread_in_transcript(text: &str) -> Option<String> {
+	after_marker(text, "?thread=").or_else(|| after_marker(text, "thread_id="))
+}
+
+/// Only the start of a transcript is read (on GUY-PC the link sat ~300 KB in, the first relayed
+/// `thread_id=` ~2.5 MB in). Read once per session, then cached.
+const TRANSCRIPT_HEAD: u64 = 4 * 1024 * 1024;
 
 fn transcript_head(cli_id: &str) -> Option<String> {
 	use std::io::Read;
@@ -370,7 +385,9 @@ mod tests {
 	#[test]
 	fn project_threads_open_the_thread() {
 		let line = r#"{"type":"user","message":{"content":"<project_claude_message session=\"session_01HX\" thread_id=\"cmsg_01TFAVQEVFL8KKQ8fhVfpfJoQdBaxks72pi5H7QdjssfM3\">"}}"#;
-		let id = thread_in_transcript(&format!("{{\"x\":\"thread_id= nothing\"}}\n{line}"));
+		let id = thread_in_transcript(&format!(
+			"{{\"x\":\"thread_id= nothing, thread_id=\\\"cmsg_A\\\", ?thread=cmsg_…\"}}\n{line}"
+		));
 		assert_eq!(
 			id.as_deref(),
 			Some("cmsg_01TFAVQEVFL8KKQ8fhVfpfJoQdBaxks72pi5H7QdjssfM3")
@@ -383,6 +400,14 @@ mod tests {
 		);
 		assert_eq!(thread_url("cmsg_short"), None);
 		assert_eq!(thread_in_transcript("no ids here"), None);
+		// The opening link wins over a later relayed thread_id.
+		assert_eq!(
+			thread_in_transcript(
+				"see claude.ai/code/project/chan_01TFAVQEVFL8KKQ8fhVfpfJo?thread=cmsg_01TFAVQEVFL8KKQ8fhVfpfJoAAAA then thread_id=\\\"cmsg_01TFAVQEVFL8KKQ8fhVfpfJoBBBB"
+			)
+			.as_deref(),
+			Some("cmsg_01TFAVQEVFL8KKQ8fhVfpfJoAAAA")
+		);
 		let plain: serde_json::Value =
 			serde_json::from_str(r#"{"remoteControlSpawn":{"projectThreadChild":false}}"#).unwrap();
 		assert_eq!(project_thread_url(&plain, "u"), None);

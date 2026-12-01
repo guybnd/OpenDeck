@@ -312,8 +312,9 @@ fn thread_key_at(thread: Option<&Thread>, now_ms: u64, first: bool, relay_ms: u6
 	data_url(&svg)
 }
 
-/// A relay thread: its title (up to 4 lines), then state + age. A stale relay says so instead
-/// of the state, since the state may be old.
+/// A relay thread, readable at the N3's 64 px: two short title words, big, and the state
+/// word underneath (no age: Guy dropped timers from tiles). A stale relay says "stale" instead
+/// of the state, since the state may be old. Unread = a bar on top.
 fn relay_key(
 	t: &Thread,
 	title: &str,
@@ -323,45 +324,28 @@ fn relay_key(
 	now_ms: u64,
 	relay_ms: u64,
 ) -> String {
-	let mut lines = text_lines(title, 12);
-	if lines.len() > 4 {
-		lines.truncate(4);
-		let last = lines.last_mut().unwrap();
-		*last = shorten(&format!("{last}…"), 12);
-	}
+	let words = crate::render::short_words(title, 2, 7);
 	let mut body = String::new();
-	for (i, line) in lines.iter().enumerate() {
+	for (i, word) in words.iter().enumerate() {
 		body.push_str(&format!(
-			r##"<text x="8" y="{}" font-size="20" font-weight="{}" fill="{ink}" font-family="Segoe UI, sans-serif">{}</text>"##,
-			28 + i as i32 * 24,
-			if i == 0 { 700 } else { 600 },
-			escape(line)
+			r##"<text x="72" y="{}" font-size="32" font-weight="700" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text>"##,
+			if words.len() == 1 { 66 } else { 48 + i as i32 * 38 },
+			escape(word)
 		));
 	}
 	let sub = if relay::is_stale(now_ms, relay_ms) {
-		format!("stale · {}", age(now_ms, relay_ms))
+		"stale"
 	} else {
-		let label = if !t.seen && t.unread > 1 {
-			format!("{label} ×{}", t.unread)
-		} else {
-			label.to_owned()
-		};
-		let ago = age(now_ms, t.at_ms);
-		if label.is_empty() {
-			ago
-		} else {
-			format!("{label} · {ago}")
-		}
+		label
 	};
-	// Unread: a bar on top, so a read "review" still looks different from a new one.
 	let bar = if t.seen {
 		String::new()
 	} else {
-		format!(r##"<rect x="0" y="0" width="144" height="6" fill="{ink}" opacity="0.8"/>"##)
+		format!(r##"<rect x="0" y="0" width="144" height="10" fill="{ink}" opacity="0.85"/>"##)
 	};
 	let svg = format!(
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{background}"/>{bar}{body}<text x="72" y="134" font-size="17" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text></svg>"##,
-		escape(&sub)
+		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{background}"/>{bar}{body}<text x="72" y="130" font-size="26" font-weight="600" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text></svg>"##,
+		escape(sub)
 	);
 	data_url(&svg)
 }
@@ -573,6 +557,7 @@ mod tests {
 		let k = thread_key_at(Some(&t), now, true, now - 60_000);
 		assert!(k.contains("needs you"), "real state shown even when read");
 		assert!(k.contains("Explore"));
+		assert!(k.contains("Claude"), "two meaningful words");
 		assert!(k.contains("%23f59e0b"), "amber");
 		let stale = thread_key_at(Some(&t), now + relay::STALE_MS, true, now - 60_000);
 		assert!(stale.contains("stale"));
