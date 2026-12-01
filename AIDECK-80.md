@@ -3,7 +3,7 @@ id: AIDECK-80
 title: >-
   Deck project view: left knob projects, sessions row, Chat / contextual /
   Resolve, prompt focus
-status: In Progress
+status: Ready
 priority: High
 effort: L
 assignee: unassigned
@@ -28,6 +28,36 @@ history:
       reaches the running copy. Prompt focus checked live: UI Automation check
       plus F6 fallback.
     id: a-2026-12-01t16-49-48-803z
+  - type: comment
+    user: Agent
+    comment: >-
+      Merged: PR #59 (cb90334) and PR #61 (529a911, mod 0.2.0, claude 0.19.1).
+      The idle restart will put it on the deck.
+
+      - Left knob: turning picks a project (1.5 s peek of the projects row);
+      pressing goes back.
+
+      - Project view: top row is the project's sessions (needs action first,
+      then most recent), moved with the big knob. Bottom row is Chat/Folder (or
+      the latest ping from another project), then Allow/Answer/Stop/Open, then
+      Resolve.
+
+      - Pressing a session key opens it in the app with the cursor in the prompt
+      box. Verified live.
+
+      - Project icons are added.
+
+      - Thread Resolve goes through mod 0.2.0, but the live check is still
+      pending (AIDECK-81).
+    date: '2026-12-01T17:05:51.566Z'
+    completionComment: true
+    id: c-2026-12-01t17-05-51-566z
+  - type: status_change
+    from: In Progress
+    to: Ready
+    user: Agent
+    date: '2026-12-01T17:05:51.567Z'
+needsAction: null
 ---
 > **TL;DR:** Turning the left small knob picks a project and fills the deck with it: top row = its sessions/threads (needs action first, then newest; big knob moves the frame), bottom row = Chat, a contextual key (Allow / Answer / Stop / Open) and Resolve. Pressing a session opens it in the Claude app with the cursor in the prompt box. Left knob press goes back.
 
