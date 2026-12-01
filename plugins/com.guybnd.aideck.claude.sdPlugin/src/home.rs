@@ -138,6 +138,18 @@ pub enum Takeover {
 	},
 	/// Claude asked through `deck_ask`.
 	Question { text: String, options: Vec<String> },
+	/// Quick wins: Claude's own multiple-choice question (AskUserQuestion), see questions.rs.
+	Choice {
+		header: String,
+		text: String,
+		/// (option index, label) on the action row.
+		options: Vec<(usize, String)>,
+		more: bool,
+		step: usize,
+		steps: usize,
+	},
+	/// Quick wins: welcome back after being away (away.rs).
+	Welcome(crate::away::View),
 	/// Claude said something through `deck_notify`.
 	Message(String),
 	/// You're talking (push-to-talk): to the selected session, or (`here`) into the focused
@@ -148,6 +160,8 @@ pub enum Takeover {
 		here: bool,
 		/// Mic level 0..=1000 while listening.
 		level: u16,
+		/// The session is busy: the text will be queued until it stops (followup.rs).
+		queues: bool,
 	},
 }
 
@@ -192,6 +206,18 @@ pub enum Act {
 	SendNow,
 	Cancel,
 	Edit,
+	/// Quick wins: pick option n of Claude's question (AskUserQuestion).
+	Choose(usize, String),
+	/// Next page of its options.
+	More,
+	/// Leave the question to the Claude app.
+	InApp,
+	/// Drop the follow-up queued for the selected session.
+	Unqueue,
+	/// Welcome back: Start / Next / Finish (the label).
+	TourGo(String),
+	/// End the walk-through.
+	TourEnd,
 	/// Nothing on this key.
 	Blank,
 }
@@ -200,8 +226,31 @@ pub enum Act {
 pub const GO_AHEAD: &str = "Yes, go ahead.";
 
 /// The action row for this moment.
-pub fn actions(takeover: &Takeover, selected: Option<&Session>) -> [Act; 3] {
+/// `queued`: the selected session has a follow-up waiting.
+pub fn actions(takeover: &Takeover, selected: Option<&Session>, queued: bool) -> [Act; 3] {
 	match takeover {
+		Takeover::Choice { options, more, .. } => {
+			let mut row: Vec<Act> = options
+				.iter()
+				.map(|(i, label)| Act::Choose(*i, label.clone()))
+				.collect();
+			row.truncate(if *more { 2 } else { 3 });
+			if *more {
+				row.push(Act::More);
+			} else if row.len() < 3 {
+				row.push(Act::InApp);
+			}
+			row.resize(3, Act::Blank);
+			[row[0].clone(), row[1].clone(), row[2].clone()]
+		}
+		Takeover::Welcome(crate::away::View::Summary { .. }) => {
+			[Act::TourGo("Start".into()), Act::TourEnd, Act::Blank]
+		}
+		Takeover::Welcome(crate::away::View::Visit { last, .. }) => [
+			Act::TourGo(if *last { "Finish" } else { "Next" }.into()),
+			Act::Open,
+			Act::TourEnd,
+		],
 		Takeover::Approval { .. } => [Act::Allow, Act::Always, Act::Deny],
 		Takeover::Question { options, .. } => {
 			let opt = |i: usize| {
@@ -223,6 +272,7 @@ pub fn actions(takeover: &Takeover, selected: Option<&Session>) -> [Act; 3] {
 		Takeover::None => match selected.map(|s| s.state) {
 			None => [Act::Launchpad, Act::OpenApp, Act::Blank],
 			Some(State::Waiting) => [Act::Open, Act::GoAhead, Act::Stop],
+			Some(State::Working) if queued => [Act::Stop, Act::Open, Act::Unqueue],
 			Some(State::Working) => [Act::Stop, Act::Open, Act::Launchpad],
 			Some(State::Done) => [Act::Review, Act::Ack, Act::Next],
 			Some(State::Idle) => [Act::Open, Act::Launchpad, Act::Next],
@@ -443,23 +493,23 @@ mod tests {
 		let by = |id: &str| s.sessions().iter().find(|x| x.id == id);
 		let none = Takeover::None;
 		assert_eq!(
-			actions(&none, None),
+			actions(&none, None, false),
 			[Act::Launchpad, Act::OpenApp, Act::Blank]
 		);
 		assert_eq!(
-			actions(&none, by("wait")),
+			actions(&none, by("wait"), false),
 			[Act::Open, Act::GoAhead, Act::Stop]
 		);
 		assert_eq!(
-			actions(&none, by("busy")),
+			actions(&none, by("busy"), false),
 			[Act::Stop, Act::Open, Act::Launchpad]
 		);
 		assert_eq!(
-			actions(&none, by("done")),
+			actions(&none, by("done"), false),
 			[Act::Review, Act::Ack, Act::Next]
 		);
 		assert_eq!(
-			actions(&none, by("idle")),
+			actions(&none, by("idle"), false),
 			[Act::Open, Act::Launchpad, Act::Next]
 		);
 		let approval = Takeover::Approval {
@@ -470,7 +520,7 @@ mod tests {
 			queued: 1,
 		};
 		assert_eq!(
-			actions(&approval, by("busy")),
+			actions(&approval, by("busy"), false),
 			[Act::Allow, Act::Always, Act::Deny]
 		);
 		let q = Takeover::Question {
@@ -482,6 +532,7 @@ mod tests {
 			text: "x".into(),
 			here: false,
 			level: 0,
+			queues: false,
 		};
 		assert_eq!(
 			actions(
@@ -489,28 +540,98 @@ mod tests {
 					phase: TalkView::Listening,
 					text: String::new(),
 					here: true,
-					level: 0
+					level: 0,
+					queues: false
 				},
-				None
+				None,
+				false
 			),
 			[Act::Blank, Act::Blank, Act::Blank]
 		);
 		assert_eq!(
-			actions(&talk(TalkView::Sending(2)), None),
+			actions(&talk(TalkView::Sending(2)), None, false),
 			[Act::SendNow, Act::Cancel, Act::Edit]
 		);
 		assert_eq!(
-			actions(&talk(TalkView::Listening), None),
+			actions(&talk(TalkView::Listening), None, false),
 			[Act::Blank, Act::Cancel, Act::Blank]
 		);
 		assert_eq!(
-			actions(&q, None),
+			actions(&q, None, false),
 			[
 				Act::Answer(0, "A".into()),
 				Act::Answer(1, "B".into()),
 				Act::Blank
 			]
 		);
+	}
+
+	#[test]
+	fn quick_win_rows() {
+		let s = store(&[("UserPromptSubmit", "busy")]);
+		let busy = s.sessions().first();
+		assert_eq!(
+			actions(&Takeover::None, busy, true),
+			[Act::Stop, Act::Open, Act::Unqueue]
+		);
+		let choice = |n: usize, more: bool| Takeover::Choice {
+			header: "H".into(),
+			text: "Q?".into(),
+			options: (0..n).map(|i| (i, format!("o{i}"))).collect(),
+			more,
+			step: 1,
+			steps: 1,
+		};
+		assert_eq!(
+			actions(&choice(2, false), None, false),
+			[
+				Act::Choose(0, "o0".into()),
+				Act::Choose(1, "o1".into()),
+				Act::InApp
+			]
+		);
+		assert_eq!(
+			actions(&choice(3, false), None, false),
+			[
+				Act::Choose(0, "o0".into()),
+				Act::Choose(1, "o1".into()),
+				Act::Choose(2, "o2".into())
+			]
+		);
+		assert_eq!(
+			actions(&choice(2, true), None, false),
+			[
+				Act::Choose(0, "o0".into()),
+				Act::Choose(1, "o1".into()),
+				Act::More
+			]
+		);
+		let summary = Takeover::Welcome(crate::away::View::Summary {
+			away: Duration::from_secs(600),
+			waiting: 1,
+			done: 0,
+		});
+		assert_eq!(
+			actions(&summary, None, false),
+			[Act::TourGo("Start".into()), Act::TourEnd, Act::Blank]
+		);
+		let visit = |last| {
+			Takeover::Welcome(crate::away::View::Visit {
+				step: 1,
+				steps: 2,
+				session: "x".into(),
+				last,
+			})
+		};
+		assert_eq!(
+			actions(&visit(false), None, false)[0],
+			Act::TourGo("Next".into())
+		);
+		assert_eq!(
+			actions(&visit(true), None, false)[0],
+			Act::TourGo("Finish".into())
+		);
+		assert!(!hud_allowed(&summary));
 	}
 
 	#[test]
