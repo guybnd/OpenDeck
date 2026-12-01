@@ -122,30 +122,66 @@ enum Look {
 	Thinking,
 }
 
-fn image(look: Look) -> String {
-	let (bg, top, sub) = match look {
-		Look::Idle => ("#18181b", "Talk", "hold"),
-		Look::NoModel => ("#18181b", "Talk", "get model"),
-		Look::Recording => ("#dc2626", "REC", "release to send"),
-		Look::Thinking => ("#2563eb", "…", "typing"),
-	};
-	let sub_colour = if matches!(look, Look::NoModel) {
-		"#f59e0b"
+const PLANE: &str = r##"<path d="M 40 74 L 106 46 L 84 98 L 70 80 Z" fill="#2fcf7f"/><path d="M 70 80 L 106 46" stroke="#0b0d10" stroke-width="4"/>"##;
+
+/// Which key is drawn: the two Talk targets look different so two Talk keys side by side
+/// (one typing where you are, one talking to Claude) can be told apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+	/// Talk, types into the focused window.
+	Type,
+	/// Talk, goes to the selected Claude session.
+	Claude,
+	/// Send / Redo.
+	Send,
+}
+
+fn kind(instance: &Instance, settings: &Settings) -> Kind {
+	if instance.action_uuid == SEND {
+		Kind::Send
+	} else if settings.target == "focused" {
+		Kind::Type
 	} else {
-		"#e5e7eb"
+		Kind::Claude
+	}
+}
+
+/// Key image. Round-safe: everything sits inside the centre circle, because these keys often go
+/// on the N3's round buttons, which the editor draws as circles. A redo records through the
+/// Talk path, so the Send key keeps its own look when idle.
+fn image(look: Look, kind: Kind) -> String {
+	let mic = |c: &str| {
+		format!(
+			r##"<rect x="58" y="26" width="28" height="40" rx="14" fill="{c}"/><path d="M46 54 Q46 80 72 80 Q98 80 98 54 M72 80 V90" stroke="{c}" stroke-width="7" fill="none" stroke-linecap="round"/>"##
+		)
+	};
+	let (bg, glyph, label, label_colour) = match (look, kind) {
+		(Look::Idle, Kind::Send) => ("#0b0d10", PLANE.to_owned(), "Send", "#eef0f4"),
+		(Look::Idle, Kind::Type) => ("#0b0d10", mic("#eef0f4"), "Type", "#eef0f4"),
+		(Look::Idle, Kind::Claude) => ("#0b0d10", mic("#d97757"), "Claude", "#eef0f4"),
+		(Look::NoModel, _) => ("#0b0d10", mic("#eef0f4"), "No model", "#ffb02e"),
+		(Look::Recording, _) => ("#dc2626", mic("#ffffff"), "REC", "#ffffff"),
+		(Look::Thinking, _) => ("#2563eb", mic("#ffffff"), "…", "#ffffff"),
 	};
 	data_url(&format!(
-		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{bg}"/><rect x="58" y="22" width="28" height="44" rx="14" fill="#e5e7eb"/><path d="M46 56 Q46 82 72 82 Q98 82 98 56 M72 82 V94" stroke="#e5e7eb" stroke-width="6" fill="none"/><text x="72" y="118" font-size="22" font-weight="700" fill="#fff" text-anchor="middle" font-family="Segoe UI, sans-serif">{top}</text><text x="72" y="138" font-size="14" fill="{sub_colour}" text-anchor="middle" font-family="Segoe UI, sans-serif">{sub}</text></svg>"##
+		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{bg}"/>{glyph}<text x="72" y="120" font-size="22" font-weight="700" fill="{label_colour}" text-anchor="middle" font-family="Segoe UI, sans-serif">{label}</text></svg>"##
 	))
 }
 
-async fn show(instance: &Instance, look: Look) {
-	let _ = instance.set_image(Some(image(look)), None).await;
+async fn show(instance: &Instance, settings: &Settings, look: Look) {
+	let _ = instance
+		.set_image(Some(image(look, kind(instance, settings))), None)
+		.await;
 }
 
 async fn show_idle(instance: &Instance, settings: &Settings) {
 	let present = model::path(model::find(&settings.model)).exists();
-	show(instance, if present { Look::Idle } else { Look::NoModel }).await;
+	show(
+		instance,
+		settings,
+		if present { Look::Idle } else { Look::NoModel },
+	)
+	.await;
 }
 
 async fn start(instance: &Instance, settings: &Settings) {
@@ -153,11 +189,11 @@ async fn start(instance: &Instance, settings: &Settings) {
 	if !model::path(m).exists() {
 		log::warn!("push-to-talk: model {} not downloaded", m.id);
 		let _ = instance.show_alert().await;
-		show(instance, Look::NoModel).await;
+		show(instance, settings, Look::NoModel).await;
 		return;
 	}
 	// Show it's listening straight away, before the mic is (re)opened.
-	show(instance, Look::Recording).await;
+	show(instance, settings, Look::Recording).await;
 	let mic = settings.mic.clone();
 	match tokio::task::spawn_blocking(move || recorder().start(&mic)).await {
 		Ok(Ok(())) => {
@@ -217,7 +253,7 @@ async fn finish(instance: &Instance, settings: &Settings) {
 		}
 		*rec = None;
 	}
-	show(instance, Look::Thinking).await;
+	show(instance, settings, Look::Thinking).await;
 	let m = model::find(&settings.model);
 	let enter = settings.enter;
 	let tuning = transcribe::Tuning::with_words(&settings.words);
@@ -330,6 +366,11 @@ struct SendRedo;
 impl Action for SendRedo {
 	const UUID: ActionUuid = SEND;
 	type Settings = serde_json::Value;
+
+	async fn will_appear(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		show(instance, &Settings::default(), Look::Idle).await;
+		Ok(())
+	}
 
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		let press = PRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -739,11 +780,28 @@ mod tests {
 
 	#[test]
 	fn images_are_data_urls_without_raw_specials() {
-		for look in [Look::Idle, Look::NoModel, Look::Recording, Look::Thinking] {
-			let url = image(look);
+		for (look, kind) in [
+			(Look::Idle, Kind::Type),
+			(Look::Idle, Kind::Claude),
+			(Look::Idle, Kind::Send),
+			(Look::NoModel, Kind::Type),
+			(Look::Recording, Kind::Send),
+			(Look::Thinking, Kind::Claude),
+		] {
+			let url = image(look, kind);
 			let body = url.strip_prefix("data:image/svg+xml,").unwrap();
 			assert!(!body.contains('#') && !body.contains('<') && !body.contains('"'));
 		}
+	}
+
+	#[test]
+	fn talk_and_send_keys_look_different() {
+		let decode = |u: String| u.replace("%3E", ">").replace("%3C", "<");
+		assert!(decode(image(Look::Idle, Kind::Send)).contains(">Send<"));
+		let typing = decode(image(Look::Idle, Kind::Type));
+		let claude = decode(image(Look::Idle, Kind::Claude));
+		assert!(typing.contains(">Type<") && claude.contains(">Claude<"));
+		assert_ne!(typing, claude, "two Talk keys must look different");
 	}
 
 	#[test]

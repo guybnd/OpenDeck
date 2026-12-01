@@ -122,31 +122,45 @@ fn key_full(
 	data_url(&svg)
 }
 
-/// Words too small to earn a place on a 64 px key.
+/// Words that say nothing on a 64 px key: articles and prepositions, plus chat filler from
+/// titles that are really a first prompt ("Thanks, now fix the tests" -> "Fix").
 const FILLER: &[&str] = &[
 	"the", "a", "an", "to", "of", "for", "and", "or", "in", "on", "at", "by", "with", "from", "is",
-	"it", "my", "me", "up", "la", "le", "de",
+	"it", "my", "me", "up", "la", "le", "de", "thanks", "thank", "thx", "ty", "please", "pls", "ok",
+	"okay", "hi", "hey", "hello", "yes", "yeah", "yep", "no", "nope", "so", "now", "just", "also",
+	"can", "could", "would", "should", "you", "your", "we", "us", "our", "i", "im", "i'm", "lets",
+	"let's", "let", "do", "does", "did", "this", "that", "these", "those", "there", "here",
+	"what", "how", "why", "its", "it's", "be", "are", "was", "will", "need", "want", "sure",
+	"great", "cool", "nice", "perfect", "awesome", "good", "again", "still", "some", "all",
+	"any", "more", "then", "but", "if", "as", "not",
 ];
 
-/// The first `count` meaningful words of a title, capitalised and cut to `max` chars each
-/// ("Review last test" -> ["Review", "Last"]). Falls back to the whole text cut to `max`.
-pub(crate) fn short_words(text: &str, count: usize, max: usize) -> Vec<String> {
-	let cap = |w: &str| {
-		let mut c = w.chars();
-		let first: String = c
-			.next()
-			.map(|f| f.to_uppercase().collect())
-			.unwrap_or_default();
-		shorten(&(first + c.as_str()), max)
-	};
-	let words: Vec<String> = text
-		.split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '.' | '/' | '\\' | ':'))
+/// The first `count` meaningful words of `text`, capitalised, punctuation trimmed and cut to
+/// `max` chars each. Empty when the text has none.
+pub(crate) fn meaningful_words(text: &str, count: usize, max: usize) -> Vec<String> {
+	text.split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '.' | '/' | '\\' | ':'))
+		.map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
 		.filter(|w| w.chars().count() > 1 && !FILLER.contains(&w.to_lowercase().as_str()))
 		.take(count)
-		.map(cap)
-		.collect();
+		.map(|w| cap(w, max))
+		.collect()
+}
+
+fn cap(w: &str, max: usize) -> String {
+	let mut c = w.chars();
+	let first: String = c
+		.next()
+		.map(|f| f.to_uppercase().collect())
+		.unwrap_or_default();
+	shorten(&(first + c.as_str()), max)
+}
+
+/// [`meaningful_words`], falling back to the whole text cut to `max`
+/// ("Review last test" -> ["Review", "Last"]).
+pub(crate) fn short_words(text: &str, count: usize, max: usize) -> Vec<String> {
+	let words = meaningful_words(text, count, max);
 	if words.is_empty() {
-		vec![cap(text.trim())]
+		vec![cap(text.trim(), max)]
 	} else {
 		words
 	}
@@ -625,6 +639,10 @@ mod tests {
 		assert_eq!(short_words("Internationalisation", 1, 7), ["Intern…"]);
 		assert_eq!(short_words("aideck", 2, 7), ["Aideck"]);
 		assert_eq!(short_words("a", 2, 7), ["A"]);
+		assert_eq!(short_words("Thanks! Now fix the flaky tests", 1, 7), ["Fix"]);
+		assert_eq!(short_words("Partly. ok", 1, 7), ["Partly"]);
+		assert!(meaningful_words("thanks so much", 1, 7) == ["Much"]);
+		assert!(meaningful_words("ok thanks!", 1, 7).is_empty());
 		assert_eq!(short_words("", 2, 7), [""]);
 	}
 

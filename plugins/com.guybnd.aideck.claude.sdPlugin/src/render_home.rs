@@ -2,7 +2,9 @@
 //! reads across several keys for takeovers. Glyphs are drawn as paths (no font symbols).
 
 use crate::home::{Act, Hud, Risk, Takeover, TalkView, monogram, risk_label};
-use crate::render::{data_url, escape, key_pages, short_words, shorten, text_lines, wrap};
+use crate::render::{
+	data_url, escape, key_pages, meaningful_words, short_words, shorten, text_lines, wrap,
+};
 use crate::sessions::{Session, State};
 
 const BG: &str = "#0b0d10";
@@ -141,7 +143,11 @@ pub fn session_tile_with(
 		Some("answer") => "Answer?".to_owned(),
 		Some(_) => "Allow?".to_owned(),
 		None if queued.is_some() => "Queued".to_owned(),
-		None => short_words(&session.name(), 1, 7).remove(0),
+		// Title, else the project folder, when the title is only chat ("Thanks!").
+		None => meaningful_words(&session.name(), 1, 7)
+			.pop()
+			.or_else(|| meaningful_words(&crate::sessions::project_name(&session.cwd), 1, 7).pop())
+			.unwrap_or_else(|| short_words(&session.name(), 1, 7).remove(0)),
 	};
 	// 112: clear of the 8 px selection frame, with bold glyphs a little wider than 0.6 em.
 	let size = fit(std::slice::from_ref(&word), 44, 112);
@@ -164,7 +170,8 @@ pub fn session_tile_with(
 /// Empty home tile.
 pub fn empty_tile(hooks_installed: bool) -> String {
 	let body = if hooks_installed {
-		text(72, 80, 20, 400, "#4b5260", "middle", "no session")
+		text(72, 70, 26, 700, MUTED, "middle", "No")
+			+ &text(72, 100, 26, 700, MUTED, "middle", "session")
 	} else {
 		text(72, 70, 22, 700, WAIT, "middle", "Set up")
 			+ &text(72, 96, 22, 700, WAIT, "middle", "hooks")
@@ -636,9 +643,12 @@ mod tests {
 		s.title = Some("Fix <html> & the tests".into());
 		let svg = decode(&session_tile(&s, None, true, false));
 		assert!(svg.contains(">Fix<"), "{svg}");
-		s.title = Some("<html> fix".into());
+		s.title = Some("R&D<x> fix".into());
 		let esc = decode(&session_tile(&s, None, false, false));
-		assert!(esc.contains(">&lt;html&gt;<"), "{esc}");
+		assert!(esc.contains(">R&amp;D&lt;x<"), "{esc}");
+		s.title = Some("Thanks!".into());
+		let chat = decode(&session_tile(&s, None, false, false));
+		assert!(!chat.contains("Thanks"), "chat-only title falls back to the project: {chat}");
 		assert!(!svg.contains("Bash npm test"), "no activity line");
 		assert!(svg.contains("stroke=\"#ffffff\""), "selected frame");
 		assert!(svg.contains(WORK), "working icon colour");
