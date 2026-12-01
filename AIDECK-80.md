@@ -16,6 +16,18 @@ history:
     user: Agent
     date: '2026-12-01T16:29:35.575Z'
     comment: Created ticket.
+    id: a-2026-12-01t16-29-35-575z
+  - type: activity
+    user: Agent
+    date: '2026-12-01T16:49:48.803Z'
+    comment: >-
+      Merged in PR #59 (cb90334). It includes the addendum: a latest-ping key in
+      the bottom-left slot and per-project icons. Follow-up PR #61 bumps the mod
+      to 0.2.0, because Claude Code runs the mod from its version-keyed plugin
+      cache, so the resolve action needs `claude plugin update` before it
+      reaches the running copy. Prompt focus checked live: UI Automation check
+      plus F6 fallback.
+    id: a-2026-12-01t16-49-48-803z
 ---
 > **TL;DR:** Turning the left small knob picks a project and fills the deck with it: top row = its sessions/threads (needs action first, then newest; big knob moves the frame), bottom row = Chat, a contextual key (Allow / Answer / Stop / Open) and Resolve. Pressing a session opens it in the Claude app with the cursor in the prompt box. Left knob press goes back.
 
