@@ -180,6 +180,25 @@ pub(crate) fn strong_word(text: &str, max: usize) -> Option<String> {
 	best.map(|w| shorten(w, max))
 }
 
+/// A readable phrase for a key: leading chat filler dropped ("yes, set up the deck relay that
+/// reads..." -> "Set up the deck relay"), at most `max_words` words, first letter capitalised,
+/// trailing punctuation trimmed. Empty when nothing is left.
+pub(crate) fn phrase(text: &str, max_words: usize) -> String {
+	let words: Vec<&str> = text
+		.split_whitespace()
+		.skip_while(|w| {
+			let bare = w
+				.trim_matches(|c: char| !c.is_alphanumeric())
+				.to_lowercase();
+			bare.is_empty() || FILLER.contains(&bare.as_str())
+		})
+		.take(max_words)
+		.collect();
+	let joined = words.join(" ");
+	let trimmed = joined.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '?');
+	cap(trimmed, usize::MAX)
+}
+
 /// [`meaningful_words`], falling back to the whole text cut to `max`
 /// ("Review last test" -> ["Review", "Last"]).
 pub(crate) fn short_words(text: &str, count: usize, max: usize) -> Vec<String> {
@@ -676,6 +695,15 @@ mod tests {
 			Some("Relay")
 		);
 		assert_eq!(strong_word("fix it", 7), None);
+		assert_eq!(
+			phrase("yes, set up the deck relay that reads threads", 5),
+			"Set up the deck relay"
+		);
+		assert_eq!(phrase("ok thanks!", 5), "");
+		assert_eq!(
+			phrase("review last test, then merge.", 5),
+			"Review last test, then merge"
+		);
 		assert_eq!(strong_word("ok thanks", 7), None);
 		assert_eq!(short_words("", 2, 7), [""]);
 	}
