@@ -229,10 +229,7 @@
 	});
 </script>
 
-<button
-	class="px-3 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-	on:click={() => (showPopup = true)}
->
+<button class="px-3 py-1 ad-btn" on:click={() => (showPopup = true)}>
 	{$t("plugin_manager.button")}
 </button>
 
@@ -308,10 +305,7 @@
 
 	<div class="flex flex-row justify-between items-center mx-2 mt-6 mb-2">
 		<h2 class="text-lg text-neutral-400">{$t("plugin_manager.store")}</h2>
-		<button
-			class="flex flex-row items-center mt-2 px-1 py-0.5 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-			on:click={installPluginFile}
-		>
+		<button class="flex flex-row items-center mt-2 px-1 py-0.5 ad-btn" on:click={installPluginFile}>
 			<FileArrowUp />
 			<span class="ml-1">{$t("plugin_manager.install_from_file")}</span>
 		</button>
@@ -381,7 +375,7 @@
 		<!-- fork: Elgato archive and Tacto hidden while the remote catalogue is off -->
 	{:else if !showArchive}
 		<button
-			class="ml-2 mt-2 mb-2 px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
+			class="ml-2 mt-2 mb-2 px-2 py-1 ad-btn"
 			on:click={async () => {
 				showArchive = true;
 				archivePlugins = await (await fetch("https://plugins.amankhanna.me/catalogue.json")).json();

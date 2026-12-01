@@ -56,7 +56,7 @@
 <div class="-mx-12 w-[calc(100%+6rem)] flex justify-center" bind:clientWidth={available}>
 	<div style={`width: ${(layout.width + PAD * 2) * fit}px; height: ${(layout.height + PAD * 2) * fit}px;`}>
 		<div
-			class="relative origin-top-left border-2 border-neutral-700/60 rounded-[2.5rem]"
+			class="ad-chassis relative origin-top-left rounded-[2.5rem]"
 			style={`width: ${layout.width + PAD * 2}px; height: ${layout.height + PAD * 2}px; transform: scale(${fit});`}
 			data-layout={layout.id}
 			role="rowgroup"
@@ -112,7 +112,7 @@
 		overflow-wrap: anywhere;
 		font-size: 11px;
 		line-height: 1.25;
-		color: rgb(163 163 163);
+		color: var(--ad-muted);
 		pointer-events: none;
 	}
 	/* Buttons without a screen are round on the hardware. */

@@ -104,20 +104,24 @@
 		return new Date(t + $feedState.skew).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 	}
 
+	// fork design system LED dots (theme.css).
 	const KIND_DOT: Record<string, string> = {
-		waiting: "bg-amber-400",
-		done: "bg-emerald-400",
-		prompt: "bg-sky-400",
-		allowed: "bg-emerald-600",
-		always: "bg-emerald-600",
-		denied: "bg-red-500",
-		failed: "bg-red-500",
-		ended: "bg-neutral-600",
+		waiting: "ad-dot--warn",
+		done: "ad-dot--ok",
+		prompt: "ad-dot--info",
+		allowed: "ad-dot--ok",
+		always: "ad-dot--ok",
+		denied: "ad-dot--danger",
+		failed: "ad-dot--danger",
+		ended: "",
 	};
 
 	const money = (usd: number) => "$" + (usd < 10 ? usd.toFixed(2) : String(Math.round(usd)));
 
-	const TONE = { ok: "bg-sky-500", warn: "bg-amber-500", high: "bg-red-500" };
+	const TONE = { ok: "", warn: "warn", high: "high" };
+	// Segmented LED meter: 24 cells, lit up to pct.
+	const LEDS = 24;
+	const lit = (pct: number) => Math.round((Math.max(0, Math.min(100, pct)) / 100) * LEDS);
 
 	let stop: (() => void) | null = null;
 	onMount(() => {
@@ -146,39 +150,35 @@
 	}
 </script>
 
-<div class="flex h-full min-h-0 flex-row gap-4 overflow-hidden p-4 text-neutral-200">
+<div class="flex h-full min-h-0 flex-row gap-5 overflow-hidden px-6 pt-5 text-neutral-200">
 	<!-- Board -->
-	<section class="flex min-w-0 grow flex-col gap-3 overflow-y-auto pr-1">
-		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-			<h2 class="text-lg font-semibold">Sessions</h2>
-			<span class="text-sm text-neutral-400">
-				{sessions.length} live
-				{#if tally.waiting}<span class="text-amber-300"> · {tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span>{/if}
-				{#if tally.working}
-					· {tally.working} working{/if}
-				{#if tally.done}<span class="text-emerald-300"> · {tally.done} done</span>{/if}
-			</span>
-			<button
-				class="ml-auto inline-flex items-center gap-1 rounded-lg border border-neutral-600 bg-neutral-700 px-2.5 py-1 text-sm hover:bg-neutral-600"
-				on:click={() => newSession()}
-			>
-				<Plus size="14" /> New session
+	<section class="flex min-w-0 grow flex-col gap-4 overflow-y-auto pb-6 pr-1">
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+			<h2 class="ad-h1 mr-1">Sessions</h2>
+			<span class="ad-pill">{sessions.length} live</span>
+			{#if tally.waiting}<span class="ad-pill text-amber-200"
+					><span class="ad-dot ad-dot--warn"></span>{tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span
+				>{/if}
+			{#if tally.working}<span class="ad-pill"><span class="ad-dot ad-dot--info"></span>{tally.working} working</span>{/if}
+			{#if tally.done}<span class="ad-pill"><span class="ad-dot ad-dot--ok"></span>{tally.done} done</span>{/if}
+			<button class="ad-btn ad-btn--primary ml-auto" on:click={() => newSession()}>
+				<Plus size="14" weight="bold" /> New session
 			</button>
 		</div>
 
 		{#if welcome}
-			<div class="rounded-xl border border-sky-700/60 bg-sky-950/40 p-4">
+			<div class="ad-banner p-4">
 				<div class="flex items-start gap-3">
 					<div class="grow">
-						<h3 class="font-semibold">Welcome back. You were away {duration(welcome.awayMs)}.</h3>
-						<p class="text-sm text-neutral-300">
+						<h3 class="text-[15px] font-semibold tracking-[-0.01em] text-neutral-50">Welcome back. You were away {duration(welcome.awayMs)}.</h3>
+						<p class="mt-0.5 text-[13px] text-neutral-400">
 							{welcome.needsYou} need{welcome.needsYou == 1 ? "s" : ""} you · {welcome.finished} finished · {welcome.answered} prompt{welcome.answered == 1
 								? ""
 								: "s"} answered on the deck or here · {welcome.prompts} sent
 						</p>
 					</div>
 					<button
-						class="rounded p-1 text-neutral-400 hover:bg-neutral-700"
+						class="ad-icon-btn"
 						title="Dismiss"
 						on:click={() => {
 							dismissedAt = Date.now();
@@ -186,58 +186,49 @@
 						}}><X size="16" /></button
 					>
 				</div>
-				<ul class="mt-2 flex flex-col gap-1 text-sm">
+				<ul class="mt-3 flex flex-col gap-1.5 text-[13px]">
 					{#each welcome.rows.slice(0, 6) as row (row.session)}
 						<li class="flex items-center gap-2">
-							<span
-								class="h-2 w-2 shrink-0 rounded-full {KIND_DOT[row.state == 'ended' ? 'ended' : row.state == 'working' ? 'prompt' : row.state] ??
-									'bg-neutral-500'}"
-							></span>
+							<span class="ad-dot {KIND_DOT[row.state == 'ended' ? 'ended' : row.state == 'working' ? 'prompt' : row.state] ?? ''}"></span>
 							<span class="truncate font-medium">{row.name}</span>
 							<span class="truncate text-neutral-400">{describeEvent(row.last)}</span>
 							{#if row.state != "ended"}
-								<button class="ml-auto shrink-0 text-sky-300 hover:underline" on:click={() => act({ action: "open", session: row.session })}>Open</button>
+								<button class="ad-btn ad-btn--sm ad-btn--ghost ml-auto" on:click={() => act({ action: "open", session: row.session })}>Open</button>
 							{/if}
 						</li>
 					{/each}
 				</ul>
 				{#if welcome.needsYou || welcome.rows.some((r) => r.state == "done")}
-					<button class="mt-3 rounded-lg bg-sky-600 px-3 py-1 text-sm text-white hover:bg-sky-500" on:click={openFirst}>Start with the first one</button>
+					<button class="ad-btn ad-btn--primary mt-3" on:click={openFirst}>Start with the first one</button>
 				{/if}
 			</div>
 		{/if}
 
 		{#if $feedState.status == "offline"}
-			<div class="rounded-xl border border-neutral-700 p-6 text-center text-sm text-neutral-400">
-				The Claude plugin isn't running yet. It starts with the app; if this stays, check Plugins.
-			</div>
+			<div class="ad-empty p-8 text-sm">The Claude plugin isn't running yet. It starts with the app; if this stays, check Plugins.</div>
 		{:else if $feedState.status == "old"}
-			<div class="rounded-xl border border-neutral-700 p-6 text-center text-sm text-neutral-400">
-				The installed Claude plugin is older than this app. Restart the app to update it.
-			</div>
+			<div class="ad-empty p-8 text-sm">The installed Claude plugin is older than this app. Restart the app to update it.</div>
 		{:else if feed && !feed.hooks_installed}
-			<div class="rounded-xl border border-amber-700/60 bg-amber-950/30 p-4 text-sm">
-				<p class="mb-2">Claude Code hooks aren't installed, so sessions can't report here.</p>
-				<button class="rounded-lg bg-amber-600 px-3 py-1 text-white hover:bg-amber-500" disabled={installing} on:click={installHooks}>
+			<div class="ad-banner ad-banner--warn p-4 text-sm">
+				<p class="mb-3 text-neutral-100">Claude Code hooks aren't installed, so sessions can't report here.</p>
+				<button class="ad-btn ad-btn--warn" disabled={installing} on:click={installHooks}>
 					{installing ? "Installing…" : "Install Claude hooks"}
 				</button>
-				<span class="ml-2 text-neutral-400">Backs up ~/.claude/settings.json first.</span>
+				<span class="ml-3 text-xs text-neutral-400">Backs up ~/.claude/settings.json first.</span>
 			</div>
 		{/if}
 
 		{#if feed && sessions.length == 0 && feed.hooks_installed}
-			<div class="rounded-xl border border-dashed border-neutral-700 p-8 text-center text-sm text-neutral-400">
-				No live sessions. A session shows up here on its first prompt.
-			</div>
+			<div class="ad-empty p-10 text-sm">No live sessions. A session shows up here on its first prompt.</div>
 		{/if}
 
 		{#each sections as { title, list, tone } (title)}
 			{#if list.length}
-				<h3 class="mt-1 text-xs font-semibold uppercase tracking-wide {tone}">{title} · {list.length}</h3>
+				<h3 class="ad-label ad-rule mt-1 {tone}">{title} · {list.length}</h3>
 				<!-- Masonry columns: cards of different heights pack without holes. -->
-				<div style="columns: 20rem; column-gap: 0.75rem;">
+				<div style="columns: 20rem; column-gap: 0.875rem;">
 					{#each list as session (session.id)}
-						<div class="mb-3 break-inside-avoid">
+						<div class="mb-3.5 break-inside-avoid">
 							<SessionCard {session} pending={pendingFor(session.id)} deckAnswers={feed?.deck_answers ?? false} />
 						</div>
 					{/each}
@@ -246,11 +237,11 @@
 		{/each}
 
 		{#if board.earlier.length}
-			<details class="rounded-xl border border-neutral-700/70 bg-neutral-800/40 px-4 py-2" bind:open={earlierOpen}>
-				<summary class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-neutral-400">
+			<details class="ad-panel px-4 py-2.5" bind:open={earlierOpen}>
+				<summary class="ad-label cursor-pointer select-none">
 					Earlier · {board.earlier.length} finished or idle
 				</summary>
-				<ul class="mt-1 divide-y divide-neutral-700/60">
+				<ul class="mt-1.5 divide-y divide-white/5">
 					{#each board.earlier as session (session.id)}
 						<SessionCard {session} pending={undefined} compact />
 					{/each}
@@ -260,16 +251,18 @@
 	</section>
 
 	<!-- Side panel -->
-	<aside class="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto overflow-x-hidden">
-		<div class="rounded-xl border border-neutral-700 bg-neutral-800/50 p-3">
-			<h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Usage</h3>
+	<aside class="flex w-80 shrink-0 flex-col gap-3.5 overflow-y-auto overflow-x-hidden pb-6">
+		<div class="ad-panel p-4">
+			<h3 class="ad-label mb-3">Usage</h3>
 			{#if planFresh && feed?.usage}
 				{#each [["5-hour", feed.usage.five_hour], ["Weekly", feed.usage.week]] as [label, pct]}
 					{#if pct != null}
-						<div class="mb-2">
-							<div class="flex justify-between text-sm"><span>{label}</span><span class="tabular-nums">{pct}%</span></div>
-							<div class="h-1.5 rounded bg-neutral-700">
-								<div class="h-1.5 rounded {TONE[usageTone(Number(pct))]}" style="width: {pct}%"></div>
+						<div class="mb-3">
+							<div class="mb-1.5 flex justify-between text-[13px]">
+								<span class="text-neutral-400">{label}</span><span class="ad-mono tabular-nums">{pct}%</span>
+							</div>
+							<div class="ad-leds {TONE[usageTone(Number(pct))]}">
+								{#each Array(LEDS) as _, i}<i class:on={i < lit(Number(pct))}></i>{/each}
 							</div>
 						</div>
 					{/if}
@@ -277,48 +270,51 @@
 			{/if}
 			{#if $liveUsage}
 				{#if $liveUsage.block}
-					<div class="mb-2">
-						<div class="flex justify-between text-sm">
-							<span>This 5-hour window</span><span class="tabular-nums">{money($liveUsage.block.costUsd)}</span>
+					<div class="mb-3">
+						<div class="mb-1 text-[12px] text-neutral-400">This 5-hour window</div>
+						<div class="ad-big mb-3">{money($liveUsage.block.costUsd)}</div>
+						<div class="ad-leds" title="Time through the window">
+							{#each Array(LEDS) as _, i}<i class:on={i < lit(blockPct)}></i>{/each}
 						</div>
-						<div class="h-1.5 rounded bg-neutral-700" title="Time through the window">
-							<div class="h-1.5 rounded bg-sky-500" style="width: {blockPct}%"></div>
-						</div>
-						<div class="mt-1 flex justify-between text-xs text-neutral-400">
+						<div class="ad-mono mt-1.5 flex justify-between text-[11px] text-neutral-500">
 							<span class="tabular-nums">{tokens($liveUsage.block.totalTokens)}</span>
 							<span class="tabular-nums">resets in {duration($liveUsage.block.endMs - Date.now())}</span>
 						</div>
 					</div>
 				{:else}
-					<p class="mb-2 text-sm text-neutral-400">No Claude Code use in the last 5 hours.</p>
+					<p class="mb-3 text-[13px] text-neutral-400">No Claude Code use in the last 5 hours.</p>
 				{/if}
-				<div class="flex justify-between text-sm text-neutral-300">
-					<span>Today</span><span class="tabular-nums">{money($liveUsage.today.costUsd)} · {tokens($liveUsage.today.totalTokens)}</span>
+				<div class="flex justify-between border-t border-white/5 pt-2.5 text-[13px]">
+					<span class="text-neutral-400">Today</span><span class="ad-mono text-[12px] tabular-nums text-neutral-100"
+						>{money($liveUsage.today.costUsd)} · {tokens($liveUsage.today.totalTokens)}</span
+					>
 				</div>
-				<div class="flex justify-between text-sm text-neutral-400">
-					<span>Last 7 days</span><span class="tabular-nums">{money($liveUsage.week.costUsd)} · {tokens($liveUsage.week.totalTokens)}</span>
+				<div class="mt-1.5 flex justify-between text-[13px]">
+					<span class="text-neutral-400">Last 7 days</span><span class="ad-mono text-[12px] tabular-nums text-neutral-100"
+						>{money($liveUsage.week.costUsd)} · {tokens($liveUsage.week.totalTokens)}</span
+					>
 				</div>
 			{:else if !planFresh}
-				<p class="text-sm text-neutral-500">No usage yet.</p>
+				<p class="text-[13px] text-neutral-500">No usage yet.</p>
 			{/if}
-			<p class="mt-2 text-xs text-neutral-500">
+			<p class="mt-3 text-[11px] leading-snug text-neutral-500">
 				{#if $liveUsage}Live from local Claude Code logs (cost at API list price).{/if}
 				{#if planFresh && feed?.usage}Plan % from the Claude app, {duration(feed.now_ms - feed.usage.at_ms)} ago.{/if}
 			</p>
 		</div>
 
-		<div class="flex min-h-40 flex-col rounded-xl border border-neutral-700 bg-neutral-800/50 p-3">
-			<h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Activity</h3>
+		<div class="ad-panel flex min-h-40 flex-col p-4">
+			<h3 class="ad-label mb-3">Activity</h3>
 			{#if recent.length == 0}
-				<p class="text-sm text-neutral-500">Nothing yet.</p>
+				<p class="text-[13px] text-neutral-500">Nothing yet.</p>
 			{/if}
-			<ul class="flex flex-col gap-1.5 text-sm">
+			<ul class="flex flex-col gap-2.5 text-[13px] leading-5">
 				{#each recent as e (e.t + e.session + e.kind + e.text)}
 					<li class="flex gap-2">
-						<span class="w-11 shrink-0 tabular-nums text-xs leading-5 text-neutral-500">{clock(e.t)}</span>
-						<span class="mt-1.5 h-2 w-2 shrink-0 rounded-full {KIND_DOT[e.kind] ?? 'bg-neutral-500'}"></span>
+						<span class="ad-mono w-10 shrink-0 text-[11px] tabular-nums text-neutral-500">{clock(e.t)}</span>
+						<span class="ad-dot mt-1.5 {KIND_DOT[e.kind] ?? ''}"></span>
 						<span class="line-clamp-3 min-w-0 break-words">
-							<span class="font-medium">{e.name}</span>
+							<span class="font-medium text-neutral-100">{e.name}</span>
 							<span class="text-neutral-400">{describeEvent(e)}</span>
 						</span>
 					</li>
@@ -327,9 +323,9 @@
 		</div>
 
 		{#if device && profile}
-			<details class="rounded-xl border border-neutral-700 bg-neutral-800/50 p-3" bind:open={mirrorOpen}>
-				<summary class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-neutral-400">Your deck, live</summary>
-				<div class="mt-2 overflow-hidden"><DeckMirror {device} {profile} width={280} /></div>
+			<details class="ad-panel p-4" bind:open={mirrorOpen}>
+				<summary class="ad-label cursor-pointer select-none">Your deck, live</summary>
+				<div class="mt-3 overflow-hidden"><DeckMirror {device} {profile} width={280} /></div>
 			</details>
 		{/if}
 	</aside>
