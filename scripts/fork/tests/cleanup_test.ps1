@@ -42,13 +42,14 @@ try {
 	Git -C $repo branch claude/gone-local origin/main  # plain branch, PR merged at its tip -> delete
 	$renamed = Join-Path $wts 'renamed'                # other local name, same tip as a merged PR -> remove
 	Git -C $repo worktree add -q $renamed -b verify-copy claude/merged
-	New-Item -ItemType Directory (Join-Path $wts 'cudaenv') | Out-Null; Set-Content (Join-Path $wts 'cudaenv\x.txt') 1  # not a worktree -> keep
+	New-Item -ItemType Directory (Join-Path $wts 'cudaenv') | Out-Null; Set-Content (Join-Path $wts 'cudaenv\x.txt') 1  # not a worktree; '1' is a blob in git but never at x.txt -> keep
 	New-Item -ItemType Directory (Join-Path $wts 'empty\sub') -Force | Out-Null  # empty leftover -> remove
 	New-Item -ItemType Directory (Join-Path $wts 'leftover\src-tauri\target\debug') -Force | Out-Null  # half-deleted worktree -> remove
 	Set-Content (Join-Path $wts 'leftover\src-tauri\target\debug\x.exe') x
 	New-Item -ItemType Directory (Join-Path $wts 'leftover\node_modules\a') -Force | Out-Null; Set-Content (Join-Path $wts 'leftover\node_modules\a\i.js') x
 	New-Item -ItemType Directory (Join-Path $wts 'leftover\src') -Force | Out-Null
-	Copy-Item (Join-Path $repo '.gitignore') (Join-Path $wts 'leftover\src\.gitignore')  # content git has -> still removable
+	Copy-Item (Join-Path $repo '.gitignore') (Join-Path $wts 'leftover\.gitignore')  # same path + content as a commit -> still removable
+	New-Item -ItemType Directory (Join-Path $wts 'leftover\src-tauri\gen\schemas') -Force | Out-Null; Set-Content (Join-Path $wts 'leftover\src-tauri\gen\schemas\a.json') '{}'  # tauri output
 	cmd /c mklink /J (Join-Path $wts 'leftover\node_modules\link') (Join-Path $wts 'cudaenv') | Out-Null  # deno-style link in build output
 	New-Item -ItemType Directory (Join-Path $wts 'keepme\src') -Force | Out-Null; Set-Content (Join-Path $wts 'keepme\src\a.rs') 'new work'  # unsaved file -> keep
 	# Squash-merged with no PR data: main gets the same change as one new commit.

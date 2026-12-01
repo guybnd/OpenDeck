@@ -48,6 +48,9 @@ if (-not $NoFetch) {
 $base = 'origin/main'
 if (-not (Invoke-Git -C $main rev-parse --verify -q "$base^{commit}").Ok) { Write-Host "No $base; nothing is safe to judge." -ForegroundColor Red; exit 1 }
 $mainTree = (Invoke-Git -C $main rev-parse "$base^{tree}").Out | Select-Object -First 1
+# One call for every branch tip already in main (git spawns are slow on Windows with Defender on).
+$onMainShas = New-Object 'System.Collections.Generic.HashSet[string]'
+foreach ($l in (Invoke-Git -C $main for-each-ref --merged $base '--format=%(objectname)' refs/heads refs/remotes).Out) { [void]$onMainShas.Add($l) }
 
 # --- PR heads: squash merges leave no ancestry, so ask GitHub which branch tips were merged ---
 $mergedHeads = @{}; $openRefs = @{}; $mergedShas = @{}
@@ -98,7 +101,7 @@ function Get-AgeHours([string]$ref, [string]$dir) {
 # Returns $null when merged, else the reason it isn't.
 function Test-Merged([string]$name, [string]$sha, [string]$ref, [string]$dir) {
 	if ($openRefs[$name]) { return 'has an open PR' }
-	$onMain = (Invoke-Git -C $main merge-base --is-ancestor $sha $base).Ok
+	$onMain = $onMainShas.Contains($sha) -or (Invoke-Git -C $main merge-base --is-ancestor $sha $base).Ok
 	# Same commit as a merged PR's head, whatever the local name (e.g. a verify copy of a PR branch). Not for
 	# commits on main itself: a branch just cut from main can share its tip with a fast-forwarded PR.
 	if ($mergedShas[$sha] -and -not $onMain) { return $null }
@@ -167,9 +170,21 @@ foreach ($wt in (Get-Worktrees)) {
 }
 
 # Leftover folders in .worktrees that git no longer knows (a worktree removal that half-failed on a locked file).
-# Deleted only when every file outside build-output folders has content git already stores (so nothing unsaved
-# is lost). Links outside build output, folders with a .git, and anything unreadable are kept.
+# Deleted only when every file outside build-output folders matches what some commit had at that same path (so
+# nothing unsaved is lost). Links outside build output, folders with a .git, and anything unreadable are kept.
 $buildDirs = @('target', 'node_modules', '.svelte-kit', '.deno', '.vite', 'plugins-build')
+$buildPaths = @('src-tauri\gen')  # tauri-generated schemas
+$known = $null
+function Get-KnownFiles {
+	# Every (path, content) pair any commit on any ref ever had, in one git call: a leftover file is only
+	# safe to delete when git has that exact content at that same path.
+	$set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+	$r = Invoke-Git -C $main -c core.quotePath=false log --all --root --raw --no-renames --no-abbrev --format=
+	foreach ($l in $r.Out) {
+		if ($l -match '^:\S+ \S+ \S+ ([0-9a-f]{40}) \S+\t(.+)$') { [void]$set.Add("$($Matches[2])|$($Matches[1])") }
+	}
+	, $set  # comma: don't let PowerShell unroll the set
+}
 # Feed git's stdin from a BOM-free temp file: Windows PowerShell 5.1's native pipe prepends a BOM to UTF-8.
 function Invoke-GitStdin([string[]]$lines, [string[]]$gitArgs) {
 	$in = [IO.Path]::GetTempFileName(); $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
@@ -192,18 +207,20 @@ function Get-LeftoverReason([string]$p) {
 		try { $entries = $d.GetFileSystemInfos() } catch { return "couldn't read $($d.FullName)" }
 		foreach ($e in $entries) {
 			$rel = $e.FullName.Substring($p.Length + 1)
-			if ($e -is [IO.DirectoryInfo] -and $buildDirs -contains $e.Name) { continue }  # build output (deno's node_modules is links)
+			if ($e -is [IO.DirectoryInfo] -and ($buildDirs -contains $e.Name -or $buildPaths -contains $rel)) { continue }  # build output (deno's node_modules is links)
 			if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "contains a link: $rel" }
 			if ($e -is [IO.DirectoryInfo]) { $stack.Push($e) } else { $files.Add($e.FullName) }
 		}
 	}
 	if (-not $files.Count) { return $null }
-	# Hash with the repo's filters (autocrlf), then ask which blobs git has.
+	# Hash with the repo's filters (autocrlf), then compare with git history.
 	$h = Invoke-GitStdin $files @('-C', $main, 'hash-object', '--stdin-paths')
 	if (-not $h.Ok -or $h.Out.Count -ne $files.Count) { return "couldn't hash its files ($($h.Out | Where-Object { $_ -notmatch '^[0-9a-f]{40}$' } | Select-Object -First 1))" }
-	$c = Invoke-GitStdin $h.Out @('-C', $main, 'cat-file', '--batch-check')
-	if (-not $c.Ok -or $c.Out.Count -ne $files.Count) { return "couldn't check its files against git ($($c.Out | Select-Object -First 1))" }
-	$missing = @(for ($i = 0; $i -lt $files.Count; $i++) { if ($c.Out[$i] -like '* missing') { $files[$i].Substring($p.Length + 1) } })
+	if ($null -eq $script:known) { $script:known = Get-KnownFiles }
+	$missing = @(for ($i = 0; $i -lt $files.Count; $i++) {
+		$rel = $files[$i].Substring($p.Length + 1)
+		if (-not $script:known.Contains(($rel -replace '\\', '/') + '|' + $h.Out[$i])) { $rel }
+	})
 	if ($missing.Count) { return "not a worktree; $($missing.Count) file(s) git doesn't have, e.g. $($missing[0])" }
 	$null
 }
