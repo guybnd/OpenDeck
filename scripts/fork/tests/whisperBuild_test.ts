@@ -1,6 +1,6 @@
 // fork: tests for the push-to-talk plugin's build helpers. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { checkoutCodegenUnits, clangArgs, cudaRuntimeDlls, cudaVars, newest, staleTargetDirs, targetDir, withProgramFilesX86 } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
+import { checkoutCodegenUnits, clangArgs, nestedCargoEnv, cudaRuntimeDlls, cudaVars, newest, staleTargetDirs, targetDir, withProgramFilesX86 } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
 
 Deno.test("newest picks the highest dotted version", () => {
 	assert.equal(newest(["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"]), "10.0.26100.0");
@@ -59,4 +59,9 @@ Deno.test("each checkout gets its own stable codegen-units for the shared whispe
 	assert.notEqual(main, wt);
 	assert.equal(main, checkoutCodegenUnits("e:\\git\\AIDECK\\plugins\\com.guybnd.aideck.whisper.sdPlugin"));
 	for (const n of [main, wt]) assert.ok(n >= 16 && n < 272);
+});
+
+Deno.test("nested build drops the outer build script's cargo env", () => {
+	const env = nestedCargoEnv({ PATH: "p", CARGO_HOME: "h", RUSTUP_TOOLCHAIN: "stable", LIBCLANG_PATH: "l", CARGO_MANIFEST_DIR: "m", CARGO_CFG_WINDOWS: "", CARGO: "c", OUT_DIR: "o", PROFILE: "debug", RUSTC: "r", DEP_Z_INCLUDE: "d", CLIPPY_ARGS: "x", TARGET: "t" });
+	assert.deepEqual(Object.keys(env).sort(), ["CARGO_HOME", "LIBCLANG_PATH", "PATH", "RUSTUP_TOOLCHAIN"]);
 });

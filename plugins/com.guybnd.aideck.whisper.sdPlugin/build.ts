@@ -140,6 +140,17 @@ export function checkoutCodegenUnits(dir: string): number {
 	return 16 + (h % 256);
 }
 
+/// fork (AIDECK-71): src-tauri's build script runs this with cargo's build-script env (OUT_DIR, CARGO_MANIFEST_DIR,
+/// PROFILE, CARGO_CFG_*, ...), which differs between clippy and test and between checkouts. Deps read some of it
+/// (ring: CARGO_MANIFEST_DIR), so the nested build went dirty and relinked every time, and the new exe made
+/// src-tauri rebuild opendeck. Drop it so the nested build sees the same env from every caller.
+export function nestedCargoEnv(env: Record<string, string>): Record<string, string> {
+	const out: Record<string, string> = {};
+	const outer = /^(CARGO_(?!HOME$)|CARGO$|DEP_|RUSTC|RUSTDOC|CLIPPY_|OUT_DIR$|TARGET$|HOST$|PROFILE$|OPT_LEVEL$|DEBUG$|NUM_JOBS$)/i;
+	for (const [key, value] of Object.entries(env)) if (!outer.test(key)) out[key] = value;
+	return out;
+}
+
 /// Old per-checkout target dirs (`aideck\t\<8 hex>`, before the shared one): safe to delete.
 export function staleTargetDirs(names: string[]): string[] {
 	return names.filter((n) => /^[0-9a-f]{8}$/.test(n));
@@ -214,7 +225,7 @@ async function machineCudaVars(): Promise<Record<string, string>> {
 
 if (import.meta.main && Deno.args[0] === "--clang-args") {
 	// For dev.ps1, which runs this plugin's cargo steps directly.
-	const env = withProgramFilesX86(Deno.env.toObject());
+	const env = nestedCargoEnv(withProgramFilesX86(Deno.env.toObject()));
 	const libclang = await findLibclang(env);
 	if (libclang) console.log(clangArgs(await windowsIncludes(env, libclang)));
 	Deno.exit(0);
@@ -230,7 +241,7 @@ if (import.meta.main) {
 		if (!(error instanceof Deno.errors.NotFound)) throw error;
 	});
 
-	const env = withProgramFilesX86(Deno.env.toObject());
+	const env = nestedCargoEnv(withProgramFilesX86(Deno.env.toObject()));
 	// Release installers leave push-to-talk out: it ships as its own optional plugin file
 	// (scripts/fork/release.ps1), since the GPU build alone is ~800 MB.
 	if (env["AIDECK_SKIP_WHISPER"]) {
