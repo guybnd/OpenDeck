@@ -135,6 +135,34 @@ export function staleTargetDirs(names: string[]): string[] {
 	return names.filter((n) => /^[0-9a-f]{8}$/.test(n));
 }
 
+async function mtime(path: string): Promise<number> {
+	try {
+		return (await Deno.stat(path)).mtime?.getTime() ?? 0;
+	} catch {
+		return 0;
+	}
+}
+
+/// First build with the shared dir: take over the newest old per-checkout dir (rename, no copy),
+/// so the switch doesn't cost a cold CUDA build. Best effort.
+async function adoptNewestOldTarget(shared: string, target: string): Promise<boolean> {
+	const root = shared.replace(/\\[^\\]+$/, "");
+	let best: string | undefined;
+	let bestTime = 0;
+	for (const name of staleTargetDirs(await subdirs(root))) {
+		const t = await mtime(`${root}\\${name}\\${target}\\release\\aideck-whisper.exe`);
+		if (t > bestTime) [best, bestTime] = [name, t];
+	}
+	if (!best) return false;
+	try {
+		await Deno.rename(`${root}\\${best}`, shared);
+		console.warn(`aideck-whisper: reusing ${root}\\${best} as ${shared}`);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /// CUDA runtime DLLs the GPU build loads at run time (copied next to the exe so the plugin runs
 /// without the toolkit on PATH).
 export function cudaRuntimeDlls(names: string[]): string[] {
@@ -226,6 +254,7 @@ if (import.meta.main) {
 	if (cmake !== "cmake") env["PATH"] = `${cmake};${env["PATH"] ?? env["Path"] ?? ""}`;
 
 	const targetPath = targetDir(target.includes("windows"), env["LOCALAPPDATA"]);
+	const adopted = targetPath !== "target" && !(await exists(targetPath)) && (await adoptNewestOldTarget(targetPath, target));
 	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", targetPath];
 	// GPU build when the CUDA toolkit is installed (Windows). OPENDECK_WHISPER_CPU=1 forces CPU.
 	const windows = target.includes("windows");
@@ -242,7 +271,14 @@ if (import.meta.main) {
 		env["CUDAARCHS"] ??= "native";
 		console.warn(`aideck-whisper: building with CUDA from ${cudaPath} (CUDAARCHS=${env["CUDAARCHS"]})`);
 	}
-	if (!(await new Deno.Command("cargo", { args, env, clearEnv: true }).spawn().status).success) Deno.exit(1);
+	const build = async () => (await new Deno.Command("cargo", { args, env, clearEnv: true }).spawn().status).success;
+	if (!(await build())) {
+		// A moved folder can confuse CMake's cache (it records its own path): start that one clean.
+		if (!adopted) Deno.exit(1);
+		console.warn(`aideck-whisper: build in the reused folder failed, retrying clean in ${targetPath}`);
+		await Deno.remove(targetPath, { recursive: true });
+		if (!(await build())) Deno.exit(1);
+	}
 
 	await copyDir("assets", outDir);
 	const exe = target.includes("windows") ? "aideck-whisper.exe" : "aideck-whisper";
