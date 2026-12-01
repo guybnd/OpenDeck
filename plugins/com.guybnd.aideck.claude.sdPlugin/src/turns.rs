@@ -87,6 +87,7 @@ pub fn read_tail(path: &str) -> Option<String> {
 }
 
 /// Read the transcript (tail) and count. None if unreadable or no turn found.
+#[cfg(test)]
 pub fn read_last_turn_tokens(path: &str) -> Option<u64> {
 	last_turn_tokens(&read_tail(path)?)
 }
