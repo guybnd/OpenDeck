@@ -50,6 +50,30 @@ pub struct Thread {
 	/// Replies since it was last pressed.
 	#[serde(default)]
 	pub unread: u32,
+	/// `cmsg_<id>` when the entry is one real thread from the relay file ([`crate::relay`]).
+	#[serde(default)]
+	pub thread_id: Option<String>,
+	/// Thread title (relay entries).
+	#[serde(default)]
+	pub title: Option<String>,
+	/// Thread state from the relay: working, blocked, review_ready, done, failed, stopped.
+	#[serde(default)]
+	pub state: Option<String>,
+}
+
+impl Thread {
+	/// Real "waiting on you" (relay says blocked/failed), not a guess from reply text.
+	pub fn blocked(&self) -> bool {
+		self.thread_id.is_some() && self.kind == Kind::NeedsYou
+	}
+
+	/// Where a press goes: the exact thread when known, else the project.
+	pub fn url(&self) -> String {
+		match &self.thread_id {
+			Some(id) => format!("{}?thread={id}", project_url(&self.project_id)),
+			None => project_url(&self.project_id),
+		}
+	}
 }
 
 /// One toast row from the database.
@@ -222,6 +246,9 @@ pub fn parse(toast: &Toast) -> Option<Thread> {
 		at_ms: filetime_ms(toast.arrival),
 		seen: false,
 		unread: 1,
+		thread_id: None,
+		title: None,
+		state: None,
 	})
 }
 
@@ -275,17 +302,20 @@ impl Book {
 
 	/// Drop old threads and keep the newest [`MAX_THREADS`].
 	pub fn prune(&mut self, now_ms: u64) {
+		// Relay threads leave when the relay drops them, however old (a blocked one still is).
 		self.threads
-			.retain(|t| now_ms.saturating_sub(t.at_ms) < KEEP_MS);
+			.retain(|t| t.thread_id.is_some() || now_ms.saturating_sub(t.at_ms) < KEEP_MS);
 		self.threads.sort_by_key(|t| std::cmp::Reverse(t.at_ms));
 		self.threads.truncate(MAX_THREADS);
 	}
 
-	/// Deck order: unseen needs-you, unseen others, then seen; newest first within each.
+	/// Deck order: unseen needs-you (and threads the relay says wait on you), unseen others,
+	/// then seen; newest first within each.
 	pub fn ordered(&self) -> Vec<Thread> {
 		let mut list = self.threads.clone();
 		list.sort_by_key(|t| {
 			let rank = match (t.seen, t.kind) {
+				_ if t.blocked() => 0,
 				(false, Kind::NeedsYou) => 0,
 				(false, _) => 1,
 				(true, _) => 2,
@@ -310,9 +340,13 @@ impl Book {
 		let needs = self
 			.threads
 			.iter()
-			.filter(|t| !t.seen && t.kind == Kind::NeedsYou)
+			.filter(|t| t.blocked() || (!t.seen && t.kind == Kind::NeedsYou))
 			.count();
-		let other = self.threads.iter().filter(|t| !t.seen).count() - needs;
+		let other = self
+			.threads
+			.iter()
+			.filter(|t| !t.seen && t.kind != Kind::NeedsYou)
+			.count();
 		(needs, other)
 	}
 }
@@ -324,7 +358,11 @@ pub fn project_url(project_id: &str) -> String {
 
 /// One line for the deck's message strip.
 pub fn toast_line(thread: &Thread) -> String {
-	format!("{}: {}", thread.project, thread.text)
+	format!(
+		"{}: {}",
+		thread.title.as_ref().unwrap_or(&thread.project),
+		thread.text
+	)
 }
 
 fn state_path() -> Option<PathBuf> {
