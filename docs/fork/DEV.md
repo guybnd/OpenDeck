@@ -41,6 +41,8 @@ The pre-swap `cargo build` runs as `cmd /c "... 2>&1"`. The waiter's output is r
 
 A waiter loads `dev.ps1` when it's queued, maybe hours before it pulls. If the pull moves HEAD it hands off to the pulled `dev.ps1` (internal `-Pulled`: no lock, no first idle wait, no pull), so a fix to the restart path applies to the very restart that pulls it.
 
+Cargo links the app at `target\debug\build\opendeck\<hash>\out\opendeck.exe` and hard-links it to `target\debug\opendeck.exe`, so the running app locks both names. Before building, `-Restart` renames every locked `opendeck.exe` under the target to `opendeck-old-<ticks>.exe` (old ones are deleted on the next restart); otherwise the link fails with LNK1104.
+
 ### Staying awake
 
 `dev.ps1 -Test`/`-Quick`/`-Restart` (and so `ship.ps1`) keep the PC from sleeping while they run (`SetThreadExecutionState`, released when the process exits). Before this, overnight work died when the PC slept mid-build and took the agent sessions with it.
