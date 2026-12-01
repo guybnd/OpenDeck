@@ -91,7 +91,7 @@
 						/>
 					{/if}
 					{#if caption(item, profile).length}
-						<div class="hw-caption" style={`top: ${BOX / 2 + item.size / 2 + 2}px;`}>
+						<div class="hw-caption" style={`top: ${BOX / 2 + item.size / 2 + 2}px; font-size: ${Math.min(14, 11 / fit)}px;`}>
 							{#each caption(item, profile) as line}
 								<div>{line}</div>
 							{/each}
@@ -112,8 +112,10 @@
 		width: 104px;
 		text-align: center;
 		overflow-wrap: anywhere;
+		/* Counter-scaled inline so it stays readable when the layout shrinks to fit. */
 		font-size: 11px;
 		line-height: 1.25;
+		font-family: var(--font-sans), "Segoe UI Symbol", "Segoe UI", sans-serif;
 		color: var(--ad-muted);
 		pointer-events: none;
 	}
