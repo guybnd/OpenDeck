@@ -174,7 +174,7 @@
 				</button>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
-				<span class="ad-pill">{sessions.length} live</span>
+				{#if ![tally.waiting, tally.working, tally.done].includes(sessions.length)}<span class="ad-pill">{sessions.length} live</span>{/if}
 				{#if tally.waiting}<span class="ad-pill text-amber-200"
 						><span class="ad-dot ad-dot--warn"></span>{tally.waiting} need{tally.waiting == 1 ? "s" : ""} you</span
 					>{/if}
