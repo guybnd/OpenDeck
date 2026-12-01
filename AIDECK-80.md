@@ -1,0 +1,30 @@
+---
+id: AIDECK-80
+title: >-
+  Deck project view: left knob projects, sessions row, Chat / contextual /
+  Resolve, prompt focus
+status: In Progress
+priority: High
+effort: L
+assignee: unassigned
+tags:
+  - feature
+createdBy: Agent
+updatedBy: Agent
+history:
+  - type: activity
+    user: Agent
+    date: '2026-12-01T16:29:35.575Z'
+    comment: Created ticket.
+---
+> **TL;DR:** Turning the left small knob picks a project and fills the deck with it: top row = its sessions/threads (needs action first, then newest; big knob moves the frame), bottom row = Chat, a contextual key (Allow / Answer / Stop / Open) and Resolve. Pressing a session opens it in the Claude app with the cursor in the prompt box. Left knob press goes back.
+
+Guy's words: "when i pick a project with the small left wheel it opens up 6 icons where the top row is scrolling through the sessions, it sorts by most recent that needs action and offers the bottom right icon a resolve button, and the other two maybe as contextual options. when i go into a session, it should default select into the type box so i can already chat or voice to text straight into it". Earlier: the first key in a project opens the project's main coordinator chat.
+
+Branch: claude/project-view (worktree .worktrees/project-view). Builds on PR #49 (drill-down) and #46 (tile visuals).
+
+- Left knob turn: next/prev project; projects row shows framed ~1.5 s, then the project view. Press: session -> project view -> overview.
+- Bottom left: Chat (claude://code/project/&lt;chan&gt;) for cloud projects, Open folder for local repos.
+- Bottom middle: Allow (permission pending; Always/Deny via the session key's takeover), Answer, Stop (working), Open.
+- Bottom right: Resolve. Local: hidden until prompted again (persisted). Threads: projects mod action kind "resolve".
+- Tests in nav.rs (ordering, scrolling, back, contextual key).
