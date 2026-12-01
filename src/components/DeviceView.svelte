@@ -8,7 +8,9 @@
 	import Key from "./Key.svelte";
 	import HardwareLayout from "./fork/HardwareLayout.svelte"; // fork: per-device hardware layouts
 
+	import { applyRecipe } from "$lib/fork/applyRecipe"; // fork: recipes
 	import { findLayout } from "$lib/fork/deviceLayouts"; // fork
+	import { RECIPES } from "$lib/fork/recipes"; // fork
 	import { isKnob } from "$lib/fork/knob"; // fork
 	import { t } from "$lib/i18n";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
@@ -30,13 +32,19 @@
 	function handleDragOver(event: DragEvent) {
 		event.preventDefault();
 		if (!event.dataTransfer) return;
-		if (event.dataTransfer.types.includes("action")) event.dataTransfer.dropEffect = "copy";
+		if (event.dataTransfer.types.includes("action") || event.dataTransfer.types.includes("recipe")) event.dataTransfer.dropEffect = "copy"; // fork: recipes
 		else if (event.dataTransfer.types.includes("controller")) event.dataTransfer.dropEffect = "move";
 	}
 
 	async function handleDrop({ dataTransfer }: DragEvent, controller: string, position: number) {
 		let context = { device: device.id, profile: profile.id, controller, position };
 		let array = controller == "Encoder" ? profile.sliders : controller == "Infobar" ? profile.infobars : profile.keys;
+		// fork: a recipe fills the drop key's row (or the knobs)
+		const recipe = RECIPES.find((r) => r.id == dataTransfer?.getData("recipe"));
+		if (recipe) {
+			profile = await applyRecipe(recipe, device, profile, controller == "Keypad" ? position : 0);
+			return;
+		}
 		if (dataTransfer?.getData("action")) {
 			let action = JSON.parse(dataTransfer?.getData("action"));
 			// fork: a whole-knob action dropped on a three-slot knob replaces it (the slot panel has its own drop targets)
