@@ -3,9 +3,9 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\cleanup.ps1 -DryRun  # only print what it would remove
 # Removes: task worktrees whose branch is merged, empty leftover folders in .worktrees, merged local branches,
 # merged remote claude/* branches. Prints every removal and every skip with its reason.
-# "Merged" = a merged PR whose head is the branch tip (or contains it), which catches squash merges; or the tip
-# is already in origin/main AND the branch was last touched over -MinAgeHours ago (so a branch a thread just
-# cut from main isn't taken). A branch with an open PR is never merged.
+# "Merged" = a merged PR whose head is the branch tip (or contains it), which catches squash merges; or the tip's
+# changes are already in origin/main (ancestor, or merging it changes nothing) AND it was last touched over
+# -MinAgeHours ago (so a branch a thread just cut from main isn't taken). A branch with an open PR never is.
 # Never touches: the main checkout, main/master/flux-data, worktrees with uncommitted or untracked changes,
 # locked worktrees, worktrees a running process uses, folders in .worktrees that aren't worktrees.
 # Windows PowerShell 5.1 compatible.
@@ -47,6 +47,7 @@ if (-not $NoFetch) {
 }
 $base = 'origin/main'
 if (-not (Invoke-Git -C $main rev-parse --verify -q "$base^{commit}").Ok) { Write-Host "No $base; nothing is safe to judge." -ForegroundColor Red; exit 1 }
+$mainTree = (Invoke-Git -C $main rev-parse "$base^{tree}").Out | Select-Object -First 1
 
 # --- PR heads: squash merges leave no ancestry, so ask GitHub which branch tips were merged ---
 $mergedHeads = @{}; $openRefs = @{}; $mergedShas = @{}
@@ -104,10 +105,16 @@ function Test-Merged([string]$name, [string]$sha, [string]$ref, [string]$dir) {
 		if ($h -eq $sha) { return $null }
 		if ((Invoke-Git -C $main cat-file -e "$h^{commit}").Ok -and (Invoke-Git -C $main merge-base --is-ancestor $sha $h).Ok) { return $null }
 	}
-	if ((Invoke-Git -C $main merge-base --is-ancestor $sha $base).Ok) {
+	$inMain = (Invoke-Git -C $main merge-base --is-ancestor $sha $base).Ok
+	if (-not $inMain -and $mainTree) {
+		# Squash-merged without PR data: merging the tip into main changes nothing (git 2.38+ merge-tree).
+		$mt = Invoke-Git -C $main merge-tree --write-tree $base $sha
+		$inMain = $mt.Ok -and ($mt.Out | Select-Object -First 1) -eq $mainTree
+	}
+	if ($inMain) {
 		$age = Get-AgeHours $ref $dir
 		if ($age -ge $MinAgeHours) { return $null }
-		return ('already in main but touched {0:N1}h ago (fresh branch?)' -f $age)
+		return ('changes already in main but touched {0:N1}h ago (fresh branch?)' -f $age)
 	}
 	if ($mergedHeads[$name]) { return 'has commits after its merged PR' }
 	'not merged'
@@ -157,20 +164,45 @@ foreach ($wt in (Get-Worktrees)) {
 	if ($wt.Branch) { $gone += $wt.Branch }
 }
 
-# Leftover folders in .worktrees that git no longer knows (a worktree removal that half-failed on a locked file):
-# delete only when empty or holding nothing but build output. Anything else is kept.
-$buildDirs = @('target', 'node_modules', '.svelte-kit', 'build', 'dist', '.deno', '.vite', 'plugins-build')
+# Leftover folders in .worktrees that git no longer knows (a worktree removal that half-failed on a locked file).
+# Deleted only when every file outside build-output folders has content git already stores (so nothing unsaved
+# is lost). Links outside build output, folders with a .git, and anything unreadable are kept.
+$buildDirs = @('target', 'node_modules', '.svelte-kit', '.deno', '.vite', 'plugins-build')
+function Invoke-GitStdin([string[]]$gitArgs, [string]$text) {
+	$psi = New-Object System.Diagnostics.ProcessStartInfo 'git'
+	$psi.Arguments = ($gitArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
+	$psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+	$psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+	$pr = [Diagnostics.Process]::Start($psi)
+	$outTask = $pr.StandardOutput.ReadToEndAsync(); $errTask = $pr.StandardError.ReadToEndAsync()
+	$pr.StandardInput.Write($text); $pr.StandardInput.Close()
+	$pr.WaitForExit()
+	[pscustomobject]@{ Ok = ($pr.ExitCode -eq 0); Out = @($outTask.Result -split "`n" | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ }) }
+}
 function Get-LeftoverReason([string]$p) {
-	if ((Get-Item $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'is a link' }
-	if (Test-Path (Join-Path $p '.git')) { return "orphaned worktree (git lost track), can't check for unsaved work; delete by hand if done" }
-	$errs = $null
-	$items = @(Get-ChildItem $p -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable errs)
-	if ($errs) { return "couldn't read all of it" }
-	if ($items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { return 'contains links' }
-	foreach ($f in ($items | Where-Object { -not $_.PSIsContainer })) {
-		$parts = $f.FullName.Substring($p.Length).Trim('\') -split '\\'
-		if ($parts.Count -lt 2 -or -not ($parts[0..($parts.Count - 2)] | Where-Object { $buildDirs -contains $_ })) { return "not a worktree, has files like $($f.FullName.Substring($p.Length + 1))" }
+	$top = Get-Item -LiteralPath $p -Force
+	if ($top.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'is a link' }
+	if (Test-Path -LiteralPath (Join-Path $p '.git')) { return "orphaned worktree (git lost track of it), can't check for unsaved work; delete by hand if done" }
+	$files = New-Object System.Collections.Generic.List[string]
+	$stack = New-Object System.Collections.Stack; $stack.Push($top)
+	while ($stack.Count) {
+		$d = $stack.Pop()
+		try { $entries = $d.GetFileSystemInfos() } catch { return "couldn't read $($d.FullName)" }
+		foreach ($e in $entries) {
+			$rel = $e.FullName.Substring($p.Length + 1)
+			if ($e -is [IO.DirectoryInfo] -and $buildDirs -contains $e.Name) { continue }  # build output (deno's node_modules is links)
+			if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "contains a link: $rel" }
+			if ($e -is [IO.DirectoryInfo]) { $stack.Push($e) } else { $files.Add($e.FullName) }
+		}
 	}
+	if (-not $files.Count) { return $null }
+	# Hash with the repo's filters (autocrlf), then ask which blobs git has.
+	$h = Invoke-GitStdin @('-C', $main, 'hash-object', '--stdin-paths') (($files -join "`n") + "`n")
+	if (-not $h.Ok -or $h.Out.Count -ne $files.Count) { return "couldn't hash its files" }
+	$c = Invoke-GitStdin @('-C', $main, 'cat-file', '--batch-check') (($h.Out -join "`n") + "`n")
+	if (-not $c.Ok -or $c.Out.Count -ne $files.Count) { return "couldn't check its files against git" }
+	$missing = @(for ($i = 0; $i -lt $files.Count; $i++) { if ($c.Out[$i] -like '* missing') { $files[$i].Substring($p.Length + 1) } })
+	if ($missing.Count) { return "not a worktree; $($missing.Count) file(s) git doesn't have, e.g. $($missing[0])" }
 	$null
 }
 if (Test-Path $wtRoot) {
@@ -184,7 +216,7 @@ if (Test-Path $wtRoot) {
 			cmd /c rd /s /q "\\?\$p" 2>&1 | Out-Null
 			if (Test-Path $p) { $errors.Add("leftover folder $p - could not delete (file in use?)"); continue }
 		}
-		$removed.Add("$verb leftover folder $p (empty or build output only)")
+		$removed.Add("$verb leftover folder $p (nothing in it that git doesn't already have)")
 	}
 }
 

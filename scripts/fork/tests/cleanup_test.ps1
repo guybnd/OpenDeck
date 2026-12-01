@@ -6,12 +6,12 @@ $tmp = Join-Path $env:TEMP ("aidock-cleanup-test-" + [guid]::NewGuid().ToString(
 New-Item -ItemType Directory $tmp | Out-Null
 $fail = 0
 function Git { & git.exe @args 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { throw "git $args failed" } }
-function Sha([string]$dir, [string]$rev) { (& git -C $dir rev-parse $rev).Trim() }
+function Sha([string]$dir, [string]$rev) { (& git.exe -C $dir rev-parse $rev).Trim() }
 function Check([bool]$ok, [string]$what) {
 	if ($ok) { Write-Host "  ok   $what" -ForegroundColor Green } else { Write-Host "  FAIL $what" -ForegroundColor Red; $script:fail++ }
 }
-function HasBranch([string]$name) { & git -C $repo show-ref --verify -q "refs/heads/$name"; $LASTEXITCODE -eq 0 }
-function HasRemote([string]$name) { & git -C $origin show-ref --verify -q "refs/heads/$name"; $LASTEXITCODE -eq 0 }
+function HasBranch([string]$name) { & git.exe -C $repo show-ref --verify -q "refs/heads/$name"; $LASTEXITCODE -eq 0 }
+function HasRemote([string]$name) { & git.exe -C $origin show-ref --verify -q "refs/heads/$name"; $LASTEXITCODE -eq 0 }
 
 try {
 	$origin = Join-Path $tmp 'origin.git'; $repo = Join-Path $tmp 'aideck'; $wts = Join-Path $repo '.worktrees'
@@ -47,7 +47,14 @@ try {
 	New-Item -ItemType Directory (Join-Path $wts 'leftover\src-tauri\target\debug') -Force | Out-Null  # half-deleted worktree -> remove
 	Set-Content (Join-Path $wts 'leftover\src-tauri\target\debug\x.exe') x
 	New-Item -ItemType Directory (Join-Path $wts 'leftover\node_modules\a') -Force | Out-Null; Set-Content (Join-Path $wts 'leftover\node_modules\a\i.js') x
-	New-Item -ItemType Directory (Join-Path $wts 'keepme\src') -Force | Out-Null; Set-Content (Join-Path $wts 'keepme\src\a.rs') x  # real files -> keep
+	New-Item -ItemType Directory (Join-Path $wts 'leftover\src') -Force | Out-Null
+	Copy-Item (Join-Path $repo '.gitignore') (Join-Path $wts 'leftover\src\.gitignore')  # content git has -> still removable
+	cmd /c mklink /J (Join-Path $wts 'leftover\node_modules\link') (Join-Path $wts 'cudaenv') | Out-Null  # deno-style link in build output
+	New-Item -ItemType Directory (Join-Path $wts 'keepme\src') -Force | Out-Null; Set-Content (Join-Path $wts 'keepme\src\a.rs') 'new work'  # unsaved file -> keep
+	# Squash-merged with no PR data: main gets the same change as one new commit.
+	$squashed = NewWt 'squashed' 1
+	Copy-Item (Join-Path $squashed 'squashed0.txt') (Join-Path $repo 'squashed0.txt')
+	Git -C $repo add -A; Git -C $repo commit -q -m 'squash of claude/squashed'; Git -C $repo push -q origin HEAD:main; Git -C $repo fetch -q origin
 
 	$prs = @(
 		@{ ref = 'claude/merged'; sha = (Sha $merged HEAD); state = 'merged' },
@@ -79,6 +86,7 @@ try {
 	Check (-not (HasRemote 'claude/dirty')) 'its merged remote branch still deleted'
 	Check ((Test-Path $fresh) -and (HasBranch 'claude/fresh')) 'fresh branch from main kept'
 	Check ((Test-Path $wip) -and (HasRemote 'claude/wip')) 'unmerged work kept'
+	Check ((Test-Path $squashed) -and (HasBranch 'claude/squashed')) 'fresh squash-merged branch kept until old enough'
 	Check ((Test-Path $after) -and (HasRemote 'claude/after')) 'commits after merged PR kept'
 	Check ((Test-Path $open) -and (HasRemote 'claude/open')) 'branch with open PR kept'
 	Check (Test-Path (Join-Path $wts 'cudaenv\x.txt')) 'non-worktree folder kept'
@@ -88,6 +96,8 @@ try {
 	Write-Host '== age threshold 0: fresh branch already in main now counts as merged'
 	& powershell -NoProfile -ExecutionPolicy Bypass -File $script -Root $repo -PrJson $json -MinAgeHours 0 | Out-Host
 	Check (-not (Test-Path $fresh) -and -not (HasBranch 'claude/fresh')) 'old branch already in main removed'
+	Check (-not (Test-Path $squashed) -and -not (HasBranch 'claude/squashed') -and -not (HasRemote 'claude/squashed')) 'squash-merged branch without PR data removed'
+	Check (Test-Path (Join-Path $wts 'cudaenv\x.txt')) 'link target outside the leftover untouched'
 	Check ((Test-Path $dirty) -and (Test-Path $wip)) 'others still kept'
 
 	Write-Host '== runs from inside a worktree'
