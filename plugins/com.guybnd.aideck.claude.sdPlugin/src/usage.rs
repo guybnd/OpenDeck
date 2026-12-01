@@ -3,7 +3,7 @@
 //! `%LOCALAPPDATA%\Claude-Data\<package>\plan-usage-history.json` holds
 //! `{"version":2,"samples":[{"t":<epoch ms>,"org":..,"u":{"fh":<5-hour %>,"sd":<7-day %>}}]}`.
 //! The app writes it now and then (e.g. when its usage panel opens), so it can be days old:
-//! the key always shows how old the number is.
+//! the usage key only uses it while it's fresh.
 
 use std::path::PathBuf;
 
@@ -86,7 +86,7 @@ pub fn age(now_ms: u64, at_ms: u64) -> String {
 	}
 }
 
-/// Older than this, the number is shown greyed out.
+/// Older than this, the number isn't shown.
 pub const STALE_MS: u64 = 6 * 60 * 60 * 1000;
 
 #[cfg(test)]
