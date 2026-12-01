@@ -5,7 +5,7 @@ $script = Join-Path $PSScriptRoot '..\cleanup.ps1'
 $tmp = Join-Path $env:TEMP ("aidock-cleanup-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory $tmp | Out-Null
 $fail = 0
-function Git { & git @args 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { throw "git $args failed" } }
+function Git { & git.exe @args 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { throw "git $args failed" } }
 function Sha([string]$dir, [string]$rev) { (& git -C $dir rev-parse $rev).Trim() }
 function Check([bool]$ok, [string]$what) {
 	if ($ok) { Write-Host "  ok   $what" -ForegroundColor Green } else { Write-Host "  FAIL $what" -ForegroundColor Red; $script:fail++ }
@@ -40,8 +40,14 @@ try {
 	$after = NewWt 'after' 2                      # PR merged at commit 1, commit 2 came later -> keep
 	$open = NewWt 'open' 1                        # merged once, then reopened PR on same branch -> keep
 	Git -C $repo branch claude/gone-local origin/main  # plain branch, PR merged at its tip -> delete
+	$renamed = Join-Path $wts 'renamed'                # other local name, same tip as a merged PR -> remove
+	Git -C $repo worktree add -q $renamed -b verify-copy claude/merged
 	New-Item -ItemType Directory (Join-Path $wts 'cudaenv') | Out-Null; Set-Content (Join-Path $wts 'cudaenv\x.txt') 1  # not a worktree -> keep
 	New-Item -ItemType Directory (Join-Path $wts 'empty\sub') -Force | Out-Null  # empty leftover -> remove
+	New-Item -ItemType Directory (Join-Path $wts 'leftover\src-tauri\target\debug') -Force | Out-Null  # half-deleted worktree -> remove
+	Set-Content (Join-Path $wts 'leftover\src-tauri\target\debug\x.exe') x
+	New-Item -ItemType Directory (Join-Path $wts 'leftover\node_modules\a') -Force | Out-Null; Set-Content (Join-Path $wts 'leftover\node_modules\a\i.js') x
+	New-Item -ItemType Directory (Join-Path $wts 'keepme\src') -Force | Out-Null; Set-Content (Join-Path $wts 'keepme\src\a.rs') x  # real files -> keep
 
 	$prs = @(
 		@{ ref = 'claude/merged'; sha = (Sha $merged HEAD); state = 'merged' },
@@ -66,6 +72,9 @@ try {
 	Check (-not (HasBranch 'claude/merged')) 'merged local branch deleted'
 	Check (-not (HasRemote 'claude/merged')) 'merged remote branch deleted'
 	Check (-not (HasBranch 'claude/gone-local')) 'merged branch without worktree deleted'
+	Check (-not (Test-Path $renamed) -and -not (HasBranch 'verify-copy')) 'other-named branch at a merged PR tip removed'
+	Check (-not (Test-Path (Join-Path $wts 'leftover'))) 'leftover of a half-deleted worktree (build output only) removed'
+	Check (Test-Path (Join-Path $wts 'keepme\src\a.rs')) 'leftover with real files kept'
 	Check ((Test-Path (Join-Path $dirty 'notes.txt')) -and (HasBranch 'claude/dirty')) 'dirty worktree + its local branch kept'
 	Check (-not (HasRemote 'claude/dirty')) 'its merged remote branch still deleted'
 	Check ((Test-Path $fresh) -and (HasBranch 'claude/fresh')) 'fresh branch from main kept'

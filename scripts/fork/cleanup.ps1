@@ -49,10 +49,10 @@ $base = 'origin/main'
 if (-not (Invoke-Git -C $main rev-parse --verify -q "$base^{commit}").Ok) { Write-Host "No $base; nothing is safe to judge." -ForegroundColor Red; exit 1 }
 
 # --- PR heads: squash merges leave no ancestry, so ask GitHub which branch tips were merged ---
-$mergedHeads = @{}; $openRefs = @{}
+$mergedHeads = @{}; $openRefs = @{}; $mergedShas = @{}
 function Add-Pr([string]$ref, [string]$sha, [string]$state) {
 	if ($state -eq 'open') { $openRefs[$ref] = $true }
-	elseif ($state -eq 'merged') { if (-not $mergedHeads[$ref]) { $mergedHeads[$ref] = @() }; $mergedHeads[$ref] += $sha }
+	elseif ($state -eq 'merged') { if (-not $mergedHeads[$ref]) { $mergedHeads[$ref] = @() }; $mergedHeads[$ref] += $sha; $mergedShas[$sha] = $true }
 }
 if ($PrJson) {
 	foreach ($p in (Get-Content $PrJson -Raw | ConvertFrom-Json)) { Add-Pr $p.ref $p.sha $p.state }
@@ -97,6 +97,8 @@ function Get-AgeHours([string]$ref, [string]$dir) {
 # Returns $null when merged, else the reason it isn't.
 function Test-Merged([string]$name, [string]$sha, [string]$ref, [string]$dir) {
 	if ($openRefs[$name]) { return 'has an open PR' }
+	# Same commit as a merged PR's head, whatever the local name (e.g. a verify copy of a PR branch).
+	if ($mergedShas[$sha]) { return $null }
 	foreach ($h in @($mergedHeads[$name])) {
 		if (-not $h) { continue }
 		if ($h -eq $sha) { return $null }
@@ -155,17 +157,34 @@ foreach ($wt in (Get-Worktrees)) {
 	if ($wt.Branch) { $gone += $wt.Branch }
 }
 
-# Leftover folders in .worktrees that git no longer knows: delete only when empty.
+# Leftover folders in .worktrees that git no longer knows (a worktree removal that half-failed on a locked file):
+# delete only when empty or holding nothing but build output. Anything else is kept.
+$buildDirs = @('target', 'node_modules', '.svelte-kit', 'build', 'dist', '.deno', '.vite', 'plugins-build')
+function Get-LeftoverReason([string]$p) {
+	if ((Get-Item $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'is a link' }
+	if (Test-Path (Join-Path $p '.git')) { return "orphaned worktree (git lost track), can't check for unsaved work; delete by hand if done" }
+	$errs = $null
+	$items = @(Get-ChildItem $p -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable errs)
+	if ($errs) { return "couldn't read all of it" }
+	if ($items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { return 'contains links' }
+	foreach ($f in ($items | Where-Object { -not $_.PSIsContainer })) {
+		$parts = $f.FullName.Substring($p.Length).Trim('\') -split '\\'
+		if ($parts.Count -lt 2 -or -not ($parts[0..($parts.Count - 2)] | Where-Object { $buildDirs -contains $_ })) { return "not a worktree, has files like $($f.FullName.Substring($p.Length + 1))" }
+	}
+	$null
+}
 if (Test-Path $wtRoot) {
 	$registered = @((Get-Worktrees) | ForEach-Object { $_.Path })
 	foreach ($d in (Get-ChildItem $wtRoot -Directory -Force)) {
 		$p = Norm $d.FullName
 		if ($registered -contains $p -or $removed -match [regex]::Escape($p)) { continue }
-		if (@(Get-ChildItem $p -Recurse -Force -File -ErrorAction SilentlyContinue | Select-Object -First 1).Count -eq 0) {
-			if (-not $DryRun) { cmd /c rd /s /q "\\?\$p" 2>&1 | Out-Null }
-			if ((Test-Path $p) -and -not $DryRun) { $errors.Add("empty folder $p - could not delete") } else { $removed.Add("$verb empty folder $p") }
-		} elseif (Test-Path (Join-Path $p '.git')) { $kept.Add("folder $p - orphaned worktree (git lost track), can't check for unsaved work; delete by hand if done") }
-		else { $kept.Add("folder $p - not a worktree") }
+		$why = Get-LeftoverReason $p
+		if ($why) { $kept.Add("folder $p - $why"); continue }
+		if (-not $DryRun) {
+			cmd /c rd /s /q "\\?\$p" 2>&1 | Out-Null
+			if (Test-Path $p) { $errors.Add("leftover folder $p - could not delete (file in use?)"); continue }
+		}
+		$removed.Add("$verb leftover folder $p (empty or build output only)")
 	}
 }
 
