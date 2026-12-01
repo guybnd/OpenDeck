@@ -1,13 +1,14 @@
 //! fork: put long text into the focused window by pasting it (clipboard + Ctrl+V) instead of typing
 //! it one key at a time. Typing a long dictation into an Electron app (the Claude desktop
-//! composer) made it re-render per character: ~1,000 chars took close to a minute. A paste is
+//! composer) made it re-render per character: ~600 chars took about a minute. A paste is
 //! one input event, so it lands at once.
 //!
 //! The previous clipboard text is put back afterwards (unless something else copied in the
 //! meantime), and the pasted text is kept out of Windows clipboard history (Win+V). Only text
 //! is restored: an image on the clipboard is lost.
 //!
-//! Shared by the AI Dock plugins via `#[path]`; each crate needs the `windows` features
+//! Shared by the AI Dock plugins via `#[path]` (outside plugins/: build.rs builds every folder
+//! there as a plugin); each crate needs the `windows` features
 //! Win32_Foundation, Win32_System_DataExchange, Win32_System_Memory and
 //! Win32_UI_Input_KeyboardAndMouse.
 

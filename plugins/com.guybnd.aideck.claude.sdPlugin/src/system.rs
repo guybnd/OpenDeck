@@ -72,7 +72,7 @@ pub fn step_volume(current: f32, ticks: i16, step: f32) -> f32 {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-#[path = "../../shared/paste.rs"]
+#[path = "../../../plugins-shared/paste.rs"]
 mod paste;
 
 #[cfg(windows)]

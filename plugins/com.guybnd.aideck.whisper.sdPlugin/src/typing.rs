@@ -7,7 +7,7 @@ pub fn units(text: &str) -> Vec<u16> {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-#[path = "../../shared/paste.rs"]
+#[path = "../../../plugins-shared/paste.rs"]
 mod paste;
 
 /// fork: short text is typed; long text is pasted (instant), falling back to typing if the
