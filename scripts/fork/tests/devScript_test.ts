@@ -20,6 +20,14 @@ Deno.test("idle restart re-execs the pulled dev.ps1", () => {
 	assert.match(dev, /if \(\$Restart -and \$Pull -and -not \$Pulled\)/);
 });
 
+// AIDECK-79: cargo hard-links target\debug\opendeck.exe to build\opendeck\<hash>\out\opendeck.exe; the running
+// image is both, so -Restart must move the locked build-dir copy aside too, or linking fails (LNK1104).
+Deno.test("restart moves the running build-dir exe aside", () => {
+	assert.match(dev, /Join-Path \$target 'build\\opendeck'\) -Recurse -Filter 'opendeck\.exe'/);
+	assert.match(dev, /Rename-Item \$f\.FullName "opendeck-old-/);
+	assert.match(dev, /build\\\\opendeck\\\\\[\^\\\\\]\+\\\\out\\\\/, "dev-process regex must match the build-dir path");
+});
+
 // AIDECK-71: worktrees share one cargo target dir, and cargo gives a workspace member the same unit hash in
 // every worktree, so a plain `@td` on the app or Claude plugin crates makes each worktree's -Test rebuild
 // them (and rerun the app's build script). Those steps must carry the per-worktree profile override.

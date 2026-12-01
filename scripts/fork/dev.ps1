@@ -249,7 +249,7 @@ if ($Restart) {
 	# under a cargo target dir (any checkout or worktree). The installed app needs -IncludeInstalled.
 	# Exact name: plugin processes (opendeck-akp03-win, opendeck-starterpack, aideck-claude, aideck-whisper) exit with their host.
 	$all = @(Get-Process -Name 'opendeck' -ErrorAction SilentlyContinue)
-	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\opendeck(-old)?\.exe$' })
+	$dev = @($all | Where-Object { $_.Path -match '\\target\\(debug|release)\\(build\\opendeck\\[^\\]+\\out\\)?opendeck(-old[-\d]*)?\.exe$' })
 	$installed = @($all | Where-Object { $dev -notcontains $_ })
 	# Stale Vite dev server left on our port by an earlier run (deno/node only).
 	$portProcs = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
@@ -263,10 +263,16 @@ if ($Restart) {
 	# Build first while the current app keeps running, so Guy is never left without one for a long
 	# (e.g. CUDA) build; tauri dev then finds everything built and just starts. A running exe from
 	# this checkout can't be overwritten, but Windows lets it be renamed out of the way.
-	$exe = Join-Path (Get-Location).Path 'src-tauri\target\debug\opendeck.exe'
-	if ($dev | Where-Object { $_.Path -eq $exe }) {
-		Remove-Item ($exe -replace 'opendeck\.exe$', 'opendeck-old.exe') -Force -ErrorAction SilentlyContinue
-		Rename-Item $exe 'opendeck-old.exe' -ErrorAction SilentlyContinue
+	# Cargo (1.100+) links into target\debug\build\opendeck\<hash>\out\opendeck.exe and hard-links that to
+	# target\debug\opendeck.exe, so the running image is both files: rename every opendeck.exe under the target
+	# that's locked (only a running image is), or the link step fails with LNK1104 (2026-12-02).
+	$target = Join-Path (Get-Location).Path 'src-tauri\target\debug'
+	Get-ChildItem $target -Recurse -Filter 'opendeck-old-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+	$exes = @(Get-Item (Join-Path $target 'opendeck.exe') -ErrorAction SilentlyContinue) + @(Get-ChildItem (Join-Path $target 'build\opendeck') -Recurse -Filter 'opendeck.exe' -ErrorAction SilentlyContinue)
+	foreach ($f in $exes) {
+		try { ([IO.File]::Open($f.FullName, 'Open', 'ReadWrite', 'None')).Dispose(); continue } catch { }
+		Rename-Item $f.FullName "opendeck-old-$([DateTime]::Now.Ticks).exe" -ErrorAction SilentlyContinue
+		if (Test-Path $f.FullName) { Write-Host "Could not move the running $($f.FullName) aside; the build will fail to link." -ForegroundColor Yellow }
 	}
 	Write-Host 'Building before the swap (the running app stays up)...'
 	$me = Get-Process -Id $PID
