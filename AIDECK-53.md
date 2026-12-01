@@ -1,7 +1,7 @@
 ---
 id: AIDECK-53
 title: Layout export/import
-status: In Progress
+status: Done
 priority: Medium
 effort: None
 assignee: unassigned
@@ -40,6 +40,25 @@ history:
     to: In Progress
     user: Agent
     date: '2026-12-01T00:15:21.399Z'
+  - type: activity
+    user: Agent
+    date: '2026-12-01T00:16:07.228Z'
+    comment: Updated implementation link.
+    id: a-2026-12-01t00-16-07-228z
+  - type: comment
+    user: Agent
+    comment: >-
+      Merged in 34f1387: Export/Import buttons in Edit profiles; .aidock file
+      with preview, replace/keep both, missing-plugin and deck-shape warnings
+    date: '2026-12-01T00:16:08.131Z'
+    completionComment: true
+    id: c-2026-12-01t00-16-08-131z
+  - type: status_change
+    from: In Progress
+    to: Done
+    user: Agent
+    date: '2026-12-01T00:16:08.131Z'
 needsAction: null
+implementationLink: 'https://github.com/guybnd/OpenDeck/pull/30'
 ---
 > **TL;DR:** Export a deck layout (profiles, key settings) to a file and import it again.
