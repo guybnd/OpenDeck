@@ -31,7 +31,8 @@
 <svelte:window on:dragover={(event) => event.preventDefault()} on:drop={(event) => event.preventDefault()} />
 
 <!-- fork: the app opens on Mission Control; upstream's editor is the "Deck" tab (kept mounted so devices stay live). -->
-<div class="flex flex-col h-screen">
+<div class="ad-ground flex flex-col h-screen">
+	<!-- fork: design system ground -->
 	<MainTabs />
 	<div class="min-h-0 grow" class:hidden={$mainTab != "sessions"}>
 		<MissionControl device={devices[selectedDevice]} profile={selectedProfiles[selectedDevice]} shown={$mainTab == "sessions"} />

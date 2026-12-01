@@ -1,6 +1,6 @@
-//! Quick wins: time and tokens on session tiles. Working tiles show how long the turn has run;
-//! done tiles show how long it took and the tokens it used, read from the session's own JSONL
-//! transcript (local file, no network).
+//! Turn tokens and short durations. Tokens of the last finished turn are read from the
+//! session's own JSONL transcript (local file, no network) for /claude/status. Session keys no
+//! longer show them: at 64 px they were unreadable.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -145,63 +145,9 @@ pub fn short_duration(d: Duration) -> String {
 	}
 }
 
-/// "950", "38k", "1.2M".
-pub fn short_tokens(n: u64) -> String {
-	match n {
-		0..1000 => n.to_string(),
-		1000..999_500 => format!("{}k", (n + 500) / 1000),
-		_ => {
-			let m = n as f64 / 1_000_000.0;
-			if m < 9.95 {
-				format!("{m:.1}M")
-			} else {
-				format!("{}M", m.round() as u64)
-			}
-		}
-	}
-}
-
-/// Tile corner text: working = time so far; done = time taken and tokens used.
-pub fn corner(session: &crate::sessions::Session, now: std::time::Instant) -> Option<String> {
-	use crate::sessions::State;
-	let time = crate::sessions::turn_time(session, now)?;
-	match session.state {
-		State::Working => Some(short_duration(time)),
-		State::Done => Some(match session.last_turn_tokens {
-			Some(t) => format!("{} {}", short_duration(time), short_tokens(t)),
-			None => short_duration(time),
-		}),
-		_ => None,
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn corners() {
-		use crate::sessions::{HookEvent, Store};
-		let mut s = Store::default();
-		let t0 = std::time::Instant::now();
-		let ev = |name: &str| HookEvent {
-			hook_event_name: name.into(),
-			session_id: "a".into(),
-			..Default::default()
-		};
-		s.apply(&ev("UserPromptSubmit"), t0);
-		let later = t0 + Duration::from_secs(185);
-		assert_eq!(corner(&s.sessions()[0], later).as_deref(), Some("3m"));
-		s.apply(&ev("Stop"), later);
-		assert_eq!(corner(&s.sessions()[0], later).as_deref(), Some("3m"));
-		s.set_turn_tokens("a", Some(38_400));
-		assert_eq!(
-			corner(&s.sessions()[0], later + Duration::from_secs(600)).as_deref(),
-			Some("3m 38k")
-		);
-		s.acknowledge("a");
-		assert_eq!(corner(&s.sessions()[0], later), None, "idle: nothing");
-	}
 
 	const T: &str = r#"{"type":"user","message":{"role":"user","content":"old prompt"}}
 {"type":"assistant","message":{"id":"m0","usage":{"input_tokens":999,"output_tokens":999}}}
@@ -258,10 +204,5 @@ not json
 		assert_eq!(short_duration(Duration::from_secs(59)), "<1m");
 		assert_eq!(short_duration(Duration::from_secs(4 * 60 + 5)), "4m");
 		assert_eq!(short_duration(Duration::from_secs(65 * 60)), "1h05");
-		assert_eq!(short_tokens(950), "950");
-		assert_eq!(short_tokens(38_400), "38k");
-		assert_eq!(short_tokens(999_499), "999k");
-		assert_eq!(short_tokens(1_234_567), "1.2M");
-		assert_eq!(short_tokens(12_600_000), "13M");
 	}
 }

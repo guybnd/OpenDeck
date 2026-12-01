@@ -122,6 +122,36 @@ fn key_full(
 	data_url(&svg)
 }
 
+/// Words too small to earn a place on a 64 px key.
+const FILLER: &[&str] = &[
+	"the", "a", "an", "to", "of", "for", "and", "or", "in", "on", "at", "by", "with", "from", "is",
+	"it", "my", "me", "up", "la", "le", "de",
+];
+
+/// The first `count` meaningful words of a title, capitalised and cut to `max` chars each
+/// ("Review last test" -> ["Review", "Last"]). Falls back to the whole text cut to `max`.
+pub(crate) fn short_words(text: &str, count: usize, max: usize) -> Vec<String> {
+	let cap = |w: &str| {
+		let mut c = w.chars();
+		let first: String = c
+			.next()
+			.map(|f| f.to_uppercase().collect())
+			.unwrap_or_default();
+		shorten(&(first + c.as_str()), max)
+	};
+	let words: Vec<String> = text
+		.split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '.' | '/' | '\\' | ':'))
+		.filter(|w| w.chars().count() > 1 && !FILLER.contains(&w.to_lowercase().as_str()))
+		.take(count)
+		.map(cap)
+		.collect();
+	if words.is_empty() {
+		vec![cap(text.trim())]
+	} else {
+		words
+	}
+}
+
 pub(crate) fn shorten(text: &str, max: usize) -> String {
 	if text.chars().count() > max {
 		text.chars().take(max - 1).collect::<String>() + "…"
@@ -209,6 +239,46 @@ pub fn text_lines(text: &str, width: usize) -> Vec<String> {
 		lines.push(current);
 	}
 	lines
+}
+
+/// Lay `text` out for separate keys: lines of whole words at most `width` chars, `per_key` lines
+/// per key, `keys` keys per page. A word up to `width + 2` stays whole on its own line (the
+/// renderer shrinks that key to fit); a longer one is broken with a hyphen.
+/// Returns pages -> keys -> lines; empty text gives one empty page.
+pub fn key_pages(text: &str, width: usize, per_key: usize, keys: usize) -> Vec<Vec<Vec<String>>> {
+	let width = width.max(2);
+	let mut words: Vec<String> = Vec::new();
+	for word in text.split_whitespace() {
+		let mut chars: Vec<char> = word.chars().collect();
+		while chars.len() > width + 2 {
+			let head: String = chars.drain(..width + 1).collect();
+			words.push(head + "-");
+		}
+		words.push(chars.into_iter().collect());
+	}
+	let mut lines: Vec<String> = Vec::new();
+	let mut current = String::new();
+	for word in words {
+		let joined = current.chars().count() + 1 + word.chars().count();
+		if !current.is_empty() && (joined > width || current.ends_with('-')) {
+			lines.push(std::mem::take(&mut current));
+		}
+		if !current.is_empty() {
+			current.push(' ');
+		}
+		current.push_str(&word);
+	}
+	if !current.is_empty() {
+		lines.push(current);
+	}
+	let per_page = per_key.max(1) * keys.max(1);
+	if lines.is_empty() {
+		return vec![vec![]];
+	}
+	lines
+		.chunks(per_page)
+		.map(|page| page.chunks(per_key.max(1)).map(|k| k.to_vec()).collect())
+		.collect()
 }
 
 /// F4 title line: spread `text` over `keys` keys (two lines each), in order.
@@ -519,6 +589,43 @@ mod tests {
 		));
 		assert!(svg.contains("Deny") && svg.contains("aideck") && svg.contains("rm -rf buil…"));
 		assert!(decode(&decision_key(DecisionKind::Allow, None)).contains("nothing asked"));
+	}
+
+	#[test]
+	fn key_pages_keep_words_whole() {
+		let pages = key_pages(
+			"Poetools: Partly. Life and mana flasks do belong under Gear",
+			7,
+			3,
+			3,
+		);
+		let all: Vec<&String> = pages.iter().flatten().flatten().collect();
+		assert_eq!(all[0], "Poetools:");
+		assert!(all.iter().all(|l| l.chars().count() <= 9), "{all:?}");
+		let long = key_pages("Internationalisation", 7, 3, 3);
+		assert_eq!(long[0][0], ["Internat-", "ionalisa-", "tion"]);
+		assert!(all.contains(&&"Partly.".to_owned()));
+		assert!(all.contains(&&"Gear".to_owned()));
+		assert_eq!(pages[0].len(), 3, "three keys on page one");
+		assert!(pages.len() >= 2, "overflow pages");
+		assert_eq!(key_pages("", 7, 3, 3), vec![Vec::<Vec<String>>::new()]);
+	}
+
+	#[test]
+	fn short_words_pick_meaningful_words() {
+		assert_eq!(
+			short_words("Review last test Nev", 2, 7),
+			["Review", "Last"]
+		);
+		assert_eq!(short_words("Review la test", 2, 7), ["Review", "Test"]);
+		assert_eq!(
+			short_words("fix the safari-export bug", 2, 7),
+			["Fix", "Safari"]
+		);
+		assert_eq!(short_words("Internationalisation", 1, 7), ["Intern…"]);
+		assert_eq!(short_words("aideck", 2, 7), ["Aideck"]);
+		assert_eq!(short_words("a", 2, 7), ["A"]);
+		assert_eq!(short_words("", 2, 7), [""]);
 	}
 
 	#[test]

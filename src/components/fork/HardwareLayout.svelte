@@ -27,6 +27,8 @@
 	const BOX = 132;
 	const DRAWN = (144 + 6) * (112 / 144);
 	const PAD = 16;
+	// Extra room under the bottom row: captions under round buttons/knobs run up to three lines.
+	const CAPTION_PAD = 28;
 
 	let available = 0;
 	$: fit = available > 0 ? Math.min(1, available / (layout.width + PAD * 2)) : 1;
@@ -54,10 +56,10 @@
 
 <!-- -mx-12 reclaims most of DeviceView's px-16 gutter so the layout can draw larger in narrow windows. -->
 <div class="-mx-12 w-[calc(100%+6rem)] flex justify-center" bind:clientWidth={available}>
-	<div style={`width: ${(layout.width + PAD * 2) * fit}px; height: ${(layout.height + PAD * 2) * fit}px;`}>
+	<div style={`width: ${(layout.width + PAD * 2) * fit}px; height: ${(layout.height + PAD * 2 + CAPTION_PAD) * fit}px;`}>
 		<div
-			class="relative origin-top-left border-2 border-neutral-700/60 rounded-[2.5rem]"
-			style={`width: ${layout.width + PAD * 2}px; height: ${layout.height + PAD * 2}px; transform: scale(${fit});`}
+			class="ad-chassis relative origin-top-left rounded-[2.5rem]"
+			style={`width: ${layout.width + PAD * 2}px; height: ${layout.height + PAD * 2 + CAPTION_PAD}px; transform: scale(${fit});`}
 			data-layout={layout.id}
 			role="rowgroup"
 		>
@@ -112,7 +114,7 @@
 		overflow-wrap: anywhere;
 		font-size: 11px;
 		line-height: 1.25;
-		color: rgb(163 163 163);
+		color: var(--ad-muted);
 		pointer-events: none;
 	}
 	/* Buttons without a screen are round on the hardware. */

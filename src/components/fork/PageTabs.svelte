@@ -5,6 +5,7 @@
 	import type { Profile } from "$lib/Profile";
 
 	import Plus from "phosphor-svelte/lib/Plus";
+	import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
 
 	import { profileManager } from "$lib/singletons";
 
@@ -42,25 +43,19 @@
 	}
 </script>
 
-<div class="flex items-center gap-1 overflow-x-auto px-3 pb-2" role="tablist" aria-label="Deck pages">
-	{#each pages as id (id)}
-		<button
-			role="tab"
-			aria-selected={profile?.id == id}
-			class="shrink-0 rounded-lg px-3 py-1 text-sm transition-colors {profile?.id == id
-				? 'bg-neutral-700 text-neutral-100'
-				: 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'}"
-			title={id}
-			on:click={() => $profileManager?.setProfile(id)}
-		>
-			{label(id)}
-		</button>
-	{/each}
+<div class="flex items-center gap-2 overflow-x-auto px-5 pb-3" role="tablist" aria-label="Deck pages">
+	<div class="ad-seg">
+		{#each pages as id (id)}
+			<button role="tab" aria-selected={profile?.id == id} class="ad-seg-item shrink-0" title={id} on:click={() => $profileManager?.setProfile(id)}>
+				{label(id)}
+			</button>
+		{/each}
+	</div>
 	{#if adding}
 		<input
 			bind:this={input}
 			bind:value={name}
-			class="w-32 rounded-lg border border-neutral-600 bg-neutral-700 px-2 py-0.5 text-sm text-neutral-200"
+			class="ad-input w-32"
 			placeholder="Page name"
 			on:keydown={(e) => {
 				if (e.key == "Enter") add();
@@ -69,11 +64,14 @@
 			on:blur={add}
 		/>
 	{:else}
-		<button class="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-sm text-neutral-400 hover:bg-neutral-800" on:click={() => (adding = true)}>
+		<button class="ad-btn ad-btn--sm ad-btn--ghost shrink-0" on:click={() => (adding = true)}>
 			<Plus size="14" /> Page
 		</button>
 	{/if}
-	<span class="ml-auto flex shrink-0 items-center gap-1.5 pl-3 text-xs text-neutral-500" title="Edits apply to the deck as you make them">
-		<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Live
+	<button class="ad-btn ad-btn--sm ad-btn--ghost shrink-0" title="Rename, delete and auto-switch pages" on:click={() => $profileManager?.openEditor()}>
+		<SlidersHorizontal size="14" /> Manage
+	</button>
+	<span class="ad-pill ml-auto shrink-0" title="Edits apply to the deck as you make them">
+		<span class="ad-dot ad-dot--ok ad-dot--live"></span> Live
 	</span>
 </div>

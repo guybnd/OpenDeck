@@ -17,19 +17,20 @@
 
 	let sending: string | null = null;
 
-	const STATE: Record<string, { dot: string; ring: string }> = {
-		waiting: { dot: "bg-amber-400", ring: "border-amber-500/70" },
-		working: { dot: "bg-sky-400", ring: "border-neutral-700" },
-		done: { dot: "bg-emerald-400", ring: "border-emerald-600/40" },
-		idle: { dot: "bg-neutral-500", ring: "border-neutral-700" },
+	// fork design system (theme.css): LED dot + card variant per state.
+	const STATE: Record<string, { dot: string; card: string }> = {
+		waiting: { dot: "ad-dot--warn ad-dot--live", card: "ad-card--need" },
+		working: { dot: "ad-dot--info ad-dot--live", card: "ad-card--work" },
+		done: { dot: "ad-dot--ok", card: "ad-card--done" },
+		idle: { dot: "", card: "" },
 	};
 
 	const RISK: Record<string, string> = {
-		read: "text-sky-300 bg-sky-500/10",
-		edit: "text-violet-300 bg-violet-500/10",
-		shell: "text-amber-300 bg-amber-500/10",
-		destructive: "text-red-300 bg-red-500/15",
-		tool: "text-neutral-300 bg-neutral-500/15",
+		read: "text-sky-300 bg-sky-500/12",
+		edit: "text-violet-300 bg-violet-500/14",
+		shell: "text-amber-300 bg-amber-500/12",
+		destructive: "text-red-300 bg-red-500/16",
+		tool: "text-neutral-300 bg-white/6",
 	};
 
 	$: look = STATE[session.state] ?? STATE.idle;
@@ -48,39 +49,41 @@
 </script>
 
 {#if compact}
-	<li class="flex items-center gap-2 py-1 text-sm">
-		<span class="h-2 w-2 shrink-0 rounded-full {look.dot}"></span>
-		<button class="min-w-0 truncate text-left text-neutral-200 hover:underline" title={reply || prompt || session.name} on:click={open}>{session.name}</button>
+	<li class="flex items-center gap-2.5 py-1.5 text-[13px]">
+		<span class="ad-dot {look.dot}"></span>
+		<button class="min-w-0 truncate text-left font-medium text-neutral-100 hover:text-white" title={reply || prompt || session.name} on:click={open}
+			>{session.name}</button
+		>
 		<span class="min-w-0 grow truncate text-neutral-500">{reply || prompt}</span>
-		<span class="shrink-0 text-xs tabular-nums text-neutral-500">{timerLabel(session)}</span>
+		<span class="ad-mono shrink-0 text-[11px] tabular-nums text-neutral-500">{timerLabel(session)}</span>
 	</li>
 {:else}
-	<article class="flex flex-col gap-2 rounded-xl border bg-neutral-800/70 p-4 {look.ring}" class:pulse={session.state == "waiting"}>
+	<article class="ad-card flex flex-col gap-2.5 p-4 {look.card}">
 		<header class="flex items-start gap-3">
-			<span class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full {look.dot}" class:animate-pulse={session.state == "working"}></span>
+			<span class="ad-dot mt-[7px] {look.dot}"></span>
 			<div class="min-w-0 grow">
-				<h3 class="truncate text-[15px] font-semibold text-neutral-100" title={session.name}>{session.name}</h3>
-				{#if meta}<p class="truncate text-xs text-neutral-500" title={session.cwd}>{meta}</p>{/if}
+				<h3 class="truncate text-[15px] font-semibold tracking-[-0.01em] text-neutral-50" title={session.name}>{session.name}</h3>
+				{#if meta}<p class="ad-mono truncate text-[11px] text-neutral-500" title={session.cwd}>{meta}</p>{/if}
 			</div>
-			<span class="shrink-0 text-xs tabular-nums text-neutral-400">{timerLabel(session)}</span>
+			<span class="ad-mono shrink-0 pt-0.5 text-[11px] tabular-nums text-neutral-400">{timerLabel(session)}</span>
 		</header>
 
 		{#if pending}
-			<div class="flex flex-col gap-2 rounded-lg bg-neutral-900/80 p-3">
+			<div class="ad-inset flex flex-col gap-2.5 p-3">
 				<div class="flex items-center gap-2 text-xs">
-					<span class="rounded px-1.5 py-0.5 font-semibold uppercase tracking-wide {RISK[pending.risk] ?? RISK.tool}">{pending.risk}</span>
+					<span class="ad-risk {RISK[pending.risk] ?? RISK.tool}">{pending.risk}</span>
 					<span class="text-neutral-300">Wants to use {pending.tool}</span>
-					<span class="ml-auto tabular-nums text-neutral-500" title="Then Claude asks in the app as usual">back to Claude in {duration(pending.left_ms)}</span>
+					<span class="ad-mono ml-auto text-[11px] tabular-nums text-neutral-500" title="Then Claude asks in the app as usual"
+						>back to Claude in {duration(pending.left_ms)}</span
+					>
 				</div>
-				<code class="block break-all font-mono text-sm text-neutral-100">{pending.detail}</code>
-				<div class="flex gap-2">
-					<button class="btn bg-emerald-600 text-white hover:bg-emerald-500" disabled={!!sending} on:click={() => decide("allow")}>Allow</button>
+				<code class="block wrap-anywhere font-mono text-[13px] leading-relaxed text-neutral-50">{pending.detail}</code>
+				<div class="flex gap-2 pt-0.5">
+					<button class="ad-btn ad-btn--ok" disabled={!!sending} on:click={() => decide("allow")}>Allow</button>
 					{#if pending.has_suggestions}
-						<button class="btn bg-neutral-700 text-neutral-100 hover:bg-neutral-600" disabled={!!sending} on:click={() => decide("always")} title="Allow and don't ask again for this"
-							>Always</button
-						>
+						<button class="ad-btn" disabled={!!sending} on:click={() => decide("always")} title="Allow and don't ask again for this">Always</button>
 					{/if}
-					<button class="btn bg-neutral-700 text-neutral-100 hover:bg-red-600" disabled={!!sending} on:click={() => decide("deny")}>Deny</button>
+					<button class="ad-btn ad-btn--danger" disabled={!!sending} on:click={() => decide("deny")}>Deny</button>
 				</div>
 			</div>
 		{:else if session.state == "waiting"}
@@ -89,61 +92,30 @@
 				<span class="font-normal text-neutral-500">· answer in Claude{deckAnswers ? " or on the deck" : ""}</span>
 			</p>
 		{:else if session.state == "working"}
-			<p class="truncate text-sm text-sky-200" title={session.activity ?? ""}>{doing(session.activity)}…</p>
+			<p class="truncate text-[13px] font-medium text-sky-300" title={session.activity ?? ""}>{doing(session.activity).replace(/(\.{2,}|…)+$/, "")}…</p>
+			<!-- plugin text can arrive already cut with "..." -->
 		{/if}
 
 		{#if session.state == "done" || session.state == "idle"}
 			{#if reply}
-				<p class="line-clamp-3 text-sm text-neutral-200" title={reply}>{reply}</p>
+				<p class="line-clamp-3 text-[13.5px] leading-relaxed text-neutral-200" title={reply}>{reply}</p>
 			{:else}
 				<p class="text-sm text-neutral-400">Finished. Open it to see the reply.</p>
 			{/if}
 		{/if}
 
 		{#if prompt && prompt != session.name}
-			<p class="truncate text-xs text-neutral-500" title={prompt}>You asked: {prompt}</p>
+			<p class="truncate text-xs text-neutral-500" title={prompt}><span class="text-neutral-400">You asked:</span> {prompt}</p>
 		{/if}
 
 		<footer class="flex gap-2 pt-1">
-			<button class="btn bg-neutral-700 text-neutral-100 hover:bg-neutral-600" on:click={open}>
+			<button class="ad-btn ad-btn--sm" on:click={open}>
 				{session.state == "done" ? "Review" : "Open"}
 				<ArrowSquareOut size="14" />
 			</button>
 			{#if session.state == "done"}
-				<button class="btn text-neutral-300 hover:bg-neutral-700" on:click={() => act({ action: "seen", session: session.id })}>Seen</button>
+				<button class="ad-btn ad-btn--sm ad-btn--ghost" on:click={() => act({ action: "seen", session: session.id })}>Seen</button>
 			{/if}
 		</footer>
 	</article>
 {/if}
-
-<style>
-	.btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
-		padding: 0.3rem 0.75rem;
-		font-size: 0.875rem;
-		border-radius: 0.5rem;
-		transition: background-color 0.15s;
-	}
-	.btn:disabled {
-		opacity: 0.6;
-		cursor: wait;
-	}
-	.pulse {
-		animation: needs 1.2s ease-in-out infinite alternate;
-	}
-	@keyframes needs {
-		from {
-			box-shadow: 0 0 0 0 rgb(245 158 11 / 0);
-		}
-		to {
-			box-shadow: 0 0 0 3px rgb(245 158 11 / 0.25);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.pulse {
-			animation: none;
-		}
-	}
-</style>

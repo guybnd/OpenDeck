@@ -2,7 +2,32 @@
 
 @import "tailwindcss/theme.css";
 @import "tailwindcss/preflight.css";
+/* fork: AI Dock design system (tokens + ad-* classes). Between preflight and utilities so it beats the reset
+   and utilities still override it. */
+@import "./lib/fork/theme.css";
 @import "tailwindcss/utilities.css";
+
+/* fork: AI Dock design system. Remap the neutral greys to the blue-black Obsidian scale and swap the UI fonts,
+   so every upstream screen picks up the look without editing its markup. Tokens + ad-* classes live in theme.css. */
+
+@theme {
+	--font-sans: "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+	--font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+	--color-neutral-50: #f5f6f9;
+	--color-neutral-100: #e9ebf1;
+	--color-neutral-200: #d1d4de;
+	--color-neutral-300: #aab0c0;
+	--color-neutral-400: #868c9f;
+	--color-neutral-500: #686e82;
+	--color-neutral-600: #2c303b;
+	--color-neutral-700: #1e2129;
+	--color-neutral-800: #14161b;
+	--color-neutral-900: #0e0f13;
+	--color-neutral-950: #08090c;
+	--color-violet-400: #a79bff;
+	--color-violet-500: #8b7cff;
+	--color-violet-600: #7362f5;
+}
 
 *,
 ::after,
@@ -52,6 +77,10 @@ input[type="color"] {
 }
 
 .select-device-wrapper select {
+	field-sizing: content; /* fork: size to the name even while the Deck tab is hidden */
+	/* fork: beat DeviceSelector's measured inline width, taken before Inter loads (clipped the name) */
+	width: auto !important;
+	padding-right: 1.25rem;
 	@apply appearance-none;
 	@apply font-semibold text-xl text-neutral-200;
 	@apply cursor-pointer;
@@ -69,6 +98,8 @@ input[type="color"] {
 }
 
 .select-profile-wrapper select {
+	field-sizing: content; /* fork */
+	padding-right: 1.1rem;
 	@apply appearance-none;
 	@apply text-neutral-400;
 	@apply cursor-pointer;

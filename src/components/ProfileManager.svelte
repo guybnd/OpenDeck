@@ -37,6 +37,11 @@
 
 	export let profile: Profile;
 	let switchSeq = 0;
+	// fork: the Deck tab switches pages with PageTabs, which opens the profile editor through this.
+	export function openEditor() {
+		showPopup = true;
+	}
+
 	export async function setProfile(id: string) {
 		if (!device || !id) return;
 		if (value != id) {
@@ -194,9 +199,10 @@
 	}
 </script>
 
-<div class="select-profile-wrapper">
+<!-- fork: hidden; PageTabs shows the same pages as tabs -->
+<div class="select-profile-wrapper hidden">
 	<span bind:this={measure} class="invisible fixed whitespace-pre pointer-events-none" aria-hidden="true"></span>
-	<select bind:value style:width="{selectWidth}px" aria-label={$t("profile_manager.label")}>
+	<select bind:value style:width={selectWidth > 20 ? `${selectWidth}px` : undefined} aria-label={$t("profile_manager.label")}>
 		{#each Object.entries(folders).sort() as [id, profiles]}
 			{#if id && profiles.length}
 				<optgroup label={id}>

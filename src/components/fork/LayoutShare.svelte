@@ -110,17 +110,31 @@
 
 		<div class="mt-5 flex flex-row flex-wrap gap-2">
 			{#if clashing.length}
-				<button class="px-4 py-2 text-neutral-100 bg-red-800 hover:bg-red-700 rounded-lg disabled:opacity-50" disabled={busy} on:click={() => importLayout(true)}>
+				<button
+					class="px-4 py-2 text-neutral-100 bg-red-800 hover:bg-red-700 rounded-lg disabled:opacity-50"
+					disabled={busy}
+					on:click={() => importLayout(true)}
+				>
 					Replace {clashing.length == 1 ? `"${displayName(clashing[0].id)}"` : `${clashing.length} profiles`}
 				</button>
-				<button class="px-4 py-2 text-neutral-300 bg-neutral-900 hover:bg-neutral-700 border border-neutral-600 rounded-lg disabled:opacity-50" disabled={busy} on:click={() => importLayout(false)}>
+				<button
+					class="px-4 py-2 text-neutral-300 bg-neutral-900 hover:bg-neutral-700 border border-neutral-600 rounded-lg disabled:opacity-50"
+					disabled={busy}
+					on:click={() => importLayout(false)}
+				>
 					Keep both ({clashing.map((p) => `"${displayName(p.keep_both_id)}"`).join(", ")})
 				</button>
 			{:else}
-				<button class="px-4 py-2 text-neutral-100 bg-blue-700 hover:bg-blue-600 rounded-lg disabled:opacity-50" disabled={busy} on:click={() => importLayout(false)}>Import</button>
+				<button
+					class="px-4 py-2 text-neutral-100 bg-blue-700 hover:bg-blue-600 rounded-lg disabled:opacity-50"
+					disabled={busy}
+					on:click={() => importLayout(false)}>Import</button
+				>
 			{/if}
 			<button class="px-4 py-2 text-neutral-400 hover:text-neutral-200" on:click={() => (preview = null)}>Cancel</button>
 		</div>
-		<p class="mt-3 text-xs text-neutral-500">Layout files hold your key settings as-is (folders, prompts, session names). Share them only with people you'd show your deck to.</p>
+		<p class="mt-3 text-xs text-neutral-500">
+			Layout files hold your key settings as-is (folders, prompts, session names). Share them only with people you'd show your deck to.
+		</p>
 	{/if}
 </Popup>

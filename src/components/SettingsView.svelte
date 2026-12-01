@@ -2,9 +2,7 @@
 	import ClockClockwise from "phosphor-svelte/lib/ClockClockwise";
 	import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
 	import Gear from "phosphor-svelte/lib/Gear";
-	import Heart from "phosphor-svelte/lib/Heart";
 	import Scroll from "phosphor-svelte/lib/Scroll";
-	import Star from "phosphor-svelte/lib/Star";
 	import Popup from "./Popup.svelte";
 	import Tooltip from "./Tooltip.svelte";
 	import ForkAbout from "./fork/ForkAbout.svelte"; // fork: AI Dock branding
@@ -51,10 +49,7 @@
 	}
 </script>
 
-<button
-	class="px-3 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-	on:click={() => (showPopup = true)}
->
+<button class="px-3 py-1 ad-btn" on:click={() => (showPopup = true)}>
 	{$t("settings.button")}
 </button>
 
@@ -66,172 +61,151 @@
 
 <Popup show={showPopup} label={$t("settings.button")}>
 	<svelte:fragment slot="header">
-		<button class="mr-2 my-1 float-right text-xl text-neutral-300" on:click={() => (showPopup = false)} aria-label={$t("settings.close")}>✕</button>
-		<h2 class="m-2 font-semibold text-xl text-neutral-300">{$t("settings.button")}</h2>
+		<div class="mx-auto max-w-[720px]">
+			<!-- fork: centred settings column -->
+			<button class="ad-icon-btn float-right text-base" on:click={() => (showPopup = false)} aria-label={$t("settings.close")}>✕</button>
+			<h2 class="ad-h1 m-2 mb-4">{$t("settings.button")}</h2>
+		</div>
 	</svelte:fragment>
 
-	{#if $settings}
-		<div class="flex flex-row items-center mx-2 mb-2 space-x-2">
-			<label for="settings-language" class="text-neutral-400">{$t("settings.language")}</label>
-			<div class="select-wrapper">
-				<select bind:value={$settings.language} class="w-auto pr-10!" id="settings-language">
-					<option value="de">Deutsch</option>
-					<option value="en">English</option>
-					<option value="es">Español</option>
-					<option value="fr">Français</option>
-					<option value="pt_BR">Português (Brasil)</option>
-					<option value="sv">Svenska</option>
-					<option value="uk">Українська</option>
-					<option value="zh_CN">中文</option>
-					<option value="ja">日本語</option>
-					<option value="ko">한국어</option>
-				</select>
-			</div>
-			<Tooltip>
-				{$t("settings.language.tooltip", { PRODUCT_NAME })}
-			</Tooltip>
-		</div>
+	<div class="mx-auto max-w-[720px]">
+		<!-- fork: centred settings column -->
+		{#if $settings}
+			<!-- fork: ad-settings lays these rows out as a card list (theme.css) -->
+			<div class="ad-settings">
+				<div class="flex flex-row items-center mx-2 mb-2 space-x-2">
+					<label for="settings-language" class="text-neutral-400">{$t("settings.language")}</label>
+					<div class="select-wrapper">
+						<select bind:value={$settings.language} class="w-auto pr-10!" id="settings-language">
+							<option value="de">Deutsch</option>
+							<option value="en">English</option>
+							<option value="es">Español</option>
+							<option value="fr">Français</option>
+							<option value="pt_BR">Português (Brasil)</option>
+							<option value="sv">Svenska</option>
+							<option value="uk">Українська</option>
+							<option value="zh_CN">中文</option>
+							<option value="ja">日本語</option>
+							<option value="ko">한국어</option>
+						</select>
+					</div>
+					<Tooltip>
+						{$t("settings.language.tooltip", { PRODUCT_NAME })}
+					</Tooltip>
+				</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-brightness" class="text-neutral-400">{$t("settings.brightness")}</label>
-			<input type="range" min="0" max="100" bind:value={$settings.brightness} id="settings-brightness" />
-		</div>
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-brightness" class="text-neutral-400">{$t("settings.brightness")}</label>
+					<input type="range" min="0" max="100" bind:value={$settings.brightness} id="settings-brightness" />
+					<span class="ad-mono w-10 text-right text-xs text-neutral-400">{$settings.brightness}%</span><!-- fork -->
+				</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-sleep_timeout_minutes" class="text-neutral-400">{$t("settings.sleep_timeout_minutes")}</label>
-			<input
-				type="number"
-				min="0"
-				bind:value={$settings.sleep_timeout_minutes}
-				class="w-12 px-1 text-neutral-300 border border-neutral-600 rounded-lg"
-				id="settings-sleep_timeout_minutes"
-			/>
-			<span class="text-neutral-400">{$t("settings.sleep_timeout_minutes.minutes")}</span>
-			<Tooltip>{$t("settings.sleep_timeout_minutes.tooltip")}</Tooltip>
-		</div>
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-sleep_timeout_minutes" class="text-neutral-400">{$t("settings.sleep_timeout_minutes")}</label>
+					<input type="number" min="0" bind:value={$settings.sleep_timeout_minutes} class="ad-input w-16" id="settings-sleep_timeout_minutes" />
+					<span class="text-neutral-400">{$t("settings.sleep_timeout_minutes.minutes")}</span>
+					<Tooltip>{$t("settings.sleep_timeout_minutes.tooltip")}</Tooltip>
+				</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-sleep_when_computer_locked" class="text-neutral-400">{$t("settings.sleep_when_computer_locked")}</label>
-			<input type="checkbox" bind:checked={$settings.sleep_when_computer_locked} id="settings-sleep_when_computer_locked" />
-			<Tooltip>{$t("settings.sleep_when_computer_locked.tooltip")}</Tooltip>
-		</div>
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-sleep_when_computer_locked" class="text-neutral-400">{$t("settings.sleep_when_computer_locked")}</label>
+					<input type="checkbox" bind:checked={$settings.sleep_when_computer_locked} id="settings-sleep_when_computer_locked" />
+					<Tooltip>{$t("settings.sleep_when_computer_locked.tooltip")}</Tooltip>
+				</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-rotation" class="text-neutral-400">{$t("settings.rotation")}</label>
-			<input type="range" min="0" max="270" step="90" bind:value={$settings.rotation} id="settings-rotation" />
-		</div>
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-rotation" class="text-neutral-400">{$t("settings.rotation")}</label>
+					<input type="range" min="0" max="270" step="90" bind:value={$settings.rotation} id="settings-rotation" />
+					<span class="ad-mono w-10 text-right text-xs text-neutral-400">{$settings.rotation}°</span><!-- fork -->
+				</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-background" class="text-neutral-400">{$t("settings.background")}</label>
-			<input type="checkbox" bind:checked={$settings.background} id="settings-background" />
-			<Tooltip>{$t("settings.background.tooltip", { PRODUCT_NAME })}</Tooltip>
-		</div>
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-background" class="text-neutral-400">{$t("settings.background")}</label>
+					<input type="checkbox" bind:checked={$settings.background} id="settings-background" />
+					<Tooltip>{$t("settings.background.tooltip", { PRODUCT_NAME })}</Tooltip>
+				</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-autolaunch" class="text-neutral-400">{$t("settings.autolaunch")}</label>
-			<input type="checkbox" bind:checked={$settings.autolaunch} id="settings-autolaunch" />
-			<Tooltip>
-				{$t("settings.autolaunch.tooltip.1", { PRODUCT_NAME })}
-				{#if buildInfo?.split("</summary>")[0]?.includes("linux")}
-					<br />
-					{$t("settings.autolaunch.tooltip.2", { PRODUCT_NAME })}
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-autolaunch" class="text-neutral-400">{$t("settings.autolaunch")}</label>
+					<input type="checkbox" bind:checked={$settings.autolaunch} id="settings-autolaunch" />
+					<Tooltip>
+						{$t("settings.autolaunch.tooltip.1", { PRODUCT_NAME })}
+						{#if buildInfo?.split("</summary>")[0]?.includes("linux")}
+							<br />
+							{$t("settings.autolaunch.tooltip.2", { PRODUCT_NAME })}
+						{/if}
+					</Tooltip>
+				</div>
+
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-updatecheck" class="text-neutral-400">{$t("settings.updatecheck")}</label>
+					<input type="checkbox" bind:checked={$settings.updatecheck} id="settings-updatecheck" />
+				</div>
+
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-statistics" class="text-neutral-400">{$t("settings.statistics")}</label>
+					<input type="checkbox" bind:checked={$settings.statistics} id="settings-statistics" />
+				</div>
+
+				<!-- fork: opt-in for the remote plugin catalogue (off by default) -->
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-remotecatalogue" class="text-neutral-400">{$t("settings.remotecatalogue")}</label>
+					<input type="checkbox" bind:checked={$settings.remotecatalogue} id="settings-remotecatalogue" />
+					<Tooltip>{$t("settings.remotecatalogue.tooltip")}</Tooltip>
+				</div>
+
+				{#if !buildInfo?.split("</summary>")[0]?.includes("windows")}
+					<div class="flex flex-row items-center m-2 space-x-2">
+						<label for="settings-separatewine" class="text-neutral-400">{$t("settings.separatewine")}</label>
+						<input type="checkbox" bind:checked={$settings.separatewine} id="settings-separatewine" />
+						<Tooltip>
+							{$t("settings.separatewine.tooltip", { PRODUCT_NAME })}
+						</Tooltip>
+					</div>
 				{/if}
-			</Tooltip>
-		</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-updatecheck" class="text-neutral-400">{$t("settings.updatecheck")}</label>
-			<input type="checkbox" bind:checked={$settings.updatecheck} id="settings-updatecheck" />
-		</div>
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-developer" class="text-neutral-400">{$t("settings.developer")}</label>
+					<input type="checkbox" bind:checked={$settings.developer} id="settings-developer" />
+					<Tooltip>
+						{$t("settings.developer.tooltip")}
+					</Tooltip>
+				</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-statistics" class="text-neutral-400">{$t("settings.statistics")}</label>
-			<input type="checkbox" bind:checked={$settings.statistics} id="settings-statistics" />
-		</div>
-
-		<!-- fork: opt-in for the remote plugin catalogue (off by default) -->
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-remotecatalogue" class="text-neutral-400">{$t("settings.remotecatalogue")}</label>
-			<input type="checkbox" bind:checked={$settings.remotecatalogue} id="settings-remotecatalogue" />
-			<Tooltip>{$t("settings.remotecatalogue.tooltip")}</Tooltip>
-		</div>
-
-		{#if !buildInfo?.split("</summary>")[0]?.includes("windows")}
-			<div class="flex flex-row items-center m-2 space-x-2">
-				<label for="settings-separatewine" class="text-neutral-400">{$t("settings.separatewine")}</label>
-				<input type="checkbox" bind:checked={$settings.separatewine} id="settings-separatewine" />
-				<Tooltip>
-					{$t("settings.separatewine.tooltip", { PRODUCT_NAME })}
-				</Tooltip>
+				<div class="flex flex-row items-center m-2 space-x-2">
+					<label for="settings-disableelgato" class="text-neutral-400">{$t("settings.disableelgato")}</label>
+					<input type="checkbox" bind:checked={$settings.disableelgato} id="settings-disableelgato" />
+					<Tooltip>{$t("settings.disableelgato.tooltip")}</Tooltip>
+				</div>
 			</div>
 		{/if}
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-developer" class="text-neutral-400">{$t("settings.developer")}</label>
-			<input type="checkbox" bind:checked={$settings.developer} id="settings-developer" />
-			<Tooltip>
-				{$t("settings.developer.tooltip")}
-			</Tooltip>
-		</div>
+		<div class="ml-2">
+			<div class="flex flex-row flex-wrap gap-2 my-4">
+				<button class="flex flex-row items-center px-2 py-1 ad-btn" on:click={() => backupConfig()}>
+					<ClockCounterClockwise class="mr-1" />
+					{$t("settings.backup_config.button")}
+				</button>
+				<button class="flex flex-row items-center px-2 py-1 ad-btn" on:click={() => restoreConfig()}>
+					<ClockClockwise class="mr-1" />
+					{$t("settings.restore_config.button")}
+				</button>
+				<button class="flex flex-row items-center px-2 py-1 ad-btn" on:click={() => invoke("open_config_directory")}>
+					<Gear class="mr-1" />
+					{$t("settings.open_config")}
+				</button>
+				<button class="flex flex-row items-center px-2 py-1 ad-btn" on:click={() => invoke("open_log_directory")}>
+					<Scroll class="mr-1" />
+					{$t("settings.open_logs")}
+				</button>
+			</div>
 
-		<div class="flex flex-row items-center m-2 space-x-2">
-			<label for="settings-disableelgato" class="text-neutral-400">{$t("settings.disableelgato")}</label>
-			<input type="checkbox" bind:checked={$settings.disableelgato} id="settings-disableelgato" />
-			<Tooltip>{$t("settings.disableelgato.tooltip")}</Tooltip>
+			<span class="text-xs text-neutral-400">
+				{@html buildInfo}
+			</span>
+			<ForkAbout /><!-- fork: AI Dock branding -->
 		</div>
-	{/if}
-
-	<div class="ml-2">
-		<div class="flex flex-row my-3 space-x-2">
-			<button
-				class="flex flex-row items-center px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-				on:click={() => backupConfig()}
-			>
-				<ClockCounterClockwise class="mr-1" />
-				{$t("settings.backup_config.button")}
-			</button>
-			<button
-				class="flex flex-row items-center px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-				on:click={() => restoreConfig()}
-			>
-				<ClockClockwise class="mr-1" />
-				{$t("settings.restore_config.button")}
-			</button>
-			<button
-				class="flex flex-row items-center px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-				on:click={() => invoke("open_config_directory")}
-			>
-				<Gear class="mr-1" />
-				{$t("settings.open_config")}
-			</button>
-			<button
-				class="flex flex-row items-center px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-				on:click={() => invoke("open_log_directory")}
-			>
-				<Scroll class="mr-1" />
-				{$t("settings.open_logs")}
-			</button>
-		</div>
-
-		<span class="text-xs text-neutral-400">
-			{@html buildInfo}
-		</span>
-		<ForkAbout /><!-- fork: AI Dock branding -->
 	</div>
 
-	<svelte:fragment slot="footer">
-		<div class="flex flex-row items-center mt-4 text-sm text-neutral-400">
-			<span class="mr-1">
-				{$t("settings.footer.1")}
-				<button on:click={() => invoke("open_url", { url: "https://github.com/nekename/OpenDeck" })} class="underline">{$t("settings.footer.2")}</button>
-			</span>
-			<Star weight="fill" fill="yellow" />
-			<span class="mx-1">
-				{$t("settings.footer.3")}
-				<button on:click={() => invoke("open_url", { url: "https://github.com/sponsors/nekename" })} class="underline">{$t("settings.footer.4")}</button>
-			</span>
-			<Heart weight="fill" fill="fuchsia" />
-			<span class="ml-1">{$t("settings.footer.5")}</span>
-		</div>
-	</svelte:fragment>
+	<!-- fork: upstream star/sponsor footer removed; ForkAbout credits upstream -->
 </Popup>
