@@ -69,7 +69,8 @@ fn wav(samples: &[i16]) -> Vec<u8> {
 	out
 }
 
-/// The original chime at full volume.
+/// The original chime at full volume (tests compare against it).
+#[cfg(test)]
 pub fn chime_wav() -> Vec<u8> {
 	wav(&tone(&CHIME, 1.0))
 }
