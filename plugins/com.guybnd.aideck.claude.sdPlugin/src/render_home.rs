@@ -2,7 +2,7 @@
 //! reads across several keys for takeovers. Glyphs are drawn as paths (no font symbols).
 
 use crate::home::{Act, Hud, Risk, Takeover, TalkView, monogram, risk_label};
-use crate::render::{data_url, escape, shorten, text_lines, wrap};
+use crate::render::{data_url, escape, key_pages, short_words, shorten, text_lines, wrap};
 use crate::sessions::{Session, State};
 
 const BG: &str = "#0b0d10";
@@ -19,15 +19,6 @@ pub const IDLE: &str = "#5d6677";
 const ALWAYS: &str = "#2dd4bf";
 const VIOLET: &str = "#a78bfa";
 
-pub fn state_colour(state: State) -> &'static str {
-	match state {
-		State::Idle => IDLE,
-		State::Working => WORK,
-		State::Waiting => WAIT,
-		State::Done => DONE,
-	}
-}
-
 pub fn risk_colour(risk: Risk) -> &'static str {
 	match risk {
 		Risk::Read => ALWAYS,
@@ -36,6 +27,22 @@ pub fn risk_colour(risk: Risk) -> &'static str {
 		Risk::Destructive => "#ff3b3b",
 		Risk::Tool => "#8b9cff",
 	}
+}
+
+/// A session key: `body` on a black rounded face, with a white `frame`-px frame when selected.
+fn face_with(body: &str, selected: bool, frame: i32) -> String {
+	let frame = if selected {
+		let inset = frame / 2;
+		let size = 144 - frame;
+		format!(
+			r##"<rect x="{inset}" y="{inset}" width="{size}" height="{size}" rx="15" fill="none" stroke="#ffffff" stroke-width="{frame}"/>"##
+		)
+	} else {
+		String::new()
+	};
+	data_url(&format!(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><defs><clipPath id="k"><rect width="144" height="144" rx="18"/></clipPath></defs><g clip-path="url(#k)"><rect width="144" height="144" fill="{BG}"/>{body}</g>{frame}</svg>"#
+	))
 }
 
 /// A 144×144 key: black rounded face, `body`, and a status bar in `bar` (None = no bar).
@@ -63,87 +70,82 @@ fn text(x: i32, y: i32, size: i32, weight: i32, fill: &str, anchor: &str, s: &st
 	)
 }
 
-/// The glyph for a state, centred on (cx, cy), radius ~r.
-fn state_glyph(state: State, cx: i32, cy: i32, colour: &str, opacity: f32) -> String {
-	let g = match state {
-		State::Waiting => format!(
-			r#"<circle cx="{cx}" cy="{cy}" r="13" fill="{colour}"/><rect x="{}" y="{}" width="4" height="12" rx="2" fill="{BG}"/><circle cx="{cx}" cy="{}" r="2.4" fill="{BG}"/>"#,
-			cx - 2,
-			cy - 9,
-			cy + 7
-		),
-		State::Done => format!(
-			r#"<polyline points="{},{} {},{} {},{}" fill="none" stroke="{colour}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>"#,
-			cx - 10,
-			cy,
-			cx - 3,
-			cy + 8,
-			cx + 11,
-			cy - 8
-		),
-		State::Working => format!(
-			r#"<circle cx="{cx}" cy="{cy}" r="10" fill="none" stroke="{colour}" stroke-opacity="0.3" stroke-width="4"/><path d="M {cx} {} A 10 10 0 0 1 {} {cy}" fill="none" stroke="{colour}" stroke-width="4" stroke-linecap="round"/>"#,
-			cy - 10,
-			cx + 10
-		),
-		State::Idle => format!(r#"<circle cx="{cx}" cy="{cy}" r="5" fill="{colour}"/>"#),
-	};
-	format!(r#"<g opacity="{opacity}">{g}</g>"#)
-}
-
 /// Home tile for a session. `pending`: a permission prompt waits on it (tool name).
 /// `dim`: the "breathing" low phase for sessions that need you.
 #[cfg(test)]
 pub fn session_tile(session: &Session, pending: Option<&str>, selected: bool, dim: bool) -> String {
-	session_tile_with(session, pending, selected, dim, None, None)
+	session_tile_with(session, pending, selected, dim, None)
 }
 
-/// Quick wins: `corner` = time/tokens (top middle, see turns::corner); `queued` = a follow-up
-/// waits for this session (shown instead of the activity line).
+/// Session key fill per state (readable keys: the whole 64 px face is the state colour).
+fn fill(state: State) -> (&'static str, &'static str) {
+	match state {
+		State::Working => ("#2f6fe4", "#ffffff"),
+		State::Waiting => ("#ffb02e", "#1a1204"),
+		State::Done => ("#22b96b", "#04150b"),
+		State::Idle => ("#3a404b", "#c9ced8"),
+	}
+}
+
+/// Font size so the longest line fits `avail` px (bold sans is ~0.6 em per char).
+pub(crate) fn fit(lines: &[String], base: i32, avail: i32) -> i32 {
+	let n = lines
+		.iter()
+		.map(|l| l.chars().count())
+		.max()
+		.unwrap_or(1)
+		.max(1) as f32;
+	base.min((avail as f32 / (0.6 * n)) as i32)
+}
+
+/// Home key for a session. The N3 draws keys at 64×64, so only big text survives: one or two
+/// short words from the title, the state as the whole key colour. `pending`: a permission or
+/// question waits on it ("answer" = question). `queued`: a follow-up waits for it.
+/// `dim`: the "breathing" low phase for sessions that need you.
 pub fn session_tile_with(
 	session: &Session,
 	pending: Option<&str>,
 	selected: bool,
 	dim: bool,
-	corner: Option<&str>,
 	queued: Option<&str>,
 ) -> String {
-	let colour = state_colour(session.state);
+	let (bg, ink) = fill(session.state);
+	let name = session.name();
+	let ask = match pending {
+		Some("answer") => Some("Answer?"),
+		Some(_) => Some("Allow?"),
+		None if queued.is_some() => Some("Queued"),
+		None => None,
+	};
+	let lines = match ask {
+		Some(ask) => {
+			let mut l = short_words(&name, 1, 7);
+			l.push(ask.to_owned());
+			l
+		}
+		None => short_words(&name, 2, 7),
+	};
+	let size = fit(&lines, 40, 124);
+	let gap = (size as f32 * 1.05) as i32;
+	let top = 72 - (lines.len() as i32 - 1) * gap / 2 + size * 36 / 100;
 	let opacity = if dim && session.state == State::Waiting {
-		0.4
+		0.45
 	} else {
 		1.0
 	};
-	let name = session.name();
-	let mut body = text(
-		14,
-		34,
-		22,
-		700,
-		"#cfd5df",
-		"start",
-		&monogram(&crate::sessions::project_name(&session.cwd)),
-	);
-	body.push_str(&state_glyph(session.state, 120, 26, colour, opacity));
-	let lines = wrap(&name);
-	let top = if lines.len() > 1 { 72 } else { 84 };
+	let mut body = format!(r#"<rect width="144" height="144" fill="{bg}" opacity="{opacity}"/>"#);
 	for (i, line) in lines.iter().enumerate() {
-		body.push_str(&text(72, top + i as i32 * 26, 24, 700, FG, "middle", line));
+		body.push_str(&text(
+			72,
+			top + i as i32 * gap,
+			size,
+			800,
+			ink,
+			"middle",
+			line,
+		));
 	}
-	if let Some(corner) = corner {
-		body.push_str(&text(76, 30, 17, 600, MUTED, "middle", &shorten(corner, 8)));
-	}
-	let sub = match (pending, &session.activity, session.state) {
-		(Some(tool), _, _) => format!("allow {tool}?"),
-		(None, _, _) if queued.is_some() => format!("⏵ {}", queued.unwrap_or("")),
-		(None, _, State::Done) => "done".to_owned(),
-		(None, _, State::Waiting) => "needs you".to_owned(),
-		(None, Some(a), State::Working) => a.clone(),
-		(None, _, State::Working) => "working".to_owned(),
-		(None, _, State::Idle) => "idle".to_owned(),
-	};
-	body.push_str(&text(72, 122, 17, 400, MUTED, "middle", &shorten(&sub, 13)));
-	face(&body, Some((colour, opacity)), selected)
+	face_with(&body, selected, 10)
 }
 
 /// Empty home tile.
@@ -270,15 +272,25 @@ pub fn action_key(act: &Act) -> String {
 }
 
 /// Takeover strip: one wide picture cut into `keys` key images.
+/// Strip body: per key, 3 lines of whole words (sans 28 px, mono 26 px on the 144 canvas, i.e.
+/// ~12 real px on a 64 px key). The label runs along the top line, one chunk per key.
+const STRIP_LINES: usize = 3;
+const STRIP_CHARS: usize = 7;
+const STRIP_MONO_CHARS: usize = 8;
+const LABEL_CHARS: usize = 12;
+
+/// A takeover spread over `keys` keys. Text is wrapped per key (no word crosses a key edge)
+/// and paged when it doesn't fit; `page` picks which (clamped; `usize::MAX` = last page).
+/// Returns the key images and the page count.
 pub fn strip(
 	takeover: &Takeover,
 	session_name: Option<&str>,
 	keys: usize,
 	dim: bool,
-) -> Vec<String> {
+	page: usize,
+) -> (Vec<String>, usize) {
 	let keys = keys.max(1);
 	let width = 144 * keys as i32;
-	let chars = (width as usize - 28) / 14;
 	let (label, colour, body, mono) = match takeover {
 		Takeover::Approval {
 			tool,
@@ -302,7 +314,7 @@ pub fn strip(
 			};
 			(label, risk_colour(*risk), what, true)
 		}
-		Takeover::Question { text, .. } => ("CLAUDE ASKS".to_owned(), WAIT, text.clone(), false),
+		Takeover::Question { text, .. } => ("QUESTION".to_owned(), WAIT, text.clone(), false),
 		Takeover::Choice {
 			header,
 			text,
@@ -310,7 +322,7 @@ pub fn strip(
 			steps,
 			..
 		} => {
-			let mut label = "CLAUDE ASKS".to_owned();
+			let mut label = "QUESTION".to_owned();
 			if !header.is_empty() {
 				label.push_str(&format!(" · {}", header.to_uppercase()));
 			}
@@ -353,7 +365,7 @@ pub fn strip(
 			session_name.unwrap_or("Claude").to_owned(),
 			false,
 		),
-		Takeover::Message(text) => ("FROM CLAUDE".to_owned(), VIOLET, text.clone(), false),
+		Takeover::Message(text) => ("CLAUDE".to_owned(), VIOLET, text.clone(), false),
 		Takeover::Talk {
 			phase,
 			text,
@@ -370,13 +382,12 @@ pub fn strip(
 				TalkView::Listening => (format!("● RECORDING · {to}"), ERR),
 				TalkView::Transcribing => (format!("TRANSCRIBING · {to}"), WORK),
 				TalkView::Sending(n) if *queues => (
-					format!("QUEUES IN {n} s · {to} busy · sent when it stops"),
+					format!("QUEUE IN {n} s · {to} busy · sent when it stops"),
 					WAIT,
 				),
-				TalkView::Sending(n) => (
-					format!("SENDING IN {n} s · {to} · ▶ now · knob cancels"),
-					WAIT,
-				),
+				TalkView::Sending(n) => {
+					(format!("SEND IN {n} s · {to} · ▶ now · knob cancels"), WAIT)
+				}
 				TalkView::Typed => ("TYPED · tap ▶ to send · hold ▶ to redo".to_owned(), DONE),
 			};
 			let body = if text.is_empty() {
@@ -389,26 +400,51 @@ pub fn strip(
 		Takeover::None => (String::new(), IDLE, String::new(), false),
 	};
 	let opacity = if dim { 0.45 } else { 1.0 };
-	let mut lines = text_lines(&body, if mono { chars } else { chars + 4 });
-	if lines.len() > 3 {
-		lines.truncate(3);
-		let last = lines.last_mut().unwrap();
-		*last = shorten(&format!("{last}…"), chars);
-	}
-	let mut content = format!(
-		r#"<text x="16" y="34" font-size="20" font-weight="700" fill="{colour}" font-family="{FONT}" opacity="{opacity}">{}</text>"#,
-		escape(&shorten(&label, chars + 6))
-	);
-	let (size, family, step, top) = if mono {
-		(24, MONO, 28, 70)
+	let (width_chars, size, family) = if mono {
+		(STRIP_MONO_CHARS, 26, MONO)
 	} else {
-		(25, FONT, 29, 70)
+		(STRIP_CHARS, 28, FONT)
 	};
-	for (i, line) in lines.iter().enumerate() {
+	let pages = key_pages(&body, width_chars, STRIP_LINES, keys);
+	let count = pages.len().max(1);
+	let page = page.min(count - 1);
+	// One label part per key (parts are " · "-separated), so none is cut at a key edge.
+	let label_slots = if count > 1 {
+		keys.saturating_sub(1).max(1)
+	} else {
+		keys
+	};
+	let label_chunks: Vec<String> = label
+		.split(" · ")
+		.filter(|p| !p.is_empty())
+		.take(label_slots)
+		.map(|p| shorten(p, LABEL_CHARS))
+		.collect();
+	let mut content = String::new();
+	for k in 0..keys {
+		let x = k as i32 * 144 + 10;
+		if let Some(chunk) = label_chunks.get(k) {
+			let label_size = fit(std::slice::from_ref(chunk), 20, 124).max(16);
+			content.push_str(&format!(
+				r#"<text x="{x}" y="28" font-size="{label_size}" font-weight="700" fill="{colour}" font-family="{FONT}" opacity="{opacity}">{}</text>"#,
+				escape(chunk)
+			));
+		}
+		let lines = pages.get(page).and_then(|p| p.get(k));
+		let key_size = lines.map_or(size, |l| fit(l, size, 124).max(22));
+		for (i, line) in lines.into_iter().flatten().enumerate() {
+			content.push_str(&format!(
+				r#"<text x="{x}" y="{}" font-size="{key_size}" font-weight="600" fill="{FG}" font-family="{family}">{}</text>"#,
+				62 + i as i32 * 31,
+				escape(line)
+			));
+		}
+	}
+	if count > 1 {
 		content.push_str(&format!(
-			r#"<text x="16" y="{}" font-size="{size}" fill="{FG}" font-family="{family}">{}</text>"#,
-			top + i as i32 * step,
-			escape(line)
+			r#"<text x="{}" y="28" font-size="20" font-weight="700" fill="{FG}" text-anchor="end" font-family="{FONT}">{}/{count}</text>"#,
+			width - 10,
+			page + 1
 		));
 	}
 	if let Takeover::Talk {
@@ -422,7 +458,7 @@ pub fn strip(
 	content.push_str(&format!(
 		r#"<rect x="0" y="132" width="{width}" height="12" fill="{colour}" opacity="{opacity}"/>"#
 	));
-	(0..keys)
+	let images = (0..keys)
 		.map(|k| {
 			let svg = format!(
 				r#"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="{} 0 144 144"><rect x="0" y="0" width="{width}" height="144" fill="{BG}"/>{content}</svg>"#,
@@ -430,23 +466,35 @@ pub fn strip(
 			);
 			data_url(&svg)
 		})
-		.collect()
+		.collect::<Vec<_>>();
+	(images, count)
 }
 
 /// Knob feedback across the action row: label, big value, optional level bar.
 pub fn hud(hud: &Hud, keys: usize) -> Vec<String> {
 	let keys = keys.max(1);
 	let width = 144 * keys as i32;
-	let chars = (width as usize - 28) / 14;
-	let mut content = format!(
-		r#"<text x="16" y="34" font-size="20" font-weight="700" fill="{MUTED}" font-family="{FONT}">{}</text>"#,
-		escape(&shorten(&hud.title.to_uppercase(), chars + 6))
-	);
-	let value_chars = (width as usize - 28) / 24;
-	content.push_str(&format!(
-		r#"<text x="16" y="92" font-size="44" font-weight="700" fill="{FG}" font-family="{FONT}">{}</text>"#,
-		escape(&shorten(&hud.value, value_chars))
-	));
+	// Like the strip: each title part and each value line stays inside one key.
+	let value_lines = if hud.level.is_some() { 1 } else { 2 };
+	let value = key_pages(&hud.value, 6, value_lines, keys);
+	let mut content = String::new();
+	for k in 0..keys {
+		let x = k as i32 * 144 + 10;
+		if let Some(part) = hud.title.split(" · ").nth(k) {
+			content.push_str(&format!(
+				r#"<text x="{x}" y="28" font-size="20" font-weight="700" fill="{MUTED}" font-family="{FONT}">{}</text>"#,
+				escape(&shorten(&part.to_uppercase(), LABEL_CHARS))
+			));
+		}
+		let lines = value.first().and_then(|p| p.get(k));
+		for (i, line) in lines.into_iter().flatten().enumerate() {
+			content.push_str(&format!(
+				r#"<text x="{x}" y="{}" font-size="32" font-weight="700" fill="{FG}" font-family="{FONT}">{}</text>"#,
+				if value_lines == 1 { 84 } else { 70 + i as i32 * 36 },
+				escape(line)
+			));
+		}
+	}
 	if let Some(level) = hud.level {
 		let full = width - 32;
 		let filled = (full as f32 * level.clamp(0.0, 1.0)).round() as i32;
@@ -569,19 +617,34 @@ mod tests {
 
 	#[test]
 	fn tiles_escape_and_show_state() {
-		let svg = decode(&session_tile(&session(State::Working), None, true, false));
-		assert!(svg.contains("&amp; bug") && !svg.contains("& bug"));
-		assert!(svg.contains("Bash npm test"));
+		let mut s = session(State::Working);
+		s.title = Some("Fix <html> & the tests".into());
+		let svg = decode(&session_tile(&s, None, true, false));
+		assert!(
+			svg.contains(">Fix<") && svg.contains(">&lt;html&gt;<"),
+			"{svg}"
+		);
+		assert!(!svg.contains("Bash npm test"), "no activity line");
 		assert!(svg.contains("stroke=\"#ffffff\""), "selected frame");
-		assert!(svg.contains(WORK));
+		assert!(svg.contains("#2f6fe4"), "working fill");
 		let wait = decode(&session_tile(
 			&session(State::Waiting),
 			Some("Bash"),
 			false,
 			true,
 		));
-		assert!(wait.contains("allow Bash?"));
-		assert!(wait.contains("opacity=\"0.4\""), "dim breathing phase");
+		assert!(
+			wait.contains(">Price<") && wait.contains(">Allow?<"),
+			"{wait}"
+		);
+		assert!(wait.contains("opacity=\"0.45\""), "dim breathing phase");
+		let ask = decode(&session_tile(
+			&session(State::Waiting),
+			Some("answer"),
+			false,
+			false,
+		));
+		assert!(ask.contains(">Answer?<"));
 		assert_ne!(
 			session_tile(&session(State::Waiting), None, false, true),
 			session_tile(&session(State::Waiting), None, false, false)
@@ -591,6 +654,30 @@ mod tests {
 			session_tile(&session(State::Done), None, false, false),
 			"only needs-you breathes"
 		);
+		let done = decode(&session_tile(&session(State::Done), None, false, false));
+		assert!(
+			done.contains("#22b96b") && !done.contains(">done<"),
+			"state is colour, not text"
+		);
+	}
+
+	#[test]
+	fn tile_text_is_big_enough_for_64px_keys() {
+		for title in [
+			"aideck",
+			"Review last test",
+			"Mission Control",
+			"Internationalisation work",
+		] {
+			let mut s = session(State::Idle);
+			s.title = Some(title.into());
+			let svg = decode(&session_tile(&s, None, false, false));
+			for size in svg.split("font-size=\"").skip(1) {
+				let px: i32 = size.split('"').next().unwrap().parse().unwrap();
+				// 144 px canvas -> 64 px key: 28 lands as ~12 real px.
+				assert!(px >= 28, "{title}: {px}px");
+			}
+		}
 	}
 
 	#[test]
@@ -636,14 +723,15 @@ mod tests {
 			risk: Risk::Destructive,
 			queued: 2,
 		};
-		let keys = strip(&t, Some("woke"), 3, false);
+		let (keys, pages) = strip(&t, Some("woke"), 3, false, 0);
+		assert_eq!(pages, 1);
 		assert_eq!(keys.len(), 3);
 		let a = decode(&keys[0]);
 		let c = decode(&keys[2]);
 		assert!(a.contains("viewBox=\"0 0 144 144\""));
 		assert!(c.contains("viewBox=\"288 0 144 144\""));
-		assert!(a.contains("DESTRUCTIVE · woke · 1 of 2"));
-		assert!(a.contains("rm -rf target"));
+		assert!(a.contains(">DESTRUCTIVE<") && a.contains(">woke<") && a.contains(">1 of 2<"));
+		assert!(a.contains(">Bash: rm<") && a.contains(">target<"));
 		let q = strip(
 			&Takeover::Question {
 				text: "A or B?".into(),
@@ -652,8 +740,10 @@ mod tests {
 			None,
 			3,
 			false,
-		);
-		assert!(decode(&q[1]).contains("CLAUDE ASKS"));
+			0,
+		)
+		.0;
+		assert!(decode(&q[1]).contains(">QUESTION<"));
 		let t = strip(
 			&Takeover::Talk {
 				phase: TalkView::Sending(2),
@@ -665,9 +755,49 @@ mod tests {
 			Some("woke"),
 			3,
 			false,
-		);
+			0,
+		)
+		.0;
 		let t = decode(&t[0]);
-		assert!(t.contains("SENDING IN 2 s · woke") && t.contains("run it"));
+		assert!(t.contains(">SEND IN 2 s<") && t.contains(">woke<") && t.contains(">“run<"));
+	}
+
+	#[test]
+	fn long_messages_page_with_whole_words_per_key() {
+		let text = "Poetools: Partly. Life and mana flasks do belong under Gear, because they are bases with their own mods and the trade site lists them there too.";
+		let m = Takeover::Message(text.into());
+		let (keys, pages) = strip(&m, None, 3, false, 0);
+		assert!(pages >= 2, "{pages}");
+		let first = decode(&keys[0]);
+		assert!(first.contains(&format!(">1/{pages}<")), "page counter");
+		assert!(first.contains(">CLAUDE<"));
+		// Each key's own lines are drawn inside that key's 144 px column.
+		let laid = key_pages(text, STRIP_CHARS, STRIP_LINES, 3);
+		for (k, lines) in laid[0].iter().enumerate() {
+			let line = &lines[0];
+			let at = first
+				.find(&format!(">{line}<"))
+				.unwrap_or_else(|| panic!("{line}: {first}"));
+			let x: i32 = first[..at]
+				.rsplit("x=\"")
+				.next()
+				.unwrap()
+				.split('"')
+				.next()
+				.unwrap()
+				.parse()
+				.unwrap();
+			assert_eq!(x, k as i32 * 144 + 10, "{line}");
+		}
+		let (last, _) = strip(&m, None, 3, false, usize::MAX);
+		assert!(
+			decode(&last[0]).contains(&format!(">{pages}/{pages}<")),
+			"clamped to last"
+		);
+		for size in first.split("font-size=\"").skip(1) {
+			let px: i32 = size.split('"').next().unwrap().parse().unwrap();
+			assert!(px >= 16, "{px}");
+		}
 	}
 
 	#[test]
@@ -677,14 +807,9 @@ mod tests {
 			None,
 			false,
 			false,
-			Some("4m"),
 			Some("then <push>"),
 		));
-		assert!(tile.contains(">4m<"));
-		assert!(
-			tile.contains("then &lt;push"),
-			"queued text replaces the activity"
-		);
+		assert!(tile.contains(">Queued<"), "queued follow-up marked");
 		let choice = decode(
 			&strip(
 				&Takeover::Choice {
@@ -698,10 +823,16 @@ mod tests {
 				Some("woke"),
 				3,
 				false,
-			)[0],
+				0,
+			)
+			.0[0],
 		);
-		assert!(choice.contains("CLAUDE ASKS · PORT · 2 of 3 · woke"));
-		assert!(choice.contains("Which port?"));
+		assert!(
+			choice.contains(">QUESTION<")
+				&& choice.contains(">PORT<")
+				&& choice.contains(">2 of 3<")
+		);
+		assert!(choice.contains(">Which<") && choice.contains(">port?<"));
 		let welcome = decode(
 			&strip(
 				&Takeover::Welcome(crate::away::View::Summary {
@@ -712,10 +843,12 @@ mod tests {
 				None,
 				3,
 				false,
-			)[0],
+				0,
+			)
+			.0[0],
 		);
-		assert!(welcome.contains("WELCOME BACK · away 42m"));
-		assert!(welcome.contains("2 done · 1 needs you"));
+		assert!(welcome.contains(">WELCOME BACK<") && welcome.contains(">away 42m<"));
+		assert!(welcome.contains(">2 done<") && welcome.contains(">needs<"));
 		let queues = decode(
 			&strip(
 				&Takeover::Talk {
@@ -728,9 +861,11 @@ mod tests {
 				Some("woke"),
 				3,
 				false,
-			)[0],
+				0,
+			)
+			.0[0],
 		);
-		assert!(queues.contains("QUEUES IN 1 s · woke busy"));
+		assert!(queues.contains(">QUEUE IN 1 s<") && queues.contains(">woke busy<"));
 	}
 
 	#[test]
@@ -749,7 +884,11 @@ mod tests {
 		assert!(first.contains(r#"width="200""#), "half of a 400px bar");
 		assert!(decode(&images[2]).contains(r#"viewBox="288 0 144 144""#));
 		let plain = decode(&hud(&Hud::new("Session 2/4", "Fix <bug>"), 3)[0]);
-		assert!(plain.contains("SESSION 2/4") && plain.contains("Fix &lt;bug&gt;"));
+		assert!(
+			plain.contains(">SESSION 2/4<")
+				&& plain.contains(">Fix<")
+				&& plain.contains(">&lt;bug&gt;<")
+		);
 		assert!(!plain.contains("rx=\"5\""));
 	}
 
@@ -768,7 +907,9 @@ mod tests {
 					None,
 					3,
 					false,
-				)[0],
+					0,
+				)
+				.0[0],
 			)
 		};
 		let lit = |svg: &str| svg.matches(r#"opacity="1""#).count();
