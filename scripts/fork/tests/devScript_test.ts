@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 
 const dev = Deno.readTextFileSync(new URL("../dev.ps1", import.meta.url));
 
+// AIDECK-79: under -WhenIdle, dev.ps1 runs with *> redirected and EAP 'Stop'; a bare native call that writes
+// stderr (cargo always does) throws, and the error never reaches the log. The pre-swap build must go via cmd 2>&1.
+Deno.test("restart build can't die on cargo's stderr", () => {
+	const restart = dev.slice(dev.indexOf("if ($Restart) {"));
+	assert.match(restart, /cmd \/c "cargo build --no-default-features 2>&1"/);
+	assert.ok(!/^\s*cargo build/m.test(restart), "bare cargo build in the -Restart path");
+});
+
 // AIDECK-71: worktrees share one cargo target dir, and cargo gives a workspace member the same unit hash in
 // every worktree, so a plain `@td` on the app or Claude plugin crates makes each worktree's -Test rebuild
 // them (and rerun the app's build script). Those steps must carry the per-worktree profile override.
