@@ -33,6 +33,9 @@ history:
     date: '2026-12-01T05:31:44.805Z'
 implementationLink: 'https://github.com/guybnd/OpenDeck/pull/39'
 needsAction: null
+subtasks:
+  - AIDECK-66
+  - AIDECK-67
 ---
 > **TL;DR:** App-wide look: Obsidian + Instrument design system (theme.css, Inter/JetBrains Mono, Mission Control, tray, popup, deck editor, settings, plugins). Merged in PR #39.
 
