@@ -122,12 +122,17 @@ export function clangArgs(dirs: string[]): string {
 
 /// Cargo target dir for the nested build. On Windows, whisper.cpp's CMake try-compile paths
 /// under `<checkout>\.worktrees\<task>\plugins\…\target\<triple>\…` pass MAX_PATH (MSBuild's
-/// FileTracker ignores LongPathsEnabled), so build in a short per-checkout folder instead.
-export async function targetDir(cwd: string, windows: boolean, localAppData?: string): Promise<string> {
+/// FileTracker ignores LongPathsEnabled), so build in a short folder instead. One folder shared
+/// by every checkout and worktree: whisper.cpp (CUDA) compiles once, not once per worktree.
+/// Cargo locks it, so parallel builds take turns. dev.ps1 points the plugin's own checks here too.
+export function targetDir(windows: boolean, localAppData?: string): string {
 	if (!windows || !localAppData) return "target";
-	const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(cwd.toLowerCase()));
-	const hash = Array.from(new Uint8Array(digest).slice(0, 4), (b) => b.toString(16).padStart(2, "0")).join("");
-	return `${localAppData}\\aideck\\t\\${hash}`;
+	return `${localAppData}\\aideck\\t\\w`;
+}
+
+/// Old per-checkout target dirs (`aideck\t\<8 hex>`, before the shared one): safe to delete.
+export function staleTargetDirs(names: string[]): string[] {
+	return names.filter((n) => /^[0-9a-f]{8}$/.test(n));
 }
 
 /// CUDA runtime DLLs the GPU build loads at run time (copied next to the exe so the plugin runs
@@ -220,7 +225,7 @@ if (import.meta.main) {
 	}
 	if (cmake !== "cmake") env["PATH"] = `${cmake};${env["PATH"] ?? env["Path"] ?? ""}`;
 
-	const targetPath = await targetDir(Deno.cwd(), target.includes("windows"), env["LOCALAPPDATA"]);
+	const targetPath = targetDir(target.includes("windows"), env["LOCALAPPDATA"]);
 	const args = ["build", "--release", "--locked", "--target", target, "--target-dir", targetPath];
 	// GPU build when the CUDA toolkit is installed (Windows). OPENDECK_WHISPER_CPU=1 forces CPU.
 	const windows = target.includes("windows");
@@ -243,6 +248,13 @@ if (import.meta.main) {
 	const exe = target.includes("windows") ? "aideck-whisper.exe" : "aideck-whisper";
 	await Deno.mkdir(`${outDir}/${target}/bin`, { recursive: true });
 	await Deno.copyFile(`${targetPath}/${target}/release/${exe}`, `${outDir}/${target}/bin/${exe}`);
+	if (targetPath !== "target") {
+		// Each old per-checkout folder held a full CUDA build (GBs). Best effort: one still in use fails and stays.
+		const root = targetPath.replace(/\\[^\\]+$/, "");
+		for (const name of staleTargetDirs(await subdirs(root))) {
+			await Deno.remove(`${root}\\${name}`, { recursive: true }).catch(() => {});
+		}
+	}
 	if (cudaPath) {
 		const bin = await cudaBin(cudaPath);
 		if (!bin) throw new Error(`no CUDA runtime DLLs under ${cudaPath}\\bin`);
