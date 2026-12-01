@@ -316,6 +316,37 @@
 			"UUID": "com.guybnd.aideck.claude.usage"
 		},
 		{
+			"Icon": "icons/thread",
+			"Name": "Claude Project",
+			"States": [
+				{
+					"Image": "icons/thread"
+				}
+			],
+			"Controllers": [
+				"Keypad"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "One Claude project per key with its latest reply (read from the Claude app's Windows notifications): amber = an unread reply needs you, blue = new replies, green = done, grey = read. Press to open the project in the Claude app and mark it read.",
+			"UUID": "com.guybnd.aideck.claude.thread"
+		},
+		{
+			"Icon": "icons/threads",
+			"Name": "Project Replies",
+			"States": [
+				{
+					"Image": "icons/threads"
+				}
+			],
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"SupportedInMultiActions": false,
+			"Tooltip": "How many Claude projects have unread replies, and how many need you. Press to open the most urgent project.",
+			"UUID": "com.guybnd.aideck.claude.threads"
+		},
+		{
 			"Icon": "icons/answer",
 			"Name": "Answer 1",
 			"States": [
