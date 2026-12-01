@@ -11,6 +11,8 @@ export interface FeedSession {
 	state: SessionState;
 	activity: string | null;
 	prompt: string | null;
+	/** Start of Claude's last reply (plugin 0.15.1+). */
+	reply?: string | null;
 	turn_tools: number;
 	last_turn_tokens?: number | null;
 	state_ms: number;
@@ -64,6 +66,51 @@ export const AWAY_MS = 10 * 60 * 1000;
 export const EVENTS_KEPT = 300;
 
 const RANK: Record<SessionState, number> = { waiting: 0, done: 1, working: 2, idle: 3 };
+
+/** Done this long ago or more folds into "Earlier". */
+export const OLD_DONE_MS = 30 * 60 * 1000;
+
+export interface BoardGroups {
+	needsYou: FeedSession[];
+	working: FeedSession[];
+	done: FeedSession[];
+	/** Done a while ago, plus idle: folded by default. */
+	earlier: FeedSession[];
+}
+
+/** Sessions by what they need from you; each group longest-in-state first (done: most recent first). */
+export function groups(sessions: FeedSession[]): BoardGroups {
+	const by = (st: SessionState) => sessions.filter((s) => s.state == st);
+	const done = by("done").sort((a, b) => a.state_ms - b.state_ms);
+	return {
+		needsYou: by("waiting").sort((a, b) => b.state_ms - a.state_ms),
+		working: by("working").sort((a, b) => b.state_ms - a.state_ms),
+		done: done.filter((s) => s.state_ms < OLD_DONE_MS),
+		earlier: [...done.filter((s) => s.state_ms >= OLD_DONE_MS), ...by("idle").sort((a, b) => a.state_ms - b.state_ms)],
+	};
+}
+
+/** "Bash npm test" -> "Running npm test", "Edit audio.rs" -> "Editing audio.rs". */
+export function doing(activity: string | null | undefined): string {
+	if (!activity) return "Working";
+	const [tool, ...rest] = activity.split(" ");
+	const arg = rest.join(" ");
+	const verb: Record<string, string> = {
+		Bash: "Running",
+		Edit: "Editing",
+		MultiEdit: "Editing",
+		Write: "Writing",
+		Read: "Reading",
+		Grep: "Searching",
+		Glob: "Finding files",
+		WebFetch: "Reading",
+		WebSearch: "Searching the web for",
+		Task: "Running an agent:",
+		Agent: "Running an agent:",
+		TodoWrite: "Updating its to-do list",
+	};
+	return verb[tool] ? `${verb[tool]}${arg ? " " + arg : ""}` : activity;
+}
 
 /** Board order: needs you, done, working, idle; longest in that state first. */
 export function boardOrder(sessions: FeedSession[]): FeedSession[] {
@@ -225,6 +272,7 @@ export function humanText(raw: string | null | undefined): string {
 	else if (/^\s*<(wake|coordinator-relay|relay)\b/.test(t)) return "";
 	t = t
 		.replace(/<\/?[a-zA-Z!][^>]*>/g, " ")
+		.replace(/<[a-zA-Z_][^>]*$/, " ")
 		.replace(/&quot;|&#34;/g, '"')
 		.replace(/&#39;|&apos;/g, "'")
 		.replace(/&lt;/g, "<")

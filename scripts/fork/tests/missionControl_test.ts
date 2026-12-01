@@ -6,8 +6,11 @@ import {
 	counts,
 	describeEvent,
 	digest,
+	doing,
 	duration,
 	EVENTS_KEPT,
+	groups,
+	OLD_DONE_MS,
 	humanText,
 	type FeedEvent,
 	type FeedSession,
@@ -127,4 +130,24 @@ Deno.test("humanText strips tool envelopes down to what a person typed", () => {
 
 Deno.test("tokens stay short at any size", () => {
 	assert.deepEqual([850, 12_400, 1_234_000, 497_700_000, 3_650_800_000].map(tokens), ["850 tok", "12k tok", "1.2M tok", "498M tok", "3.7B tok"]);
+});
+
+Deno.test("board groups: needs you, working, recent done; old done and idle fold", () => {
+	const g = groups([
+		s("w", "working", 5),
+		s("old", "done", OLD_DONE_MS + 1),
+		s("new", "done", 60_000),
+		s("newer", "done", 1_000),
+		s("ask", "waiting", 3),
+		s("idle", "idle", 10),
+	]);
+	assert.deepEqual(g.needsYou.map((x) => x.id), ["ask"]);
+	assert.deepEqual(g.working.map((x) => x.id), ["w"]);
+	assert.deepEqual(g.done.map((x) => x.id), ["newer", "new"]);
+	assert.deepEqual(g.earlier.map((x) => x.id), ["old", "idle"]);
+	assert.equal(doing("Bash npm test"), "Running npm test");
+	assert.equal(doing("Edit audio.rs"), "Editing audio.rs");
+	assert.equal(doing("Thinking"), "Thinking");
+	assert.equal(doing(null), "Working");
+	assert.equal(humanText('<project_claude_message session="session_01HX6DZRcgKMYqcPpbxZQ6x'), "", "cut-off tag");
 });

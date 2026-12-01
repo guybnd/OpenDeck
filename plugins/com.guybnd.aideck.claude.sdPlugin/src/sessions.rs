@@ -73,6 +73,8 @@ pub struct Session {
 	pub turn_ended: Option<Instant>,
 	/// Tokens the last finished turn used (from the transcript; see turns.rs).
 	pub last_turn_tokens: Option<u64>,
+	/// Start of Claude's last reply (from the transcript), for Mission Control.
+	pub reply: Option<String>,
 	/// Seconds the current turn has run (working) or the last one took (done), for /claude/status.
 	pub turn_secs: Option<u64>,
 }
@@ -152,6 +154,7 @@ impl Store {
 					turn_started: None,
 					turn_ended: None,
 					last_turn_tokens: None,
+					reply: None,
 					turn_secs: None,
 				});
 				self.sessions.len() - 1
@@ -200,6 +203,17 @@ impl Store {
 		}
 		session.turn_secs = turn_secs(session, now);
 		is_new || before != (session.state, session.cwd.clone(), session.activity.clone())
+	}
+
+	/// Claude's last reply, once read from the transcript. True if it changed.
+	pub fn set_reply(&mut self, id: &str, reply: Option<String>) -> bool {
+		match self.sessions.iter_mut().find(|s| s.id == id) {
+			Some(s) if reply.is_some() && s.reply != reply => {
+				s.reply = reply;
+				true
+			}
+			_ => false,
+		}
 	}
 
 	/// Tokens of a finished turn, once read from the transcript. True if it changed.

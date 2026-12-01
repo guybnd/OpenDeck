@@ -12,7 +12,7 @@
 	import SessionCard from "./SessionCard.svelte";
 
 	import { act, feedState, liveUsage, newSession, setBoardShown, startFeed, watching } from "$lib/fork/feedStore";
-	import { AWAY_MS, boardOrder, counts, describeEvent, digest, duration, shownEvents, tokens, usageTone } from "$lib/fork/missionControl";
+	import { AWAY_MS, boardOrder, counts, groups, describeEvent, digest, duration, shownEvents, tokens, usageTone } from "$lib/fork/missionControl";
 
 	import { onDestroy, onMount } from "svelte";
 
@@ -45,6 +45,13 @@
 
 	$: feed = $feedState.feed;
 	$: sessions = feed ? boardOrder(feed.sessions) : [];
+	$: board = groups(sessions);
+	$: sections = [
+		{ title: "Needs you", list: board.needsYou, tone: "text-amber-300" },
+		{ title: "Working", list: board.working, tone: "text-sky-300" },
+		{ title: "Done", list: board.done, tone: "text-emerald-300" },
+	];
+	let earlierOpen = false;
 	$: tally = counts(sessions);
 	$: pendingFor = (id: string) => feed?.pending.find((p) => p.session_id == id);
 	$: recent = shownEvents($feedState.events).reverse().slice(0, 40);
@@ -224,14 +231,32 @@
 			</div>
 		{/if}
 
-		<!-- Masonry columns: cards of different heights pack without holes. -->
-		<div class="gap-3" style="columns: 20rem;">
-			{#each sessions as session (session.id)}
-				<div class="mb-3 break-inside-avoid">
-					<SessionCard {session} pending={pendingFor(session.id)} deckAnswers={feed?.deck_answers ?? false} />
+		{#each sections as { title, list, tone } (title)}
+			{#if list.length}
+				<h3 class="mt-1 text-xs font-semibold uppercase tracking-wide {tone}">{title} · {list.length}</h3>
+				<!-- Masonry columns: cards of different heights pack without holes. -->
+				<div style="columns: 20rem; column-gap: 0.75rem;">
+					{#each list as session (session.id)}
+						<div class="mb-3 break-inside-avoid">
+							<SessionCard {session} pending={pendingFor(session.id)} deckAnswers={feed?.deck_answers ?? false} />
+						</div>
+					{/each}
 				</div>
-			{/each}
-		</div>
+			{/if}
+		{/each}
+
+		{#if board.earlier.length}
+			<details class="rounded-xl border border-neutral-700/70 bg-neutral-800/40 px-4 py-2" bind:open={earlierOpen}>
+				<summary class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wide text-neutral-400">
+					Earlier · {board.earlier.length} finished or idle
+				</summary>
+				<ul class="mt-1 divide-y divide-neutral-700/60">
+					{#each board.earlier as session (session.id)}
+						<SessionCard {session} pending={undefined} compact />
+					{/each}
+				</ul>
+			</details>
+		{/if}
 	</section>
 
 	<!-- Side panel -->
@@ -277,12 +302,8 @@
 				<p class="text-sm text-neutral-500">No usage yet.</p>
 			{/if}
 			<p class="mt-2 text-xs text-neutral-500">
-				{#if $liveUsage}From local Claude Code logs, at API list price.{/if}
-				{#if feed?.usage && !planFresh}
-					Plan % from the Claude app is {duration(feed.now_ms - feed.usage.at_ms)} old; open its usage panel to refresh.
-				{:else if feed?.usage}
-					Plan % from the Claude app, {duration(feed.now_ms - feed.usage.at_ms)} ago.
-				{/if}
+				{#if $liveUsage}Live from local Claude Code logs (cost at API list price).{/if}
+				{#if planFresh && feed?.usage}Plan % from the Claude app, {duration(feed.now_ms - feed.usage.at_ms)} ago.{/if}
 			</p>
 		</div>
 

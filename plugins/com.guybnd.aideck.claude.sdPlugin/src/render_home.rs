@@ -564,6 +564,7 @@ mod tests {
 			turn_started: None,
 			turn_ended: None,
 			last_turn_tokens: None,
+			reply: None,
 			turn_secs: None,
 		}
 	}

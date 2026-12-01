@@ -2314,8 +2314,15 @@ fn on_turn_end(event: &sessions::HookEvent, after: Option<sessions::State>) {
 		std::thread::spawn(move || {
 			// Let Claude finish writing the transcript.
 			std::thread::sleep(Duration::from_millis(1500));
-			let tokens = turns::read_last_turn_tokens(&path);
-			if tokens.is_some() && STORE.lock().unwrap().set_turn_tokens(&id, tokens) {
+			let Some(tail) = turns::read_tail(&path) else {
+				return;
+			};
+			let tokens = turns::last_turn_tokens(&tail);
+			let reply = turns::last_reply(&tail);
+			let mut store = STORE.lock().unwrap();
+			store.set_reply(&id, reply);
+			if tokens.is_some() && store.set_turn_tokens(&id, tokens) {
+				drop(store);
 				spawn_redraw();
 			}
 		});
