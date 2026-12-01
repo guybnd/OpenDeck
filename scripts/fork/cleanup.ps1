@@ -1,4 +1,4 @@
-# fork: the one cleanup command for agents and Guy (pre-approved in .claude\settings.local.json, so no prompts).
+# fork: the one cleanup command for agents and Guy (pre-approved in .claude\settings.json, so no prompts).
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\cleanup.ps1          # remove merged worktrees + branches
 #   powershell -ExecutionPolicy Bypass -File scripts\fork\cleanup.ps1 -DryRun  # only print what it would remove
 # Removes: task worktrees whose branch is merged, empty leftover folders in .worktrees, merged local branches,

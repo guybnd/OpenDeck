@@ -1,6 +1,6 @@
 // fork: tests for the push-to-talk plugin's build helpers. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { clangArgs, cudaRuntimeDlls, cudaVars, newest, staleTargetDirs, targetDir, withProgramFilesX86 } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
+import { checkoutCodegenUnits, clangArgs, cudaRuntimeDlls, cudaVars, newest, staleTargetDirs, targetDir, withProgramFilesX86 } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
 
 Deno.test("newest picks the highest dotted version", () => {
 	assert.equal(newest(["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"]), "10.0.26100.0");
@@ -51,4 +51,12 @@ Deno.test("ProgramFiles(x86) is restored when deno task dropped it", () => {
 	assert.equal(withProgramFilesX86({ ProgramFiles: "C:\\Program Files" })["ProgramFiles(x86)"], "C:\\Program Files (x86)");
 	assert.equal(withProgramFilesX86({ "ProgramFiles(x86)": "D:\\X", ProgramFiles: "C:\\P" })["ProgramFiles(x86)"], "D:\\X");
 	assert.equal(withProgramFilesX86({ HOME: "/home/guy" })["ProgramFiles(x86)"], undefined);
+});
+
+Deno.test("each checkout gets its own stable codegen-units for the shared whisper folder", () => {
+	const main = checkoutCodegenUnits("E:\\Git\\aideck\\plugins\\com.guybnd.aideck.whisper.sdPlugin");
+	const wt = checkoutCodegenUnits("E:\\Git\\aideck\\.worktrees\\doctor\\plugins\\com.guybnd.aideck.whisper.sdPlugin");
+	assert.notEqual(main, wt);
+	assert.equal(main, checkoutCodegenUnits("e:\\git\\AIDECK\\plugins\\com.guybnd.aideck.whisper.sdPlugin"));
+	for (const n of [main, wt]) assert.ok(n >= 16 && n < 272);
 });
