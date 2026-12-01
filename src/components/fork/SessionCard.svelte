@@ -6,7 +6,7 @@
 	import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOut";
 
 	import { act } from "$lib/fork/feedStore";
-	import { doing, duration, humanText, timerLabel } from "$lib/fork/missionControl";
+	import { doing, duration, humanText, repeatsTitle, timerLabel } from "$lib/fork/missionControl";
 
 	export let session: FeedSession;
 	export let pending: FeedPending | undefined;
@@ -104,7 +104,7 @@
 			{/if}
 		{/if}
 
-		{#if prompt && prompt != session.name}
+		{#if prompt && !repeatsTitle(prompt, session.name)}
 			<p class="truncate text-xs text-neutral-500" title={prompt}><span class="text-neutral-400">You asked:</span> {prompt}</p>
 		{/if}
 

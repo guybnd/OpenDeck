@@ -19,6 +19,7 @@ mod questions;
 mod relay; // fork: real thread states from the deck relay file
 mod render;
 mod render_home;
+mod restore;
 mod server;
 mod sessions;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -2641,6 +2642,20 @@ async fn main() -> OpenActionResult<()> {
 		log::warn!("updating hooks failed: {error:#}");
 	}
 	refresh_hooks_installed();
+	// Sessions that were live before this start: back on the board from their transcripts.
+	std::thread::spawn(|| {
+		let restored = restore::scan();
+		let now = Instant::now();
+		let changed = {
+			let mut store = STORE.lock().unwrap();
+			restored
+				.into_iter()
+				.fold(false, |any, r| store.restore(r, now) | any)
+		};
+		if changed {
+			spawn_redraw();
+		}
+	});
 
 	server::spawn(server::Handlers {
 		on_event: Box::new(|event| {
