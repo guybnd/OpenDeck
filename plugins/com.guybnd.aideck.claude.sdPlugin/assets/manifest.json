@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Claude Code",
 	"Description": "Claude Code session status on keys, jump to the Claude app, session/volume/mic knobs",
 	"Author": "guybnd",
-	"Version": "0.17.0",
+	"Version": "0.18.0",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-claude.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-claude",
@@ -591,7 +591,7 @@
 		},
 		{
 			"Icon": "icons/steer",
-			"Name": "Steer",
+			"Name": "Projects / Back",
 			"States": [
 				{
 					"Image": "icons/steer"
@@ -601,7 +601,7 @@
 				"Encoder"
 			],
 			"SupportedInMultiActions": false,
-			"Tooltip": "Turn: open the selected session's permission-mode menu, keep turning to move through it. Press: pick (menu open) or stop Claude.",
+			"Tooltip": "AI Dock home page: turn to move between projects, press to go back up a level.",
 			"UUID": "com.guybnd.aideck.claude.steer"
 		},
 		{

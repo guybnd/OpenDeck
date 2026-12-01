@@ -64,7 +64,7 @@ async function api($: $, method: 'GET' | 'POST', url: string, body?: unknown): P
     if (res.ok) return res.text ? JSON.parse(res.text) : {}
     if (res.status === 401 && attempt === 0) { await $.clock.sleep(2_000); continue }
     let reason = ''
-    try { reason = String(JSON.parse(res.text)?.error?.message ?? '').slice(0, 160) } catch {}
+    try { reason = String(JSON.parse(res.text)?.error?.message ?? '').slice(0, 160) } catch { /* ignore */ }
     throw { status: res.status, reason }
   }
 }
@@ -92,14 +92,14 @@ async function readJson(file: string, $: $): Promise<any> {
 async function electOrRefresh($: $, now: number) {
   const lockFile = path('lock.json')
   let lock: Lock | null = null
-  try { lock = parseLock(await $.fs.read(lockFile)) } catch {}
+  try { lock = parseLock(await $.fs.read(lockFile)) } catch { /* ignore */ }
   if (leader && lock && lock.nonce !== nonce && now - lock.at <= 30_000) { leader = false; return }
   if (leader && now - lockAt < LOCK_REFRESH_MS) return
   if (!mayTakeLock(lock, me, now) && !leader) return
   await $.fs.write(lockFile, JSON.stringify({ session: me, at: now, nonce } satisfies Lock))
   await $.clock.sleep(300)
   let back: Lock | null = null
-  try { back = parseLock(await $.fs.read(lockFile)) } catch {}
+  try { back = parseLock(await $.fs.read(lockFile)) } catch { /* ignore */ }
   const was = leader
   leader = back?.nonce === nonce
   if (leader) lockAt = now
@@ -112,7 +112,7 @@ async function release($: $) {
   try {
     const lock = parseLock(await $.fs.read(path('lock.json')))
     if (lock?.nonce === nonce) await $.fs.write(path('lock.json'), JSON.stringify({ session: '', at: 0, nonce: '' } satisfies Lock))
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 // ---- polling ---------------------------------------------------------------
@@ -149,7 +149,7 @@ async function pollProject($: $, project: string, now: number) {
     const decisions = new Map<string, Decision | null>()
     for (const t of first) {
       if (t.status !== 'needs_input') continue
-      try { decisions.set(t.id, await decisionFor($, project, t, t.lastActivity ?? '')) } catch {}
+      try { decisions.set(t.id, await decisionFor($, project, t, t.lastActivity ?? '')) } catch { /* ignore */ }
     }
     threadsBy.set(project, toThreads(project, list, decisions))
     projectFails.set(project, 0)

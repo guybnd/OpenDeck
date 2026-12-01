@@ -188,16 +188,20 @@ pub fn oldest() -> Option<(u64, String, String, String, bool)> {
 }
 
 /// The oldest prompt for the approval strip: (session id, tool, detail), and how many wait.
-pub fn oldest_detail() -> Option<(String, String, String, usize)> {
+/// fork: `session` = only that session's prompts (drill-down: the session you're inside).
+pub fn oldest_detail_for(session: Option<&str>) -> Option<(String, String, String, usize)> {
 	let queue = QUEUE.lock().unwrap();
-	queue.first().map(|p| {
-		(
-			p.session_id.clone(),
-			p.tool.clone(),
-			p.detail.clone(),
-			queue.len(),
-		)
-	})
+	queue
+		.iter()
+		.find(|p| session.is_none_or(|s| p.session_id == s))
+		.map(|p| {
+			(
+				p.session_id.clone(),
+				p.tool.clone(),
+				p.detail.clone(),
+				queue.len(),
+			)
+		})
 }
 
 pub fn pending_for(session_id: &str) -> Option<String> {
@@ -242,8 +246,16 @@ pub fn decide(id: u64, decision: Decision) -> bool {
 
 /// Answer the oldest prompt. Returns false if there was none.
 pub fn decide_oldest(decision: Decision) -> bool {
+	decide_oldest_for(None, decision)
+}
+
+/// fork: answer the oldest prompt of `session` (None = of any session).
+pub fn decide_oldest_for(session: Option<&str>, decision: Decision) -> bool {
 	let queue = QUEUE.lock().unwrap();
-	match queue.first() {
+	match queue
+		.iter()
+		.find(|p| session.is_none_or(|s| p.session_id == s))
+	{
 		Some(p) => p.tx.send(decision).is_ok(),
 		None => false,
 	}

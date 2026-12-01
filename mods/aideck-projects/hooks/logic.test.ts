@@ -14,20 +14,20 @@ const decide = (decision: string, at: string) => ({
   body: JSON.stringify({ kind: 'activity', tool: 'decide', decision_id: decision, option_index: 1 }),
 })
 
-test('project rows map and archived ones drop', async () => {
+test('project rows map and archived ones drop', () => {
   expect(toProject({ id: CHAN, name: 'AI Dock', has_unread: true, device_protected: false })).toEqual({ id: CHAN, name: 'AI Dock', unread: true, deviceProtected: false })
   expect(toProject({ id: CHAN, archived_at: '2026-01-01' })).toBe(null)
   expect(toProject({ id: 'nope' })).toBe(null)
 })
 
-test('title prefers a rename, then the bound session, then the preview', async () => {
+test('title prefers a rename, then the bound session, then the preview', () => {
   expect(threadTitle({ display_name: 'Renamed', bound_sessions: [{ title: 'S' }] })).toBe('Renamed')
   expect(threadTitle({ bound_sessions: [{ title: 'Make keys readable' }], thread_preview: 'p' })).toBe('Make keys readable')
   expect(threadTitle({ thread_preview: 'run tests' })).toBe('run tests')
   expect(threadTitle({})).toBe('Untitled thread')
 })
 
-test('thread list skips resolved and archived, attaches decisions to needs_input only', async () => {
+test('thread list skips resolved and archived, attaches decisions to needs_input only', () => {
   const list = {
     sections: [
       { status: 'needs_input', data: [{ id: ROOT, thread_root_id: ROOT, thread_status: 'needs_input', has_unread: true, last_reply_at: '2026-12-01T10:00:00Z', thread_preview: 'waiting', bound_sessions: [{ title: 'Deck keys' }] }] },
@@ -45,7 +45,7 @@ test('thread list skips resolved and archived, attaches decisions to needs_input
   expect(out[1].working).toBe(true)
 })
 
-test('open decision is the newest card no decide notice closed', async () => {
+test('open decision is the newest card no decide notice closed', () => {
   expect(openDecision([ask(CARD, '2026-12-01T10:00:00Z')])).toEqual({ id: CARD, question: 'Ship it?', options: ['No', 'Yes'], recommended: 1 })
   expect(openDecision([ask(CARD, '2026-12-01T10:00:00Z'), decide(CARD, '2026-12-01T10:01:00Z')])).toBe(null)
   const newer = ask('cmsg_01Newer', '2026-12-01T11:00:00Z', 9)
@@ -54,7 +54,7 @@ test('open decision is the newest card no decide notice closed', async () => {
   expect(openDecision([{ id: 'x', body: 'plain text' }])).toBe(null)
 })
 
-test('actions are checked against the feed', async () => {
+test('actions are checked against the feed', () => {
   const feed = buildFeed(0, [], toThreads(CHAN, { sections: [{ status: 'needs_input', data: [{ id: ROOT }] }] }, new Map([[ROOT, { id: CARD, question: 'q', options: ['a', 'b'], recommended: null }]])))
   const good = { v: 1, id: 'a1', kind: 'choose', project: CHAN, decision: CARD, option: 1 }
   expect(checkAction(good, feed)).toEqual({ ok: true, action: good })
@@ -65,7 +65,7 @@ test('actions are checked against the feed', async () => {
   expect(checkAction(good, null)).toEqual({ ok: false, id: 'a1', error: 'no feed yet' })
 })
 
-test('feed sorts by urgency and the status line counts', async () => {
+test('feed sorts by urgency and the status line counts', () => {
   const feed = buildFeed(Date.parse('2026-12-01T00:00:00Z'), [{ id: CHAN, name: 'A', unread: false, deviceProtected: false }], toThreads(CHAN, {
     sections: [
       { status: 'idle', data: [{ id: 'cmsg_i' }] },
@@ -79,7 +79,7 @@ test('feed sorts by urgency and the status line counts', async () => {
   expect(statusLine(feed)).toBe('aideck: 1 project, 2 need you')
 })
 
-test('lock: free, stale, own or released may be taken', async () => {
+test('lock: free, stale, own or released may be taken', () => {
   expect(mayTakeLock(null, 'me', 100)).toBe(true)
   expect(mayTakeLock({ session: 'other', at: 100, nonce: 'n' }, 'me', 20_000)).toBe(false)
   expect(mayTakeLock({ session: 'other', at: 100, nonce: 'n' }, 'me', 40_000)).toBe(true)

@@ -167,6 +167,75 @@ pub fn session_tile_with(
 	face_with(&body, selected, 8)
 }
 
+/// fork: drill-down project key. Name on top, a folder (or cloud for a Claude project) under it,
+/// amber with a count badge when something inside needs you, blue when something is working.
+pub fn group_tile(name: &str, needs: usize, working: bool, cloud: bool, framed: bool) -> String {
+	// A short name reads best whole ("AI Dock", "aideck"); else its first real word.
+	let word = if name.chars().count() <= 8 {
+		name.to_owned()
+	} else {
+		meaningful_words(name, 1, 8)
+			.pop()
+			.unwrap_or_else(|| short_words(name, 1, 8).remove(0))
+	};
+	let size = fit(
+		std::slice::from_ref(&word),
+		40,
+		if framed { 112 } else { 128 },
+	);
+	let colour = if needs > 0 {
+		WAIT
+	} else if working {
+		WORK
+	} else {
+		MUTED
+	};
+	let mut body = text(72, 56, size, 800, FG, "middle", &word);
+	body.push_str(&if cloud {
+		format!(
+			r#"<path d="M 50 122 a 13 13 0 0 1 0 -26 a 19 19 0 0 1 36 -5 a 14 14 0 0 1 6 31 z" fill="none" stroke="{colour}" stroke-width="7" stroke-linejoin="round"/>"#
+		)
+	} else {
+		format!(
+			r#"<path d="M 44 84 h 20 l 7 8 h 29 v 32 h -56 z" fill="none" stroke="{colour}" stroke-width="7" stroke-linejoin="round"/>"#
+		)
+	});
+	if needs > 0 {
+		let n = if needs > 9 {
+			"9+".to_owned()
+		} else {
+			needs.to_string()
+		};
+		body.push_str(&format!(
+			r#"<circle cx="106" cy="88" r="21" fill="{WAIT}" stroke="{BG}" stroke-width="4"/>"#
+		));
+		body.push_str(&text(
+			106,
+			99,
+			if n.len() > 1 { 24 } else { 32 },
+			900,
+			BG,
+			"middle",
+			&n,
+		));
+	}
+	face_with(&body, framed, 8)
+}
+
+/// fork: drill-down key for a Claude project thread: title word + state icon + a small cloud.
+pub fn thread_tile(title: &str, state: State) -> String {
+	let word = meaningful_words(title, 1, 7)
+		.pop()
+		.unwrap_or_else(|| short_words(title, 1, 7).remove(0));
+	let size = fit(std::slice::from_ref(&word), 44, 128);
+	let mut body = text(72, 56, size, 800, FG, "middle", &word);
+	body.push_str(&state_glyph(state, 64, 100, state_colour(state), 1.0));
+	body.push_str(&format!(
+		r#"<path d="M 102 124 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}"/>"#
+	));
+	face_with(&body, false, 8)
+}
+
 /// Empty home tile.
 pub fn empty_tile(hooks_installed: bool) -> String {
 	let body = if hooks_installed {

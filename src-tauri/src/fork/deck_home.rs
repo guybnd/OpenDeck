@@ -1,6 +1,6 @@
 //! fork: Deck UX v2 pages for the AI Dock Claude plugin, built for you like the menu page
 //! (deck_menu.rs): the "AI Dock" home page (layout Context: urgent sessions on top, actions for
-//! the selected one below, round buttons Talk here / Talk to session / Send-Redo, knobs Steer / Browse / Volume) and
+//! the selected one below, round buttons Talk here / Talk to session / Send-Redo, knobs Projects-Back / Browse / Volume) and
 //! the "AI Dock Launchpad" (recent projects). The first time a deck connects, it is switched to
 //! the home page once; after that your choice of profile sticks.
 
@@ -53,7 +53,7 @@ pub fn home_key_settings(position: u8, rows: u8, columns: u8) -> Option<serde_js
 	}
 }
 
-/// Home page knob `index` of `count`: on the N3 (3 knobs, big one in the middle) Steer / Browse /
+/// Home page knob `index` of `count`: on the N3 (3 knobs, big one in the middle) Projects-Back / Browse /
 /// Volume; otherwise Browse first.
 pub fn home_slider(index: u8, count: usize) -> Option<&'static str> {
 	let order: &[&'static str] = if count == 3 { &[STEER, BROWSE, VOLUME] } else { &[BROWSE, STEER, VOLUME] };
