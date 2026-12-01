@@ -1,13 +1,15 @@
 //! Claude projects on the deck: the poll loop, the Claude Project keys and the Project Replies
-//! summary key. Data comes from [`crate::threads`] (the Claude app's Windows toasts, read-only).
+//! summary key. Data comes from [`crate::threads`] (the Claude app's Windows toasts, read-only)
+//! and, when set up, [`crate::relay`] (real per-thread states copied in by a cloud relay thread).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use openaction::*;
 
+use crate::relay;
 use crate::render::{data_url, escape, shorten, text_lines};
 use crate::threads::{self, Book, Kind, Thread};
 use crate::{NoSettings, SENT, keys_by_device};
@@ -23,6 +25,9 @@ static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(Default::default);
 static SHOWN: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 /// The last read failed (logged once until it works again).
 static FAILING: AtomicBool = AtomicBool::new(false);
+static RELAY: LazyLock<Mutex<relay::Watch>> = LazyLock::new(Default::default);
+/// Modified time (epoch ms) of the relay file last read; 0 = no relay.
+static RELAY_FILE_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Read new toasts. `initial`: nothing counts as news (first run without saved state).
 fn poll_once(initial: bool) -> Vec<Thread> {
@@ -38,13 +43,24 @@ fn poll_once(initial: bool) -> Vec<Thread> {
 			if !FAILING.swap(true, Ordering::Relaxed) {
 				log::warn!("project threads: {error}");
 			}
-			return Vec::new();
+			Vec::new()
 		}
+	};
+	let snapshot = {
+		let mut watch = RELAY.lock().unwrap();
+		let first = watch.seen_ms == 0;
+		let snap = watch.poll();
+		RELAY_FILE_MS.store(watch.seen_ms, Ordering::Relaxed);
+		snap.map(|s| (s, first))
 	};
 	let now = crate::usage::now_ms();
 	let mut book = BOOK.lock().unwrap();
 	let before = book.threads.clone();
-	let fresh = book.absorb(&toasts, initial);
+	let mut fresh = book.absorb(&toasts, initial);
+	if let Some((snap, first)) = &snapshot {
+		// First read since start: states changed while off show as unread, without a chime.
+		fresh.extend(relay::merge(&mut book, snap, *first));
+	}
 	book.prune(now);
 	if book.threads != before || !toasts.is_empty() {
 		threads::save(&book);
@@ -175,7 +191,7 @@ pub async fn redraw() {
 	}
 }
 
-/// Mark seen, clear its deck message, and open its project in the Claude app.
+/// Mark seen, clear its deck message, and open it (the thread, or its project) in the Claude app.
 async fn open(instance: &Instance, thread: Thread) {
 	let changed = {
 		let mut book = BOOK.lock().unwrap();
@@ -192,7 +208,7 @@ async fn open(instance: &Instance, thread: Thread) {
 		crate::deck::dismiss();
 	}
 	let _ = tokio::task::spawn_blocking(crate::system::focus_claude).await;
-	if let Err(error) = open_url(threads::project_url(&thread.project_id)).await {
+	if let Err(error) = open_url(thread.url()).await {
 		log::warn!("open_url failed: {error}");
 		let _ = instance.show_alert().await;
 	}
@@ -226,6 +242,17 @@ fn age(now_ms: u64, at_ms: u64) -> String {
 
 fn colours(thread: &Thread) -> (&'static str, &'static str, &'static str) {
 	// (background, text, label)
+	if let Some(state) = &thread.state {
+		// Relay threads: colour = real state; read/unread only changes order and flashing.
+		let label = relay::label(state);
+		return match state.as_str() {
+			"blocked" => ("#f59e0b", "#1c1917", label),
+			"failed" => ("#dc2626", "#fef2f2", label),
+			"review_ready" | "done" if !thread.seen => ("#16a34a", "#f0fdf4", label),
+			"working" => ("#1e293b", "#cbd5e1", label),
+			_ => ("#27272a", "#d4d4d8", label),
+		};
+	}
 	match (thread.seen, thread.kind) {
 		(false, Kind::NeedsYou) => ("#f59e0b", "#1c1917", "needs you"),
 		(false, Kind::Done) => ("#16a34a", "#f0fdf4", "done"),
@@ -236,6 +263,11 @@ fn colours(thread: &Thread) -> (&'static str, &'static str, &'static str) {
 
 /// One thread: project on top, the reply's start in the middle, state + age at the bottom.
 pub fn thread_key(thread: Option<&Thread>, now_ms: u64, first: bool) -> String {
+	thread_key_at(thread, now_ms, first, RELAY_FILE_MS.load(Ordering::Relaxed))
+}
+
+/// [`thread_key`] with the relay file's age given (0 = no relay).
+fn thread_key_at(thread: Option<&Thread>, now_ms: u64, first: bool, relay_ms: u64) -> String {
 	let Some(t) = thread else {
 		let hint = if first { "no threads" } else { "" };
 		let svg = format!(
@@ -244,6 +276,9 @@ pub fn thread_key(thread: Option<&Thread>, now_ms: u64, first: bool) -> String {
 		return data_url(&svg);
 	};
 	let (background, ink, label) = colours(t);
+	if let Some(title) = &t.title {
+		return relay_key(t, title, background, ink, label, now_ms, relay_ms);
+	}
 	let mut lines = text_lines(&t.text, 13);
 	if lines.len() > 3 {
 		lines.truncate(3);
@@ -272,6 +307,60 @@ pub fn thread_key(thread: Option<&Thread>, now_ms: u64, first: bool) -> String {
 	let svg = format!(
 		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{background}"/><text x="8" y="28" font-size="21" font-weight="700" fill="{ink}" font-family="Segoe UI, sans-serif">{}</text>{body}<text x="72" y="134" font-size="17" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text></svg>"##,
 		escape(&shorten(&t.project, 11)),
+		escape(&sub)
+	);
+	data_url(&svg)
+}
+
+/// A relay thread: its title (up to 4 lines), then state + age. A stale relay says so instead
+/// of the state, since the state may be old.
+fn relay_key(
+	t: &Thread,
+	title: &str,
+	background: &str,
+	ink: &str,
+	label: &str,
+	now_ms: u64,
+	relay_ms: u64,
+) -> String {
+	let mut lines = text_lines(title, 12);
+	if lines.len() > 4 {
+		lines.truncate(4);
+		let last = lines.last_mut().unwrap();
+		*last = shorten(&format!("{last}…"), 12);
+	}
+	let mut body = String::new();
+	for (i, line) in lines.iter().enumerate() {
+		body.push_str(&format!(
+			r##"<text x="8" y="{}" font-size="20" font-weight="{}" fill="{ink}" font-family="Segoe UI, sans-serif">{}</text>"##,
+			28 + i as i32 * 24,
+			if i == 0 { 700 } else { 600 },
+			escape(line)
+		));
+	}
+	let sub = if relay::is_stale(now_ms, relay_ms) {
+		format!("stale · {}", age(now_ms, relay_ms))
+	} else {
+		let label = if !t.seen && t.unread > 1 {
+			format!("{label} ×{}", t.unread)
+		} else {
+			label.to_owned()
+		};
+		let ago = age(now_ms, t.at_ms);
+		if label.is_empty() {
+			ago
+		} else {
+			format!("{label} · {ago}")
+		}
+	};
+	// Unread: a bar on top, so a read "review" still looks different from a new one.
+	let bar = if t.seen {
+		String::new()
+	} else {
+		format!(r##"<rect x="0" y="0" width="144" height="6" fill="{ink}" opacity="0.8"/>"##)
+	};
+	let svg = format!(
+		r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" rx="18" fill="{background}"/>{bar}{body}<text x="72" y="134" font-size="17" fill="{ink}" text-anchor="middle" font-family="Segoe UI, sans-serif">{}</text></svg>"##,
 		escape(&sub)
 	);
 	data_url(&svg)
@@ -407,14 +496,26 @@ pub fn cli_dump() -> i32 {
 					.count(),
 				parsed
 			);
+			match relay::path() {
+				None => println!(
+					"relay: not set up (AIDECK_RELAY_FILE or %LOCALAPPDATA%\\aideck\\relay.txt)"
+				),
+				Some(path) => match relay::Watch::default().poll() {
+					Some(snap) => {
+						relay::merge(&mut book, &snap, true);
+						println!("relay: {} ({} threads)", path.display(), snap.threads.len());
+					}
+					None => println!("relay: {} unreadable", path.display()),
+				},
+			}
 			let now = crate::usage::now_ms();
 			for t in book.ordered() {
 				println!(
 					"{:>4} ago  {:?}  {}  {}  {}",
 					age(now, t.at_ms),
 					t.kind,
-					t.project,
-					threads::project_url(&t.project_id),
+					t.title.as_ref().unwrap_or(&t.project),
+					t.url(),
 					shorten(&t.text, 60)
 				);
 			}
@@ -441,6 +542,9 @@ mod tests {
 			at_ms: 1_000,
 			seen,
 			unread: 1,
+			thread_id: None,
+			title: None,
+			state: None,
 		}
 	}
 
@@ -457,5 +561,23 @@ mod tests {
 		assert!(summary_key((2, 1), true).contains("need you"));
 		assert!(summary_key((0, 0), true).contains("all read"));
 		assert!(summary_key((0, 3), true).contains("new replies"));
+	}
+
+	#[test]
+	fn relay_keys_render() {
+		let mut t = thread(Kind::NeedsYou, true);
+		t.thread_id = Some("cmsg_a".into());
+		t.title = Some("Explore a Claude mod for deck integration".into());
+		t.state = Some("blocked".into());
+		let now = 10 * 60_000;
+		let k = thread_key_at(Some(&t), now, true, now - 60_000);
+		assert!(k.contains("needs you"), "real state shown even when read");
+		assert!(k.contains("Explore"));
+		assert!(k.contains("%23f59e0b"), "amber");
+		let stale = thread_key_at(Some(&t), now + relay::STALE_MS, true, now - 60_000);
+		assert!(stale.contains("stale"));
+		assert!(!stale.contains("needs you"));
+		t.state = Some("working".into());
+		assert!(thread_key_at(Some(&t), now, true, now).contains("working"));
 	}
 }

@@ -66,7 +66,7 @@ const mirabox_n3: LayoutDefinition = {
 					shape: lcd ? "lcd" : "button",
 					x: c * PITCH + PITCH / 2,
 					y: r * PITCH + PITCH / 2,
-					size: lcd ? KEY : 76,
+					size: lcd ? KEY : 84,
 					navRow: r,
 					navCol: c,
 				});
@@ -79,8 +79,8 @@ const mirabox_n3: LayoutDefinition = {
 		const knobs: [number, number, number, number][] = [
 			// [encoder index, x, y, size]
 			[1, cx, 2 * PITCH * 0.47, 150],
-			[0, cx - 56, 2 * PITCH + PITCH / 2 - 12, 96],
-			[2, cx + 56, 2 * PITCH + PITCH / 2 - 12, 96],
+			[0, cx - 56, 2 * PITCH + PITCH / 2, 96],
+			[2, cx + 56, 2 * PITCH + PITCH / 2, 96],
 		];
 		for (const [position, x, y, size] of knobs) {
 			items.push({ controller: "Encoder", position, shape: "knob", x, y, size, navRow: d.rows, navCol: position });

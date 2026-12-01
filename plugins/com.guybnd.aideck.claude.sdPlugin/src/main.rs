@@ -16,6 +16,7 @@ mod notify_key;
 mod permissions;
 mod prompt_text;
 mod questions;
+mod relay; // fork: real thread states from the deck relay file
 mod render;
 mod render_home;
 mod restore;
