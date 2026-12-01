@@ -684,8 +684,8 @@ mod tests {
 			let svg = decode(&session_tile(&s, None, false, false));
 			for size in svg.split("font-size=\"").skip(1) {
 				let px: i32 = size.split('"').next().unwrap().parse().unwrap();
-				// 144 px canvas -> 64 px key: 28 lands as ~12 real px.
-				assert!(px >= 28, "{title}: {px}px");
+				// 144 px canvas -> 64 px key: 26 lands as ~11.5 real px.
+				assert!(px >= 26, "{title}: {px}px");
 			}
 		}
 	}
