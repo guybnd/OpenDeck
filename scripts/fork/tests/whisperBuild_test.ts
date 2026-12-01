@@ -1,6 +1,6 @@
 // fork: tests for the push-to-talk plugin's build helpers. Run: deno test scripts/fork/tests
 import assert from "node:assert/strict";
-import { clangArgs, cudaRuntimeDlls, cudaVars, newest, targetDir, withProgramFilesX86 } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
+import { clangArgs, cudaRuntimeDlls, cudaVars, newest, staleTargetDirs, targetDir, withProgramFilesX86 } from "../../../plugins/com.guybnd.aideck.whisper.sdPlugin/build.ts";
 
 Deno.test("newest picks the highest dotted version", () => {
 	assert.equal(newest(["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"]), "10.0.26100.0");
@@ -17,15 +17,15 @@ Deno.test("clang args are quoted, forward-slashed -I flags", () => {
 	assert.equal(clangArgs([]), "");
 });
 
-Deno.test("windows builds go to a short per-checkout target dir", async () => {
+Deno.test("windows builds share one short target dir across checkouts", () => {
 	const local = "C:\\Users\\Guy\\AppData\\Local";
-	const a = await targetDir("E:\\Git\\aideck\\.worktrees\\a\\plugins\\w", true, local);
-	const b = await targetDir("E:\\Git\\aideck\\.worktrees\\b\\plugins\\w", true, local);
-	assert.match(a, /^C:\\Users\\Guy\\AppData\\Local\\aideck\\t\\[0-9a-f]{8}$/);
-	assert.notEqual(a, b);
-	assert.equal(a, await targetDir("e:\\git\\aideck\\.worktrees\\a\\plugins\\w", true, local));
-	assert.equal(await targetDir("/home/guy/aideck", false, local), "target");
-	assert.equal(await targetDir("E:\\x", true, undefined), "target");
+	assert.equal(targetDir(true, local), "C:\\Users\\Guy\\AppData\\Local\\aideck\\t\\w");
+	assert.equal(targetDir(false, local), "target");
+	assert.equal(targetDir(true, undefined), "target");
+});
+
+Deno.test("only the old per-checkout target dirs are pruned", () => {
+	assert.deepEqual(staleTargetDirs(["w", "1a2b3c4d", "deadbeef", "DEADBEEF", "1a2b3c4", "whisper"]), ["1a2b3c4d", "deadbeef"]);
 });
 
 Deno.test("only the CUDA runtime DLLs are bundled", () => {

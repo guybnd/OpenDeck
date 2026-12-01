@@ -15,6 +15,7 @@ mod nav; // fork: folder drill-down on the home page
 mod notify; // fork: notification settings
 mod notify_key;
 mod permissions;
+mod projects; // fork: live project threads from the aideck-projects mod
 mod prompt_text;
 mod questions;
 mod relay; // fork: real thread states from the deck relay file
@@ -497,6 +498,15 @@ async fn focus_claude(instance: &Instance) {
 			let _ = instance.show_alert().await;
 		}
 		Err(error) => log::error!("focus task failed: {error}"),
+	}
+}
+
+/// fork: open whoever asked a question: a project thread (`cmsg_…`) or a local session.
+async fn open_asker(instance: &Instance, id: String) {
+	if id.starts_with("cmsg_") {
+		thread_keys::open_thread_id(instance, &id).await;
+	} else {
+		open_session(instance, id).await;
 	}
 }
 
@@ -1671,6 +1681,10 @@ fn deck_idle() -> Option<Duration> {
 /// fork: whose permission prompt / question the page shows: the session you're inside, else,
 /// once the deck has sat idle, the oldest one waiting. None = only badges.
 fn prompt_target() -> Option<String> {
+	// A project thread's decision you asked for by pressing its key shows at once.
+	if let Some(id) = questions::external() {
+		return Some(id);
+	}
 	let nav = NAV.lock().unwrap().clone();
 	if nav.level == nav::Level::Session
 		&& let Some(id) = &nav.session
@@ -1747,7 +1761,8 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 		let name = sessions
 			.iter()
 			.find(|s| s.id == q.session)
-			.map(|s| s.name());
+			.map(|s| s.name())
+			.or(q.title.clone()); // fork: project thread decisions
 		return (
 			home::Takeover::Choice {
 				header: q.header,
@@ -2160,7 +2175,7 @@ async fn run_act(instance: &Instance, act: home::Act) {
 			questions::more_for(prompt_target().as_deref());
 		}
 		Act::InApp => match questions::pass_for(prompt_target().as_deref()) {
-			Some(id) => open_session(instance, id).await,
+			Some(id) => open_asker(instance, id).await,
 			None => focus_claude(instance).await,
 		},
 		Act::Unqueue => {
@@ -2269,7 +2284,7 @@ impl Action for HomeSlotAction {
 					// Quick wins: Claude's question → answer it in the app instead.
 					home::Takeover::Choice { .. } => {
 						match questions::pass_for(prompt_target().as_deref()) {
-							Some(id) => open_session(instance, id).await,
+							Some(id) => open_asker(instance, id).await,
 							None => focus_claude(instance).await,
 						}
 					}
