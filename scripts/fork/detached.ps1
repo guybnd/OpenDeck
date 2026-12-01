@@ -1,7 +1,8 @@
 # fork: dot-source me. Start-Detached launches a hidden powershell that outlives whoever started it.
 # Why: a Claude Code session runs its shell (and every Start-Process child) inside a Windows job object, and
-# ending the session kills that job. The idle restart ship.ps1 queued at 02:12 on 2026-12-02 died 3 s into its
-# cargo build that way, leaving the app on the old build. Win32_Process.Create starts the process from the WMI
+# tearing the session down can take the job with it, so a queued restart or a relaunched dev app must not live
+# there. (The 2026-12-02 restart failures turned out to be cargo stderr under 'Stop'; see dev.ps1 -Restart.)
+# Win32_Process.Create starts the process from the WMI
 # service, so it is outside the caller's job (and gets a fresh user environment). Start-Process is the fallback.
 function Start-Detached([string]$Command, [string]$WorkingDirectory = (Get-Location).Path) {
 	$line = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"$($Command -replace '"', '\"')`""

@@ -259,7 +259,10 @@ if ($Restart) {
 	$priority = $me.PriorityClass
 	try { $me.PriorityClass = 'BelowNormal' } catch { }
 	Push-Location src-tauri
-	cargo build --no-default-features # same features as `tauri dev`, so it reuses this build
+	# Same features as `tauri dev`, so it reuses this build. Through cmd with 2>&1: under -WhenIdle the output is
+	# redirected (*> log), and PS 5.1 with 'Stop' then turns cargo's first stderr line ("Compiling...") into a
+	# terminating error that never reaches the log. That silently killed both idle restarts on 2026-12-02.
+	cmd /c "cargo build --no-default-features 2>&1"
 	$built = $LASTEXITCODE -eq 0
 	Pop-Location
 	try { $me.PriorityClass = $priority } catch { }
