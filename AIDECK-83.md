@@ -41,6 +41,18 @@ history:
     to: Done
     user: Agent
     date: '2026-12-02T03:30:59.347Z'
+  - type: comment
+    user: Agent
+    comment: >-
+      Guy reported the right knob still did volume (03:38Z). Cause: the app was
+      still on claude 0.19.1. ship.ps1's idle restart waits for 2 min with no
+      keyboard/mouse input, and Guy was busy at the PC, so it never ran. Ran
+      dev.ps1 -Restart -Pull at ~03:42Z; plugin 0.20.0 is now installed and
+      running. Profile check: encoder 0 = steer (left), 1 = scroll (big), 2 =
+      volume (right), which matches the wiring. No code change.
+    date: '2026-12-02T03:42:48.556Z'
+    selfAttested: true
+    id: c-2026-12-02t03-42-48-556z
 implementationLink: 'https://github.com/guybnd/OpenDeck/pull/64'
 needsAction: null
 ---
