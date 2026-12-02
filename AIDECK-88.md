@@ -7,7 +7,7 @@ effort: M
 assignee: unassigned
 tags: []
 createdBy: Agent
-updatedBy: claude-code@guy-pc
+updatedBy: Agent
 history:
   - type: activity
     user: Agent
@@ -24,6 +24,15 @@ history:
     to: In Progress
     user: claude-code@guy-pc
     date: '2026-12-02T04:39:56.318Z'
+  - type: activity
+    user: Agent
+    date: '2026-12-02T04:51:05.173Z'
+    comment: >-
+      PR https://github.com/guybnd/OpenDeck/pull/65 shipping via ship.ps1. Pick
+      page for 4 QoL choices (muted mic during talk, Media Previous, hold+turn
+      page switching, update key):
+      https://claude.ai/artifact/CYECT85conMnQtiNcVwKTX
+    id: a-2026-12-02t04-51-05-173z
 needsAction: null
 claim:
   holder: claude-code@guy-pc
