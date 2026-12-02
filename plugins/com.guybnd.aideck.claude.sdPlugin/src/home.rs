@@ -162,6 +162,10 @@ pub enum Takeover {
 		level: u16,
 		/// The session is busy: the text will be queued until it stops (followup.rs).
 		queues: bool,
+		/// fork: the mic's short name ("" = not known), muted in Windows, and nothing heard yet.
+		mic: String,
+		muted: bool,
+		quiet: bool,
 	},
 }
 
@@ -548,6 +552,9 @@ mod tests {
 			here: false,
 			level: 0,
 			queues: false,
+			mic: String::new(),
+			muted: false,
+			quiet: false,
 		};
 		assert_eq!(
 			actions(
@@ -556,7 +563,10 @@ mod tests {
 					text: String::new(),
 					here: true,
 					level: 0,
-					queues: false
+					queues: false,
+					mic: String::new(),
+					muted: false,
+					quiet: false,
 				},
 				None,
 				false

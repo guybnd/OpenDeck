@@ -697,6 +697,10 @@ fn on_talk(body: &[u8]) -> String {
 	let selected = home_selected(&sessions).map(|s| s.id);
 	let home = HOME_VISIBLE.load(Ordering::Relaxed);
 	let outcome = talk::update(&msg, home, selected, Instant::now());
+	// fork: the live view shows which mic and whether Windows has it muted.
+	if msg.state == "listening" && outcome != talk::Outcome::Declined {
+		talk::set_mic(&msg.text, system::mic_muted(msg.text.trim()).ok());
+	}
 	if let Some(rt) = RUNTIME.get() {
 		rt.spawn(redraw());
 		if outcome == talk::Outcome::SendNow {
@@ -1123,7 +1127,7 @@ impl Action for ScrollAction {
 		// fork: deck pages: Task Manager / play-pause / switch to the framed window.
 		if pages::SHOWN.load(Ordering::Relaxed) {
 			touched();
-			page_press(instance, pages::big_press(pages::visible())).await;
+			page_press(instance, pages::big_press(pages::visible()), None).await;
 			return Ok(());
 		}
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
@@ -1779,6 +1783,9 @@ fn current_takeover(sessions: &[sessions::Session]) -> (home::Takeover, Option<S
 					here,
 					level,
 					queues,
+					mic: talk::short_mic(&t.mic.name),
+					muted: t.mic.muted == Some(true),
+					quiet: talk::quiet(&t, Instant::now()),
 				},
 				name,
 			);
@@ -2571,7 +2578,7 @@ impl Action for HomeSlotAction {
 						.position(|k| k.instance_id == instance.instance_id)
 				})
 				.unwrap_or(0);
-			page_press(instance, pages::key_up(index, Instant::now())).await;
+			page_press(instance, pages::key_up(index, Instant::now()), Some(index)).await;
 			return Ok(());
 		}
 		let shown = HOME_SLOTS
@@ -2692,7 +2699,12 @@ impl<const K: u8> Action for HomeActAction<K> {
 		// fork: a deck page shows: its bottom-row key.
 		if pages::SHOWN.load(Ordering::Relaxed) {
 			touched();
-			page_press(instance, pages::key_up(3 + K as usize, Instant::now())).await;
+			page_press(
+				instance,
+				pages::key_up(3 + K as usize, Instant::now()),
+				Some(3 + K as usize),
+			)
+			.await;
 			return Ok(());
 		}
 		if dismiss_hud() {
@@ -3100,6 +3112,27 @@ fn cli(args: &[String]) -> Option<i32> {
 	}
 	// fork: deck pages: poll each page once and print (and optionally draw) what it shows.
 	if command == "pages" {
+		// `pages press <playpause|next|output|speakers|mic|taskmgr|window N>`: run one page press.
+		if args.get(2).map(String::as_str) == Some("press") {
+			let Some(press) =
+				pages::parse_press(args.get(3).map_or("", String::as_str), args.get(4))
+			else {
+				eprintln!(
+					"usage: pages press <playpause|next|output|speakers|mic|taskmgr|window N>"
+				);
+				return Some(2);
+			};
+			return Some(match pages::run(press) {
+				Ok(()) => {
+					println!("{press:?}: ok");
+					0
+				}
+				Err(error) => {
+					eprintln!("{press:?}: {error}");
+					1
+				}
+			});
+		}
 		return Some(pages::cli(args.get(2).map(String::as_str)));
 	}
 	// fork: put the cursor in the Claude app's prompt box (what a session key press does).
@@ -3393,14 +3426,25 @@ async fn redraw_page(banner: Option<Vec<String>>, sent: &mut HashMap<String, Str
 }
 
 /// A key or big-knob press on a page.
-async fn page_press(instance: &Instance, press: pages::Press) {
+/// `index`: the key pressed (0..6), where a failure note shows; None (big knob) = the middle
+/// bottom key.
+async fn page_press(instance: &Instance, press: pages::Press, index: Option<usize>) {
 	if press == pages::Press::Nothing {
 		return;
 	}
+	// fork: every page press is logged, so "the key does nothing" can be told apart from "the
+	// press never arrived".
+	log::info!("pages: {:?} {press:?}", pages::visible());
 	match tokio::task::spawn_blocking(move || pages::run(press)).await {
 		Ok(Err(error)) => {
 			log::warn!("pages: {press:?}: {error}");
 			let _ = instance.show_alert().await;
+			pages::fail_note(
+				index.unwrap_or(4),
+				&pages::short_error(press, &error),
+				Instant::now(),
+			);
+			redraw_after(pages::NOTE);
 		}
 		Err(error) => log::error!("pages: task failed: {error}"),
 		Ok(Ok(())) => {}

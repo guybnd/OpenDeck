@@ -217,9 +217,51 @@ pub fn visible() -> Page {
 	}
 }
 
+/// How long a failed press's note stays on its key.
+pub const NOTE: Duration = Duration::from_millis(2500);
+/// A failed press: (key 0..6, what went wrong, until when).
+static FAILED: Mutex<Option<(usize, String, Instant)>> = Mutex::new(None);
+
+/// Show `words` on key `index` for [`NOTE`].
+pub fn fail_note(index: usize, words: &str, now: Instant) {
+	*FAILED.lock().unwrap() = Some((index.min(5), words.to_owned(), now + NOTE));
+}
+
+/// The short note for a failed press (the error text is for the log).
+pub fn short_error(press: Press, error: &str) -> String {
+	let e = error.to_ascii_lowercase();
+	if e.contains("nothing is playing") {
+		"Nothing playing".into()
+	} else if e.contains("only one output") {
+		"Only one output".into()
+	} else if e.contains("no window") {
+		"No window".into()
+	} else {
+		match press {
+			Press::PlayPause | Press::Next => "Player didn't answer".into(),
+			Press::FlipOutput | Press::MuteSpeakers => "Sound device failed".into(),
+			Press::ToggleMic => "Mic failed".into(),
+			Press::TaskManager => "Couldn't open".into(),
+			Press::Window(_) => "Couldn't switch".into(),
+			Press::Nothing => String::new(),
+		}
+	}
+}
+
 /// The six key images for `page` (top row, then bottom row). `hud`: right-knob feedback images
 /// for the bottom row.
 pub fn images(page: Page, now: Instant, hud: Option<Vec<String>>) -> Vec<String> {
+	let mut keys = page_images(page, now, hud);
+	let mut failed = FAILED.lock().unwrap();
+	match failed.as_ref() {
+		Some((i, words, until)) if now < *until => keys[*i] = draw::note(words),
+		Some(_) => *failed = None,
+		None => {}
+	}
+	keys
+}
+
+fn page_images(page: Page, now: Instant, hud: Option<Vec<String>>) -> Vec<String> {
 	let mut keys = match page {
 		Page::AiDock => vec![draw::blank(); 6],
 		Page::Stats => draw::stats_keys(&stats::snapshot(), now),
@@ -320,6 +362,23 @@ pub fn run(press: Press) -> Result<(), String> {
 		Press::Nothing => Ok(()),
 	};
 	r.map_err(|e| format!("{e:#}"))
+}
+
+/// A press by name (the `pages press` CLI).
+pub fn parse_press(name: &str, arg: Option<&String>) -> Option<Press> {
+	Some(match name {
+		"playpause" => Press::PlayPause,
+		"next" => Press::Next,
+		"output" => Press::FlipOutput,
+		"speakers" => Press::MuteSpeakers,
+		"mic" => Press::ToggleMic,
+		"taskmgr" => Press::TaskManager,
+		"window" => {
+			winlist::poll();
+			Press::Window(arg?.parse().ok()?)
+		}
+		_ => return None,
+	})
 }
 
 /// Big knob turn on a page. True if the page used it.
@@ -624,6 +683,32 @@ mod tests {
 		assert_eq!(press_of(Page::Media, 5, None), Press::ToggleMic);
 		assert_eq!(press_of(Page::Windows, 4, None), Press::Window(4));
 		assert_eq!(press_of(Page::AiDock, 0, None), Press::Nothing);
+	}
+
+	#[test]
+	fn failed_press_shows_a_short_note() {
+		assert_eq!(
+			short_error(Press::PlayPause, "nothing is playing"),
+			"Nothing playing"
+		);
+		assert_eq!(
+			short_error(Press::FlipOutput, "only one output device"),
+			"Only one output"
+		);
+		assert_eq!(
+			short_error(Press::Next, "0x8000FFFF"),
+			"Player didn't answer"
+		);
+		let now = t0();
+		fail_note(9, "Nothing playing", now);
+		let keys = images(Page::Stats, now, None);
+		assert_eq!(
+			keys[5],
+			draw::note("Nothing playing"),
+			"index clamps to the last key"
+		);
+		let later = images(Page::Stats, now + NOTE, None);
+		assert_ne!(later[5], draw::note("Nothing playing"), "gone after NOTE");
 	}
 
 	#[test]

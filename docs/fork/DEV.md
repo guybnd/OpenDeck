@@ -43,6 +43,14 @@ A waiter loads `dev.ps1` when it's queued, maybe hours before it pulls. If the p
 
 Cargo links the app at `target\debug\build\opendeck\<hash>\out\opendeck.exe` and hard-links it to `target\debug\opendeck.exe`, so the running app locks both names. Before building, `-Restart` renames every locked `opendeck.exe` under the target to `opendeck-old-<ticks>.exe` (old ones are deleted on the next restart); otherwise the link fails with LNK1104.
 
+### The Claude app's sandbox (MSIX)
+
+Claude for Windows is an MSIX package with file-system virtualisation. A Claude Code session (and the aideck-projects mod) runs inside it, so whatever it writes under `%LOCALAPPDATA%` really lands in `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Local\...`. Inside the package you see both folders merged; outside it (the installed AI Dock, and the dev app since `-Restart` launches through WMI) you see only the real one. On 2026-12-02 this hid the whisper models (push-to-talk said "model not downloaded") and the projects mod's `state.json` from the deck.
+
+- Plugins read shared files through `plugins-shared/appdata.rs`, which also looks in each Claude package's copy (`existing` for models, `newest` for files several writers update). Writers keep the real folder; packaged processes still see it.
+- From a session, `Get-ChildItem $env:LOCALAPPDATAideck` shows the merged view, not what the app sees. To see the real folder, list it from a WMI-started process (`Start-Detached` in `scriptsork\detached.ps1`).
+- `ship.lock`/`restart.lock` written from a session and from the WMI waiter are in different folders, so they don't exclude each other.
+
 ### Staying awake
 
 `dev.ps1 -Test`/`-Quick`/`-Restart` (and so `ship.ps1`) keep the PC from sleeping while they run (`SetThreadExecutionState`, released when the process exits). Before this, overnight work died when the PC slept mid-build and took the agent sessions with it.

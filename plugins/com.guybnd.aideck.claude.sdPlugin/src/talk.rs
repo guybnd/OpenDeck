@@ -48,6 +48,54 @@ pub struct Talk {
 	pub level: u16,
 	/// Bumped on every change, so a delayed send knows it's still current.
 	pub serial: u64,
+	/// fork: the microphone push-to-talk opened, and whether Windows has it muted.
+	pub mic: Mic,
+	/// fork: any sound above [`QUIET_LEVEL`] since listening started.
+	pub heard: bool,
+	/// fork: when this talk started (listening).
+	pub since: Instant,
+}
+
+/// fork: the microphone push-to-talk records from, for the live view.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Mic {
+	/// Windows name, e.g. "Microphone (Maono Fairy)"; empty = not reported.
+	pub name: String,
+	/// Muted in Windows (None = unknown).
+	pub muted: Option<bool>,
+}
+
+/// Levels below this (0..=1000) count as silence.
+pub const QUIET_LEVEL: u16 = 60;
+/// Listening this long with nothing above [`QUIET_LEVEL`] = "no sound" on the strip.
+pub const QUIET_AFTER: Duration = Duration::from_millis(1500);
+
+/// The mic's short name: "Microphone (Maono Fairy)" -> "Maono Fairy".
+pub fn short_mic(name: &str) -> String {
+	let n = name.trim();
+	n.strip_suffix(')')
+		.and_then(|n| n.split_once(" (").map(|(_, inner)| inner.to_owned()))
+		.filter(|inner| !inner.is_empty())
+		.unwrap_or_else(|| n.to_owned())
+}
+
+/// Still listening and nothing heard for [`QUIET_AFTER`].
+pub fn quiet(talk: &Talk, now: Instant) -> bool {
+	talk.phase == Phase::Listening
+		&& !talk.heard
+		&& now.saturating_duration_since(talk.since) >= QUIET_AFTER
+}
+
+/// Record the mic for the talk that's listening (name from push-to-talk, mute from Windows).
+pub fn set_mic(name: &str, muted: Option<bool>) {
+	if let Some(t) = TALK.lock().unwrap().as_mut()
+		&& t.phase == Phase::Listening
+	{
+		t.mic = Mic {
+			name: name.trim().to_owned(),
+			muted,
+		};
+	}
 }
 
 static TALK: Mutex<Option<Talk>> = Mutex::new(None);
@@ -122,6 +170,9 @@ fn update_here(
 		here: true,
 		level: 0,
 		serial,
+		mic: Mic::default(),
+		heard: false,
+		since: now,
 	});
 	Outcome::Shown(until)
 }
@@ -152,6 +203,7 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 					.unwrap_or(0.0)
 					.clamp(0.0, 1.0);
 				t.level = (level * 1000.0).round() as u16;
+				t.heard |= t.level >= QUIET_LEVEL;
 				Outcome::Taken
 			}
 			_ => Outcome::Declined,
@@ -176,6 +228,9 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 				here: false,
 				level: 0,
 				serial,
+				mic: Mic::default(),
+				heard: false,
+				since: now,
 			});
 			Outcome::Taken
 		}
@@ -201,6 +256,9 @@ pub fn update(msg: &Message, home: bool, selected: Option<String>, now: Instant)
 					here: false,
 					level: 0,
 					serial,
+					mic: t.mic,
+					heard: t.heard,
+					since: t.since,
 				});
 				Outcome::SendLater(serial)
 			}
@@ -324,6 +382,38 @@ mod tests {
 			text: text.into(),
 			here: false,
 		}
+	}
+
+	#[test]
+	fn mic_name_and_silence_for_the_live_view() {
+		assert_eq!(short_mic("Microphone (Maono Fairy)"), "Maono Fairy");
+		assert_eq!(
+			short_mic("Microphone (4- USB Audio Device)"),
+			"4- USB Audio Device"
+		);
+		assert_eq!(short_mic("Yeti"), "Yeti");
+		assert_eq!(short_mic(""), "");
+		let now = Instant::now();
+		update(
+			&msg("listening", "Microphone (Maono Fairy)"),
+			true,
+			None,
+			now,
+		);
+		set_mic("Microphone (Maono Fairy)", Some(true));
+		let t = current().unwrap();
+		assert_eq!(t.mic.muted, Some(true));
+		assert!(
+			!quiet(&t, now + Duration::from_millis(500)),
+			"too soon to say"
+		);
+		assert!(quiet(&t, now + QUIET_AFTER), "nothing heard");
+		update(&msg("level", "0.3"), true, None, now);
+		assert!(
+			!quiet(&current().unwrap(), now + QUIET_AFTER),
+			"heard something"
+		);
+		update(&msg("cancel", ""), true, None, now);
 	}
 
 	#[test]

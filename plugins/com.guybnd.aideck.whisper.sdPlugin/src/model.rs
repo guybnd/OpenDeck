@@ -80,8 +80,38 @@ pub fn dir() -> PathBuf {
 	base.join("aideck").join("whisper")
 }
 
+#[path = "../../../plugins-shared/appdata.rs"]
+mod appdata;
+
+fn file_name(model: &Model) -> String {
+	format!("ggml-{}.bin", model.id)
+}
+
+/// Where `model` is: the real folder, or the copy the Claude app's MSIX sandbox kept (models
+/// downloaded from a Claude Code session land there; see plugins-shared/appdata.rs). Not
+/// downloaded: the real folder (where a download goes).
 pub fn path(model: &Model) -> PathBuf {
-	dir().join(format!("ggml-{}.bin", model.id))
+	let own = dir().join(file_name(model));
+	if own.exists() {
+		return own;
+	}
+	appdata::existing(
+		&PathBuf::from("aideck")
+			.join("whisper")
+			.join(file_name(model)),
+	)
+	.unwrap_or(own)
+}
+
+/// Where a download of `model` is saved.
+pub fn download_path(model: &Model) -> PathBuf {
+	dir().join(file_name(model))
+}
+
+/// The newest copy of a settings file in the whisper folder (real or sandboxed).
+pub fn shared_file(name: &str) -> PathBuf {
+	appdata::newest(&PathBuf::from("aideck").join("whisper").join(name))
+		.unwrap_or_else(|| dir().join(name))
 }
 
 pub fn url(model: &Model) -> String {
@@ -140,7 +170,7 @@ pub fn download(model: &Model, progress: &dyn Fn(u64, Option<u64>)) -> anyhow::R
 		.and_then(|v| v.to_str().ok())
 		.and_then(|v| v.parse().ok());
 	let reader = response.into_body().into_reader();
-	save_verified(reader, &path(model), model.sha1, total, progress)
+	save_verified(reader, &download_path(model), model.sha1, total, progress)
 }
 
 #[cfg(test)]

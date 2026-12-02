@@ -199,13 +199,18 @@ async fn start(instance: &Instance, settings: &Settings) {
 		Ok(Ok(())) => {
 			*RECORDING.lock().unwrap() = Some(instance.instance_id.clone());
 			let auto = settings.target != "focused";
+			// The open mic's name rides along so the deck's live view can say which mic it is.
+			let mic = audio::open_mic();
 			let took = auto
-				&& tokio::task::spawn_blocking(|| deck::report("listening", ""))
-					.await
-					.unwrap_or(false);
+				&& tokio::task::spawn_blocking({
+					let mic = mic.clone();
+					move || deck::report("listening", &mic)
+				})
+				.await
+				.unwrap_or(false);
 			TO_CLAUDE.store(took, std::sync::atomic::Ordering::Relaxed);
 			if !took {
-				let _ = tokio::task::spawn_blocking(|| deck::show("listening", "")).await;
+				let _ = tokio::task::spawn_blocking(move || deck::show("listening", &mic)).await;
 			}
 			SHOWN.store(!took, std::sync::atomic::Ordering::Relaxed);
 			spawn_meter(instance.instance_id.clone(), !took);
@@ -489,7 +494,7 @@ fn shared_path() -> std::path::PathBuf {
 fn shared(seed: &Settings) -> Shared {
 	let mut guard = SHARED.lock().unwrap();
 	let current = guard.get_or_insert_with(|| {
-		std::fs::read(shared_path())
+		std::fs::read(model::shared_file("shared.json"))
 			.ok()
 			.and_then(|b| serde_json::from_slice(&b).ok())
 			.unwrap_or_else(|| Shared {

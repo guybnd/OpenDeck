@@ -589,6 +589,9 @@ pub fn strip(
 			text,
 			here,
 			queues,
+			mic,
+			muted,
+			quiet,
 			..
 		} => {
 			let to = if *here {
@@ -597,6 +600,12 @@ pub fn strip(
 				session_name.unwrap_or("Claude")
 			};
 			let (label, colour) = match phase {
+				// fork: which mic; muted / silent mics say so (talk 0.21).
+				TalkView::Listening if *muted => (format!("MIC MUTED · {to} · {mic}"), WAIT),
+				TalkView::Listening if *quiet => (format!("NO SOUND · {to} · {mic}"), WAIT),
+				TalkView::Listening if !mic.is_empty() => {
+					(format!("● RECORDING · {to} · 🎤 {mic}"), ERR)
+				}
 				TalkView::Listening => (format!("● RECORDING · {to}"), ERR),
 				TalkView::Transcribing => (format!("TRANSCRIBING · {to}"), WORK),
 				TalkView::Sending(n) if *queues => (
@@ -608,7 +617,17 @@ pub fn strip(
 				}
 				TalkView::Typed => ("TYPED · tap ▶ to send · hold ▶ to redo".to_owned(), DONE),
 			};
-			let body = if text.is_empty() {
+			let listening = *phase == TalkView::Listening;
+			let body = if listening && *muted {
+				"Your mic is muted in Windows. Unmute it and talk again.".to_owned()
+			} else if listening && *quiet {
+				let which = if mic.is_empty() {
+					"the mic"
+				} else {
+					mic.as_str()
+				};
+				format!("No sound from {which}. Wrong mic, or too far away?")
+			} else if text.is_empty() {
 				"Speak now…".to_owned()
 			} else {
 				format!("“{text}”")
@@ -1039,6 +1058,9 @@ mod tests {
 				here: false,
 				level: 0,
 				queues: false,
+				mic: String::new(),
+				muted: false,
+				quiet: false,
 			},
 			Some("woke"),
 			3,
@@ -1148,6 +1170,9 @@ mod tests {
 					here: false,
 					level: 0,
 					queues: true,
+					mic: String::new(),
+					muted: false,
+					quiet: false,
 				},
 				Some("woke"),
 				3,
@@ -1194,6 +1219,9 @@ mod tests {
 						here: true,
 						level,
 						queues: false,
+						mic: String::new(),
+						muted: false,
+						quiet: false,
 					},
 					None,
 					3,

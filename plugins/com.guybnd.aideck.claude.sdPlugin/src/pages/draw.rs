@@ -257,6 +257,27 @@ fn dim_key(label: &str, words: &str) -> String {
 	svg(&body)
 }
 
+/// fork: a press that failed: amber outline and what went wrong, in up to 3 short lines.
+/// OpenDeck only shows `showAlert` in its window, never on the deck, so the deck says it here.
+pub fn note(words: &str) -> String {
+	let lines = lines_of(words, 10, 3);
+	let size = fit(&lines, 26, 124).max(18);
+	let top = 72 - (lines.len() as i32 - 1) * (size + 4) / 2 + size / 3;
+	let mut body = outline(WAIT);
+	for (i, line) in lines.iter().enumerate() {
+		body.push_str(&text(
+			72,
+			top + i as i32 * (size + 4),
+			size,
+			700,
+			FG,
+			"middle",
+			line,
+		));
+	}
+	svg(&body)
+}
+
 pub fn stats_keys(s: &stats::Snapshot, _now: Instant) -> Vec<String> {
 	vec![
 		gpu_temp(s.gpu.as_ref().map(|g| g.temp_c))
