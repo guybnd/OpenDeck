@@ -33,11 +33,40 @@ history:
       page switching, update key):
       https://claude.ai/artifact/CYECT85conMnQtiNcVwKTX
     id: a-2026-12-02t04-51-05-173z
+  - type: comment
+    user: Agent
+    comment: >-
+      PR 65 merged (2ec0d4a): push-to-talk/projects read the Claude MSIX sandbox
+      copy, page presses logged + failure note on key, talk live view shows
+      mic/MIC MUTED/NO SOUND. Idle restart queued. Waiting on Guy's picks:
+      https://claude.ai/artifact/CYECT85conMnQtiNcVwKTX
+    date: '2026-12-02T04:55:59.901Z'
+    selfAttested: true
+    pin: true
+    id: c-2026-12-02t04-55-59-901z
+  - type: comment
+    user: Agent
+    comment: >-
+      Fixes shipped in PR 65. Four QoL choices need Guy's picks on
+      https://claude.ai/artifact/CYECT85conMnQtiNcVwKTX (muted mic during talk,
+      Media Previous key, hold+turn page switching, press-to-update key).
+    date: '2026-12-02T04:56:01.140Z'
+    id: c-2026-12-02t04-56-01-140z
+  - type: swimlane_change
+    swimlane: require-input
+    action: set
+    user: Agent
+    date: '2026-12-02T04:56:01.140Z'
+    comment: >-
+      Fixes shipped in PR 65. Four QoL choices need Guy's picks on
+      https://claude.ai/artifact/CYECT85conMnQtiNcVwKTX (muted mic during talk,
+      Media Previous key, hold+turn page switching, press-to-update key).
 needsAction: null
 claim:
   holder: claude-code@guy-pc
   claimedAt: '2026-12-02T04:39:56.318Z'
   expiresAt: '2026-12-02T05:09:56.318Z'
+swimlane: require-input
 ---
 > **TL;DR:** Push-to-talk and the project drill-down broke because the dev app now starts outside the Claude app's MSIX sandbox, so it can't see files the sandbox wrote (whisper models, projects state). Fix that, log page key presses, add mic state to the talk live view, then a QoL pick page.
 
