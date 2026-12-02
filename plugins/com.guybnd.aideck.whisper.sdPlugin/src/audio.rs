@@ -50,6 +50,14 @@ fn push(buf: &mut Vec<f32>, data: &[f32], recording: bool, keep: usize, cap: usi
 pub const MAX_GAIN: f32 = 20.0;
 
 /// Loudest sample since the last [`take_peak`] (f32 bits; non-negative floats order like u32).
+/// fork: name of the microphone that's open (for the deck's live view).
+static OPEN_MIC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// The microphone that's open (empty before the first open).
+pub fn open_mic() -> String {
+	OPEN_MIC.lock().unwrap().clone()
+}
+
 static PEAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Loudest sample (0..1) since the last call, for the deck's level meter.
@@ -333,10 +341,9 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 		other => anyhow::bail!("unsupported microphone sample format {other:?}"),
 	};
 	stream.play()?;
-	log::info!(
-		"push-to-talk: mic open: {:?} at {rate} Hz, {channels} ch, {format:?}",
-		device_name(&device)
-	);
+	let name = device_name(&device);
+	log::info!("push-to-talk: mic open: {name:?} at {rate} Hz, {channels} ch, {format:?}");
+	*OPEN_MIC.lock().unwrap() = name;
 	Ok(Active {
 		_stream: stream,
 		buffer,

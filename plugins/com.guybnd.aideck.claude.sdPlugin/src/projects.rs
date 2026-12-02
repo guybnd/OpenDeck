@@ -151,12 +151,17 @@ pub fn dir() -> Option<PathBuf> {
 	if let Some(p) = std::env::var_os("AIDECK_PROJECTS_DIR").filter(|p| !p.is_empty()) {
 		return Some(PathBuf::from(p));
 	}
-	Some(
-		PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-			.join("aideck")
-			.join("projects"),
-	)
+	// fork: the mod runs inside the Claude app's MSIX sandbox, so its folder may be the
+	// sandboxed copy (plugins-shared/appdata.rs). Use the copy with the newest state.json; the
+	// deck's actions go there too, where the mod surely sees them.
+	let rel = PathBuf::from("aideck").join("projects");
+	appdata::newest(&rel.join("state.json"))
+		.and_then(|p| p.parent().map(PathBuf::from))
+		.or_else(|| Some(appdata::local()?.join(rel)))
 }
+
+#[path = "../../../plugins-shared/appdata.rs"]
+mod appdata;
 
 /// The state file and its modified time (epoch ms), if present and parseable.
 pub fn read() -> Option<(State, u64)> {

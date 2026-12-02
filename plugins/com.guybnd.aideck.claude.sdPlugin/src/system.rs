@@ -320,6 +320,33 @@ mod imp {
 		unsafe { Ok(endpoint(which)?.GetMute()?.as_bool()) }
 	}
 
+	/// fork: is the microphone called `name` (as push-to-talk reports it, e.g. "Microphone
+	/// (Maono Fairy)") muted in Windows? No match = the default microphone.
+	pub fn mic_muted(name: &str) -> anyhow::Result<bool> {
+		use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+		use windows::Win32::Media::Audio::DEVICE_STATE_ACTIVE;
+		use windows::Win32::System::Com::STGM_READ;
+		unsafe {
+			let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+			let enumerator: IMMDeviceEnumerator =
+				CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+			let all = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+			for i in 0..all.GetCount()? {
+				let Ok(device) = all.Item(i) else { continue };
+				let friendly = device
+					.OpenPropertyStore(STGM_READ)
+					.and_then(|store| store.GetValue(&PKEY_Device_FriendlyName))
+					.map(|v| v.to_string())
+					.unwrap_or_default();
+				if !name.is_empty() && friendly == name {
+					let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+					return Ok(volume.GetMute()?.as_bool());
+				}
+			}
+		}
+		is_muted(Endpoint::Microphone)
+	}
+
 	#[link(name = "winmm")]
 	unsafe extern "system" {
 		fn PlaySoundW(sound: *const u16, module: isize, flags: u32) -> i32;
@@ -448,6 +475,9 @@ mod imp {
 		anyhow::bail!("mute is only implemented on Windows")
 	}
 	pub fn is_muted(_: Endpoint) -> anyhow::Result<bool> {
+		anyhow::bail!("mute is only implemented on Windows")
+	}
+	pub fn mic_muted(_: &str) -> anyhow::Result<bool> {
 		anyhow::bail!("mute is only implemented on Windows")
 	}
 	pub fn play(_: crate::sound::Play) {}
