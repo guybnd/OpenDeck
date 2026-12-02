@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aideck-claude"
-version = "0.19.1"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "log",
@@ -16,6 +16,8 @@ dependencies = [
  "tiny_http",
  "tokio",
  "windows",
+ "windows-core",
+ "windows-future",
 ]
 
 [[package]]

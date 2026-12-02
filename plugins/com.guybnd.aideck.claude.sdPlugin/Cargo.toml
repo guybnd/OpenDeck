@@ -1,6 +1,6 @@
 [package]
 name = "aideck-claude"
-version = "0.19.1"
+version = "0.20.0"
 authors = ["guybnd"]
 license = "GPL-3.0-or-later"
 edition = "2024"
@@ -19,7 +19,20 @@ tiny_http = "=0.12.0"
 [target.'cfg(windows)'.dependencies]
 # fork: read-only access to Windows' notification database (project threads). MIT, bundled SQLite.
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+# fork: deck pages: media session (WinRT), window thumbnails (GDI/DWM), Task Manager (Shell).
+windows-future = "=0.3.2"
+# fork: the `interface` macro (IPolicyConfig) names windows_core directly.
+windows-core = "=0.62.2"
 windows = { version = "=0.62.2", features = [
+	"Foundation",
+	"Media_Control",
+	"Storage_Streams",
+	"Win32_Devices_FunctionDiscovery",
+	"Win32_Graphics_Dwm",
+	"Win32_Graphics_Gdi",
+	"Win32_Storage_Xps",
+	"Win32_UI_Shell",
+	"Win32_UI_Shell_PropertiesSystem",
 	"Win32_Foundation",
 	"Win32_Media_Audio",
 	"Win32_Media_Audio_Endpoints",
