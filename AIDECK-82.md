@@ -20,6 +20,7 @@ subtasks:
   - AIDECK-84
   - AIDECK-85
   - AIDECK-86
+  - AIDECK-87
 ---
 > **TL;DR:** Three new non-Claude pages on the N3 (PC stats, Media, Windows) drawn on the AI Dock keys, and a right-knob page switcher (press = page mode, turn = swap page, auto-leave after 5 s).
 
