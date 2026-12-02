@@ -189,13 +189,8 @@ pub fn session_tile_with(
 /// fork: how long since an item's last activity ("4m", "2h", "3d"), small at the top centre
 /// between the project mark and the state icon (Guy, 2026-12-03: age on every chat key).
 fn age_mark(age: Option<&str>) -> String {
-	age_mark_at(age, 72)
-}
-
-/// [`age_mark`] centred on `x` (the cloud mark is wider than a project icon).
-fn age_mark_at(age: Option<&str>, x: i32) -> String {
 	age.filter(|a| !a.is_empty())
-		.map(|a| text(x, 34, 24, 700, MUTED, "middle", a))
+		.map(|a| text(72, 34, 24, 700, MUTED, "middle", a))
 		.unwrap_or_default()
 }
 
@@ -280,16 +275,15 @@ pub fn group_tile(
 	} else {
 		MUTED
 	};
-	let mut body = text(72, 56, size, 800, FG, "middle", &word);
+	// fork: the cloud mark goes down first, so the name draws over it (Guy, 2026-12-03).
+	let mut body = if cloud { cloud_mark() } else { String::new() };
+	body.push_str(&text(72, 56, size, 800, FG, "middle", &word));
 	// fork: the project's own icon (icons.rs); state shows as a bar under it.
 	body.push_str(&crate::icons::svg(icon, 72.0, 100.0, 40.0));
 	if colour != MUTED {
 		body.push_str(&format!(
 			r#"<rect x="50" y="126" width="44" height="6" rx="3" fill="{colour}"/>"#
 		));
-	}
-	if cloud {
-		body.push_str(&cloud_mark());
 	}
 	// fork: age of the latest activity inside, bottom right (the icon is centred).
 	if let Some(age) = age.filter(|a| !a.is_empty()) {
@@ -322,10 +316,10 @@ pub fn thread_tile(title: &str, state: State, age: Option<&str>) -> String {
 	let words = Some(phrase(title, 5))
 		.filter(|p| !p.is_empty())
 		.unwrap_or_else(|| "Claude thread".to_owned());
-	let mut body = status_phrase(&words, state, 1.0, false);
-	// A small cloud top-left marks it as a cloud thread.
-	body.push_str(&cloud_mark());
-	body.push_str(&age_mark_at(age, 80));
+	// A small faint cloud top-left marks it as a cloud thread, drawn first so text sits on top.
+	let mut body = cloud_mark();
+	body.push_str(&status_phrase(&words, state, 1.0, false));
+	body.push_str(&age_mark(age));
 	face_with(&body, false, 6)
 }
 
@@ -346,10 +340,11 @@ pub fn thread_tile_marked(
 	face_with(&body, framed, 6)
 }
 
-/// Small cloud, top-left: a Claude (cloud) project or thread.
+/// Small cloud, top-left: a Claude (cloud) project or thread. Faint and drawn before
+/// everything else, so text that reaches the corner reads over it.
 fn cloud_mark() -> String {
 	format!(
-		r#"<path d="M 22 38 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}"/>"#
+		r#"<path d="M 22 38 a 8 8 0 0 1 0 -16 a 11 11 0 0 1 21 -3 a 8 8 0 0 1 3 19 z" fill="{MUTED}" opacity="0.35"/>"#
 	)
 }
 
@@ -1263,5 +1258,43 @@ mod tests {
 			12,
 			"half the segments"
 		);
+	}
+}
+
+#[cfg(test)]
+mod cloud_behind_tests {
+	use super::*;
+
+	fn svg(url: &str) -> String {
+		url.strip_prefix("data:image/svg+xml,")
+			.unwrap()
+			.replace("%3C", "<")
+			.replace("%3E", ">")
+			.replace("%22", "\"")
+	}
+
+	#[test]
+	fn cloud_draws_behind_text() {
+		let icon = crate::icons::auto("x");
+		for key in [
+			svg(&thread_tile(
+				"Audit licences and plan",
+				State::Done,
+				Some("4m"),
+			)),
+			svg(&group_tile(
+				"AI Dock",
+				1,
+				false,
+				true,
+				false,
+				&icon,
+				Some("4m"),
+			)),
+		] {
+			let cloud = key.find("opacity=\"0.35\"").expect("cloud mark");
+			let first_text = key.find("<text").unwrap();
+			assert!(cloud < first_text, "cloud before any text: {key}");
+		}
 	}
 }
