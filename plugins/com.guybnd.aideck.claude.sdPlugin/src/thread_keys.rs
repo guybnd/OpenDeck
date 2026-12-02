@@ -110,6 +110,14 @@ fn poll_once(initial: bool) -> Vec<Thread> {
 	if book.threads != before || !toasts.is_empty() {
 		threads::save(&book);
 	}
+	// fork: forget dismissals the thread has moved past (only once the feed has been read, so
+	// a start without it keeps them).
+	if feed {
+		let mut resolved = RESOLVED.lock().unwrap();
+		if prune_resolved(&mut resolved, &book, now) {
+			crate::resolved::save_threads(&resolved);
+		}
+	}
 	fresh
 }
 
@@ -119,6 +127,7 @@ pub fn spawn() {
 		let (book, had_state) = tokio::task::spawn_blocking(|| {
 			let book = threads::load();
 			let had = book.last_arrival > 0;
+			*RESOLVED.lock().unwrap() = crate::resolved::load_threads();
 			(book, had)
 		})
 		.await
@@ -138,6 +147,8 @@ pub fn spawn() {
 			}
 			// Ages on the keys move too, so redraw every tick (only changed images are sent).
 			redraw().await;
+			// fork: sessions run for a thread follow its title.
+			crate::sync_thread_titles();
 			// fork: the home page's drill-down shows threads too.
 			crate::spawn_redraw();
 		}
@@ -194,9 +205,10 @@ pub async fn redraw() {
 	};
 	// fork: resolved from the project view: off these keys too.
 	let resolved = RESOLVED.lock().unwrap().clone();
+	let now_ms = crate::usage::now_ms();
 	let order: Vec<Thread> = order
 		.into_iter()
-		.filter(|t| !hidden(resolved.get(&t.key).copied(), t.at_ms))
+		.filter(|t| shown(resolved.get(&t.key).copied(), t.at_ms, now_ms))
 		.collect();
 	// Read (here or in the Claude app): its flash or badge goes.
 	for t in order.iter().filter(|t| t.seen) {
@@ -271,22 +283,66 @@ async fn open(instance: &Instance, thread: Thread) {
 }
 
 /// fork: threads resolved from the deck: book key -> their latest activity then. Hidden until
-/// something newer happens on them.
+/// something newer happens on them. Saved (`resolved::save_threads`), so a restart doesn't
+/// bring them back.
 static RESOLVED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+/// fork: threads quiet longer than this stay off the deck (Guy, 2026-12-03: weeks-old chats
+/// still waiting on a card cluttered the projects). They come back with new activity.
+pub const SHOW_MS: u64 = 3 * 24 * 60 * 60 * 1000;
 
 /// Still hidden after being resolved at `resolved_at` (nothing newer since)?
 pub fn hidden(resolved_at: Option<u64>, at_ms: u64) -> bool {
 	resolved_at.is_some_and(|r| at_ms <= r)
 }
 
+/// fork: on the deck: not resolved since its latest activity, and active in [`SHOW_MS`].
+pub fn shown(resolved_at: Option<u64>, at_ms: u64, now_ms: u64) -> bool {
+	!hidden(resolved_at, at_ms) && now_ms.saturating_sub(at_ms) < SHOW_MS
+}
+
+/// fork: drop dismissals that no longer hide anything: the thread has newer activity, or the
+/// dismissal is older than [`SHOW_MS`] (the thread would be off the deck anyway). A thread
+/// missing from the feed keeps its entry: the feed only lists the first few idle threads, so
+/// it may come back.
+fn prune_resolved(resolved: &mut HashMap<String, u64>, book: &Book, now_ms: u64) -> bool {
+	let before = resolved.len();
+	resolved.retain(|key, at| {
+		now_ms.saturating_sub(*at) < SHOW_MS
+			&& book
+				.threads
+				.iter()
+				.find(|t| &t.key == key)
+				.is_none_or(|t| hidden(Some(*at), t.at_ms))
+	});
+	resolved.len() != before
+}
+
+/// fork: the `cmsg_` id of a book entry.
+pub fn thread_id(key: &str) -> Option<String> {
+	find(key).and_then(|t| t.thread_id)
+}
+
+/// fork: a project thread's current title by its `cmsg_` id (for its Remote Control session's key).
+pub fn title_for_thread(thread_id: &str) -> Option<String> {
+	BOOK.lock()
+		.unwrap()
+		.threads
+		.iter()
+		.find(|t| t.thread_id.as_deref() == Some(thread_id))
+		.and_then(|t| t.title.clone())
+		.filter(|t| !t.is_empty())
+}
+
 /// fork: threads for the home page's drill-down, from what the keys show.
 pub fn infos() -> Vec<crate::nav::ThreadInfo> {
 	let resolved = RESOLVED.lock().unwrap().clone();
+	let now = crate::usage::now_ms();
 	BOOK.lock()
 		.unwrap()
 		.ordered()
 		.iter()
-		.filter(|t| !hidden(resolved.get(&t.key).copied(), t.at_ms))
+		.filter(|t| shown(resolved.get(&t.key).copied(), t.at_ms, now))
 		.map(|t| crate::nav::ThreadInfo {
 			key: t.key.clone(),
 			project: t.project.clone(),
@@ -315,10 +371,12 @@ pub fn resolve(key: &str) -> bool {
 	let Some(thread) = find(key) else {
 		return false;
 	};
-	RESOLVED
-		.lock()
-		.unwrap()
-		.insert(thread.key.clone(), thread.at_ms);
+	let saved = {
+		let mut resolved = RESOLVED.lock().unwrap();
+		resolved.insert(thread.key.clone(), thread.at_ms);
+		resolved.clone()
+	};
+	crate::resolved::save_threads(&saved);
 	crate::notify::clear(&crate::notify::Target::Project(thread.key.clone()));
 	{
 		let mut book = BOOK.lock().unwrap();
@@ -356,6 +414,20 @@ fn nav_state(t: &Thread) -> crate::sessions::State {
 	}
 }
 
+/// fork: a key's age label: time since the last activity, none while working (the state
+/// says it's live) or when unknown.
+pub fn age_label(now_ms: u64, at_ms: u64, working: bool) -> Option<String> {
+	(!working && at_ms > 0).then(|| age(now_ms, at_ms))
+}
+
+fn key_age(t: &Thread) -> Option<String> {
+	age_label(
+		crate::usage::now_ms(),
+		t.at_ms,
+		nav_state(t) == crate::sessions::State::Working,
+	)
+}
+
 /// fork: drill-down key for a thread (title word + state icon), with its flash / badge.
 pub fn nav_tile(key: &str) -> String {
 	match find(key) {
@@ -363,6 +435,7 @@ pub fn nav_tile(key: &str) -> String {
 			crate::render_home::thread_tile(
 				t.title.as_deref().unwrap_or(&t.project),
 				nav_state(&t),
+				key_age(&t).as_deref(),
 			),
 			&crate::notify::Target::Project(t.key.clone()),
 		),
@@ -379,6 +452,7 @@ pub fn nav_tile_marked(key: &str, framed: bool, icon: &crate::icons::Icon) -> St
 				nav_state(&t),
 				framed,
 				icon,
+				key_age(&t).as_deref(),
 			),
 			&crate::notify::Target::Project(t.key.clone()),
 		),
@@ -821,6 +895,55 @@ mod tests {
 		assert!(hidden(Some(5), 5));
 		assert!(hidden(Some(5), 3));
 		assert!(!hidden(Some(5), 6), "new activity brings it back");
+		let now = 10 * SHOW_MS;
+		assert!(shown(None, now - 1_000, now));
+		assert!(
+			!shown(None, now - SHOW_MS, now),
+			"quiet for days: off the deck"
+		);
+		assert!(!shown(Some(now - 1_000), now - 1_000, now));
+	}
+
+	#[test]
+	fn dismissals_last_until_new_activity() {
+		let now = 10 * SHOW_MS;
+		let mut book = Book::default();
+		for (key, at) in [("a", now - 5_000), ("b", now - 5_000)] {
+			let mut t = thread(Kind::Update, true);
+			t.key = key.into();
+			t.at_ms = at;
+			book.threads.push(t);
+		}
+		let mut resolved: HashMap<String, u64> = [
+			("a".to_owned(), now - 5_000),
+			("b".to_owned(), now - 9_000),
+			("gone".to_owned(), now - 5_000),
+			("old".to_owned(), now - SHOW_MS - 1),
+		]
+		.into();
+		assert!(prune_resolved(&mut resolved, &book, now));
+		let mut kept: Vec<&String> = resolved.keys().collect();
+		kept.sort();
+		assert_eq!(
+			kept,
+			["a", "gone"],
+			"b moved on, old expired; a missing thread keeps its entry"
+		);
+		assert!(!prune_resolved(&mut resolved, &book, now));
+	}
+
+	#[test]
+	fn ages_on_keys() {
+		assert_eq!(
+			age_label(10 * 60_000, 6 * 60_000, false).as_deref(),
+			Some("4m")
+		);
+		assert_eq!(
+			age_label(10 * 60_000, 6 * 60_000, true),
+			None,
+			"working: live"
+		);
+		assert_eq!(age_label(10 * 60_000, 0, false), None);
 	}
 
 	fn thread(kind: Kind, seen: bool) -> Thread {

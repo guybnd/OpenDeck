@@ -573,6 +573,7 @@ mod tests {
 			state: State::Waiting,
 			title: None,
 			topic: None,
+			thread: None,
 			activity: None,
 			last_event: Instant::now(),
 			since: Instant::now(),

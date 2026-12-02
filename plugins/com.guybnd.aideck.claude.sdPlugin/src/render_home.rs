@@ -183,7 +183,20 @@ pub fn session_tile_with(
 	dim: bool,
 	queued: Option<&str>,
 ) -> String {
-	session_tile_marked(session, pending, selected, dim, queued, None)
+	session_tile_marked(session, pending, selected, dim, queued, None, None)
+}
+
+/// fork: how long since an item's last activity ("4m", "2h", "3d"), small at the top centre
+/// between the project mark and the state icon (Guy, 2026-12-03: age on every chat key).
+fn age_mark(age: Option<&str>) -> String {
+	age_mark_at(age, 72)
+}
+
+/// [`age_mark`] centred on `x` (the cloud mark is wider than a project icon).
+fn age_mark_at(age: Option<&str>, x: i32) -> String {
+	age.filter(|a| !a.is_empty())
+		.map(|a| text(x, 34, 24, 700, MUTED, "middle", a))
+		.unwrap_or_default()
 }
 
 /// fork: [`session_tile_with`] plus its project's icon in the top-left corner (`icon`).
@@ -194,6 +207,7 @@ pub fn session_tile_marked(
 	dim: bool,
 	queued: Option<&str>,
 	icon: Option<&crate::icons::Icon>,
+	age: Option<&str>,
 ) -> String {
 	let words = match pending {
 		Some("answer") => "Answer its question".to_owned(),
@@ -210,6 +224,7 @@ pub fn session_tile_marked(
 	if let Some(icon) = icon {
 		body.push_str(&corner_mark(icon, selected));
 	}
+	body.push_str(&age_mark(age));
 	face_with(&body, selected, 6)
 }
 
@@ -243,6 +258,7 @@ pub fn group_tile(
 	cloud: bool,
 	framed: bool,
 	icon: &crate::icons::Icon,
+	age: Option<&str>,
 ) -> String {
 	// A short name reads best whole ("AI Dock", "aideck"); else its first real word.
 	let word = if name.chars().count() <= 8 {
@@ -275,6 +291,10 @@ pub fn group_tile(
 	if cloud {
 		body.push_str(&cloud_mark());
 	}
+	// fork: age of the latest activity inside, bottom right (the icon is centred).
+	if let Some(age) = age.filter(|a| !a.is_empty()) {
+		body.push_str(&text(128, 134, 22, 700, MUTED, "end", age));
+	}
 	if needs > 0 {
 		let n = if needs > 9 {
 			"9+".to_owned()
@@ -298,13 +318,14 @@ pub fn group_tile(
 }
 
 /// fork: drill-down key for a Claude project thread: 3-5 words + state outline/icon + a small cloud.
-pub fn thread_tile(title: &str, state: State) -> String {
+pub fn thread_tile(title: &str, state: State, age: Option<&str>) -> String {
 	let words = Some(phrase(title, 5))
 		.filter(|p| !p.is_empty())
 		.unwrap_or_else(|| "Claude thread".to_owned());
 	let mut body = status_phrase(&words, state, 1.0, false);
 	// A small cloud top-left marks it as a cloud thread.
 	body.push_str(&cloud_mark());
+	body.push_str(&age_mark_at(age, 80));
 	face_with(&body, false, 6)
 }
 
@@ -314,12 +335,14 @@ pub fn thread_tile_marked(
 	state: State,
 	framed: bool,
 	icon: &crate::icons::Icon,
+	age: Option<&str>,
 ) -> String {
 	let words = Some(phrase(title, 5))
 		.filter(|p| !p.is_empty())
 		.unwrap_or_else(|| "Claude thread".to_owned());
 	let mut body = status_phrase(&words, state, 1.0, framed);
 	body.push_str(&corner_mark(icon, framed));
+	body.push_str(&age_mark(age));
 	face_with(&body, framed, 6)
 }
 
@@ -881,6 +904,7 @@ mod tests {
 			state,
 			title: Some("Price & bug".into()),
 			topic: None,
+			thread: None,
 			activity: Some("Bash npm test".into()),
 			last_event: Instant::now(),
 			since: Instant::now(),

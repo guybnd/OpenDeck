@@ -466,13 +466,32 @@ fn refresh_titles(retry: bool) {
 		let mut changed = false;
 		for id in todo {
 			if let Some(found) = desktop::desktop_session(&id) {
-				changed |= STORE.lock().unwrap().set_title(&id, found.title);
+				let mut store = STORE.lock().unwrap();
+				changed |= store.set_thread(&id, found.thread_id());
+				changed |= store.set_title(&id, found.title);
 			}
 		}
+		changed |= sync_thread_titles();
 		if changed {
 			spawn_redraw();
 		}
 	});
+}
+
+/// fork: a session run for a project thread (Remote Control) is named after the thread's
+/// current title. The app's own title for it is the placeholder or a copy taken once, and
+/// the first prompt is the brief, so its key used to show the wrong words. Returns true if
+/// any title changed.
+pub(crate) fn sync_thread_titles() -> bool {
+	let pairs = STORE.lock().unwrap().threads();
+	let titles: Vec<(String, String)> = pairs
+		.into_iter()
+		.filter_map(|(id, thread)| Some((id, thread_keys::title_for_thread(&thread)?)))
+		.collect();
+	let mut store = STORE.lock().unwrap();
+	titles.into_iter().fold(false, |changed, (id, title)| {
+		store.set_title(&id, Some(title)) || changed
+	})
 }
 
 /// A redraw is already queued (see [`spawn_redraw`]).
@@ -1719,7 +1738,12 @@ fn home_selected(sessions: &[sessions::Session]) -> Option<sessions::Session> {
 
 /// fork: drill-down projects: local sessions by repo folder, plus Claude project threads.
 fn nav_groups(sessions: &[sessions::Session]) -> Vec<nav::Group> {
-	nav::groups(sessions, &thread_keys::infos())
+	nav::groups(
+		sessions,
+		&thread_keys::infos(),
+		Instant::now(),
+		usage::now_ms(),
+	)
 }
 
 /// How long since the deck was last touched (None = never).
@@ -2105,8 +2129,16 @@ fn nav_image(
 		nav::Cell::Group { index, framed } => {
 			let g = &groups[*index];
 			let icon = icons::for_project(&g.id, &g.name);
-			let image =
-				render_home::group_tile(&g.name, g.needs, g.working, g.cloud, *framed, &icon);
+			let age = thread_keys::age_label(usage::now_ms(), g.at_ms, g.working);
+			let image = render_home::group_tile(
+				&g.name,
+				g.needs,
+				g.working,
+				g.cloud,
+				*framed,
+				&icon,
+				age.as_deref(),
+			);
 			// Notification flash / badge of anything inside shows on the project.
 			let now = Instant::now();
 			let mark = g.items.iter().find_map(|item| {
@@ -2134,6 +2166,12 @@ fn nav_image(
 					dim,
 					followup::queued_for(&s.id).as_deref(),
 					item_icon(groups, &nav::Item::Session(s.id.clone())).as_ref(),
+					thread_keys::age_label(
+						usage::now_ms(),
+						nav::session_ms(s, Instant::now(), usage::now_ms()),
+						s.state == sessions::State::Working,
+					)
+					.as_deref(),
 				),
 				&notify::Target::Session(s.id.clone()),
 			),
@@ -2416,7 +2454,28 @@ async fn run_project_act(instance: &Instance, act: home::Act, row: ProjectRow) {
 			redraw().await;
 		}
 		(Act::Resolve, nav::Item::Thread(key)) => {
+			// fork: its Remote Control session on this PC goes too (back when prompted again).
+			let thread_id = thread_keys::thread_id(&key);
 			ok(thread_keys::resolve(&key)).await;
+			if let Some(thread_id) = thread_id {
+				let resolved = {
+					let mut store = STORE.lock().unwrap();
+					let ids: Vec<String> = store
+						.threads()
+						.into_iter()
+						.filter(|(_, t)| *t == thread_id)
+						.map(|(id, _)| id)
+						.collect();
+					for id in &ids {
+						store.resolve(id);
+						notify::clear(&notify::Target::Session(id.clone()));
+					}
+					(!ids.is_empty()).then(|| store.resolved())
+				};
+				if let Some(resolved) = resolved {
+					tokio::task::spawn_blocking(move || resolved::save(&resolved));
+				}
+			}
 			redraw().await;
 		}
 		_ => {}
