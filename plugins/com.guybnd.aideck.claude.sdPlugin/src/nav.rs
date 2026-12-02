@@ -4,7 +4,7 @@
 //! - Overview: top row = projects (repo folders, plus Claude projects from the relay) with a
 //!   count of what needs you; bottom row = what's inside the framed one.
 //! - Project view (left knob turn, or a project key): top row = the project's sessions/threads,
-//!   needs-action first then most recent, framed one moved by the big knob (wraps, pages the
+//!   most recent activity first (Guy, 2026-12-03: one order everywhere), framed one moved by the big knob (wraps, pages the
 //!   row); bottom row = Chat / contextual / Resolve for the framed one.
 //! - Session: pressed a session key. Top row as the project view, bottom row = its actions
 //!   (and its prompts take over the page).
@@ -58,6 +58,8 @@ pub struct Group {
 	pub needs: usize,
 	pub working: bool,
 	pub cloud: bool,
+	/// Latest activity of anything inside, epoch ms (projects are ordered by it).
+	pub at_ms: u64,
 	/// Where its Chat key goes: the repo folder (local) or the `chan_…` id (cloud).
 	pub open: String,
 }
@@ -98,23 +100,27 @@ fn needs(s: &Session) -> bool {
 	s.state == State::Waiting
 }
 
-/// Needs-action rank of a session: needs you, then finished unread, then the rest.
-fn rank(s: &Session) -> u8 {
-	match s.state {
-		State::Waiting => 0,
-		State::Done => 1,
-		_ => 2,
-	}
+/// A session's latest activity as epoch ms (`now` is `now_ms`).
+pub fn session_ms(s: &Session, now: Instant, now_ms: u64) -> u64 {
+	now_ms.saturating_sub(now.saturating_duration_since(s.last_event).as_millis() as u64)
 }
 
-/// Projects, most urgent first: something needs you, then something working, then by name.
-/// Items inside: needs action first, then most recent activity.
-pub fn groups(sessions: &[Session], threads: &[ThreadInfo]) -> Vec<Group> {
+/// Projects and the items inside them, most recent activity first (Guy, 2026-12-03: one
+/// order, so keys don't jump between "needs you" and "recent"; what needs you shows in colour
+/// and the count badge). Ties keep name / id order so equal times don't flicker.
+pub fn groups(
+	sessions: &[Session],
+	threads: &[ThreadInfo],
+	now: Instant,
+	now_ms: u64,
+) -> Vec<Group> {
 	let mut out: Vec<Group> = Vec::new();
-	let mut local: Vec<&Session> = crate::home::order(sessions);
-	// Stable: equal rank and time keep the home page's order.
-	local.sort_by_key(|s| (rank(s), std::cmp::Reverse(s.last_event)));
-	for s in local {
+	let mut local: Vec<(&Session, u64)> = sessions
+		.iter()
+		.map(|s| (s, session_ms(s, now, now_ms)))
+		.collect();
+	local.sort_by(|(a, at), (b, bt)| bt.cmp(at).then_with(|| a.id.cmp(&b.id)));
+	for (s, at_ms) in local {
 		let name = project_of(&s.cwd);
 		let id = format!("local:{}", name.to_lowercase());
 		let g = match out.iter_mut().find(|g| g.id == id) {
@@ -127,6 +133,7 @@ pub fn groups(sessions: &[Session], threads: &[ThreadInfo]) -> Vec<Group> {
 					needs: 0,
 					working: false,
 					cloud: false,
+					at_ms: 0,
 					open: project_root(&s.cwd),
 				});
 				out.last_mut().unwrap()
@@ -135,9 +142,10 @@ pub fn groups(sessions: &[Session], threads: &[ThreadInfo]) -> Vec<Group> {
 		g.items.push(Item::Session(s.id.clone()));
 		g.needs += needs(s) as usize;
 		g.working |= s.state == State::Working;
+		g.at_ms = g.at_ms.max(at_ms);
 	}
 	let mut ordered: Vec<&ThreadInfo> = threads.iter().collect();
-	ordered.sort_by_key(|t| (!t.needs, std::cmp::Reverse(t.at_ms)));
+	ordered.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then_with(|| a.key.cmp(&b.key)));
 	for t in ordered {
 		let id = format!("cloud:{}", t.project.to_lowercase());
 		let g = match out.iter_mut().find(|g| g.id == id) {
@@ -150,6 +158,7 @@ pub fn groups(sessions: &[Session], threads: &[ThreadInfo]) -> Vec<Group> {
 					needs: 0,
 					working: false,
 					cloud: true,
+					at_ms: 0,
 					open: t.project_id.clone(),
 				});
 				out.last_mut().unwrap()
@@ -158,13 +167,12 @@ pub fn groups(sessions: &[Session], threads: &[ThreadInfo]) -> Vec<Group> {
 		g.items.push(Item::Thread(t.key.clone()));
 		g.needs += t.needs as usize;
 		g.working |= t.working;
+		g.at_ms = g.at_ms.max(t.at_ms);
 	}
 	out.sort_by(|a, b| {
-		(a.needs == 0, !a.working, a.name.to_lowercase()).cmp(&(
-			b.needs == 0,
-			!b.working,
-			b.name.to_lowercase(),
-		))
+		b.at_ms
+			.cmp(&a.at_ms)
+			.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
 	});
 	out
 }
@@ -535,6 +543,16 @@ mod tests {
 		}
 	}
 
+	/// [`groups`] an hour after the test events (so later events are more recent).
+	fn groups_now(sessions: &[Session], threads: &[ThreadInfo]) -> Vec<Group> {
+		groups(
+			sessions,
+			threads,
+			Instant::now() + Duration::from_secs(3600),
+			100_000_000,
+		)
+	}
+
 	fn s(id: &str) -> Item {
 		Item::Session(id.into())
 	}
@@ -560,30 +578,32 @@ mod tests {
 	}
 
 	#[test]
-	fn groups_by_repo_needy_first() {
+	fn groups_by_repo_most_recent_first() {
 		let s = store(&[
 			("UserPromptSubmit", "a1", r"E:\Git\aideck"),
 			("Stop", "w1", r"E:\Git\woke"),
 			("Notification", "r1", r"E:\Git\rooftap"),
 			("Notification", "a2", r"E:\Git\aideck\.worktrees\modes"),
 		]);
-		let g = groups(s.sessions(), &[thread("t1", "AI Dock", false, 1)]);
+		let g = groups_now(s.sessions(), &[thread("t1", "AI Dock", false, 1)]);
 		let names: Vec<&str> = g.iter().map(|g| g.name.as_str()).collect();
-		assert_eq!(names, ["aideck", "rooftap", "AI Dock", "woke"]);
+		assert_eq!(names, ["aideck", "rooftap", "woke", "AI Dock"]);
 		assert_eq!(g[0].needs, 1);
 		assert_eq!(
 			g[0].items,
 			[Item::Session("a2".into()), Item::Session("a1".into())],
-			"needy session first"
+			"latest session first"
 		);
 		assert_eq!(g[0].open, r"E:\Git\aideck");
-		assert!(g[2].cloud);
-		assert_eq!(g[2].open, "chan_AI Dock");
-		assert_eq!(g[2].items, [Item::Thread("t1".into())]);
+		assert!(g[0].at_ms > g[1].at_ms);
+		assert!(g[3].cloud);
+		assert_eq!(g[3].open, "chan_AI Dock");
+		assert_eq!(g[3].at_ms, 1);
+		assert_eq!(g[3].items, [Item::Thread("t1".into())]);
 	}
 
 	#[test]
-	fn items_needs_action_then_most_recent() {
+	fn items_most_recent_first() {
 		let st = store(&[
 			("Stop", "old_done", r"E:\Git\a"),
 			("SessionStart", "old_idle", r"E:\Git\a"),
@@ -592,19 +612,19 @@ mod tests {
 			("UserPromptSubmit", "working", r"E:\Git\a"),
 			("Stop", "new_done", r"E:\Git\a"),
 		]);
-		let g = groups(st.sessions(), &[]);
+		let g = groups_now(st.sessions(), &[]);
 		assert_eq!(
 			g[0].items,
 			[
-				s("needy"),
 				s("new_done"),
-				s("old_done"),
 				s("working"),
 				s("new_idle"),
-				s("old_idle")
+				s("needy"),
+				s("old_idle"),
+				s("old_done")
 			]
 		);
-		let t = groups(
+		let t = groups_now(
 			&[],
 			&[
 				thread("old", "P", false, 1),
@@ -615,9 +635,9 @@ mod tests {
 		assert_eq!(
 			t[0].items,
 			[
-				Item::Thread("needs".into()),
 				Item::Thread("new".into()),
-				Item::Thread("old".into())
+				Item::Thread("old".into()),
+				Item::Thread("needs".into())
 			]
 		);
 	}
@@ -625,11 +645,11 @@ mod tests {
 	#[test]
 	fn left_knob_opens_project_view() {
 		let st = store(&[
+			("Stop", "b1", r"E:\Git\b"),
 			("Stop", "a1", r"E:\Git\a"),
 			("Stop", "a2", r"E:\Git\a"),
-			("Stop", "b1", r"E:\Git\b"),
 		]);
-		let g = groups(st.sessions(), &[]);
+		let g = groups_now(st.sessions(), &[]);
 		let mut nav = Nav::default();
 		nav.turn_groups(&g, 1);
 		assert_eq!(nav.level, Level::Project);
@@ -678,7 +698,7 @@ mod tests {
 			("Stop", "a2", r"E:\Git\a"),
 			("Stop", "a1", r"E:\Git\a"),
 		]);
-		let g = groups(st.sessions(), &[]);
+		let g = groups_now(st.sessions(), &[]);
 		let mut nav = Nav::default();
 		nav.pick_group(&g, 0);
 		assert_eq!(nav.framed_item(&g), Some(s("a1")));
@@ -709,11 +729,11 @@ mod tests {
 	#[test]
 	fn back_session_project_overview() {
 		let st = store(&[
+			("Stop", "w1", r"E:\Git\woke"),
 			("UserPromptSubmit", "a1", r"E:\Git\aideck"),
 			("Stop", "a2", r"E:\Git\aideck"),
-			("Stop", "w1", r"E:\Git\woke"),
 		]);
-		let g = groups(st.sessions(), &[]);
+		let g = groups_now(st.sessions(), &[]);
 		let mut nav = Nav::default();
 		// Overview: top = projects, bottom = its items.
 		assert_eq!(
@@ -729,7 +749,7 @@ mod tests {
 				item: s("a2"),
 				framed: false
 			},
-			"done before working"
+			"most recent first"
 		);
 		nav.pick_group(&g, 0);
 		nav.enter(&g, "a1");
@@ -812,7 +832,7 @@ mod tests {
 	#[test]
 	fn gone_things_resolve() {
 		let st = store(&[("Stop", "a1", r"E:\Git\a")]);
-		let g = groups(st.sessions(), &[]);
+		let g = groups_now(st.sessions(), &[]);
 		let mut nav = Nav {
 			level: Level::Session,
 			group: Some("local:a".into()),

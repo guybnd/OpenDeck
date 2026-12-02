@@ -46,6 +46,12 @@ pub struct DesktopSession {
 }
 
 impl DesktopSession {
+	/// fork: the project thread's `cmsg_` id, when this session runs one.
+	pub fn thread_id(&self) -> Option<String> {
+		let url = self.thread_url.as_deref()?;
+		Some(url[url.find("?thread=")? + 8..].to_owned()).filter(|t| t.starts_with("cmsg_"))
+	}
+
 	/// Where a press goes: the project thread if it is one, else the session.
 	pub fn url(&self) -> String {
 		self.thread_url
@@ -417,6 +423,21 @@ mod tests {
 			thread_url: None,
 		};
 		assert_eq!(s.url(), "claude://code/continue?session=local_x");
+	}
+
+	#[test]
+	fn thread_ids_from_urls() {
+		let mut d = DesktopSession {
+			local_id: "local_1".into(),
+			title: None,
+			thread_url: thread_url("cmsg_01LrQmRCUprLC9gPPMHTigccABCD"),
+		};
+		assert_eq!(
+			d.thread_id().as_deref(),
+			Some("cmsg_01LrQmRCUprLC9gPPMHTigccABCD")
+		);
+		d.thread_url = None;
+		assert_eq!(d.thread_id(), None);
 	}
 
 	#[test]

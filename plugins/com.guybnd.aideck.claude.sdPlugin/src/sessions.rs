@@ -52,6 +52,9 @@ pub struct Session {
 	pub title: Option<String>,
 	/// First thing you asked it (short), the name when the app has no title.
 	pub topic: Option<String>,
+	/// fork: the project thread (`cmsg_…`) this session runs for over Remote Control. Its key
+	/// shows the thread's title, not the brief it was started with.
+	pub thread: Option<String>,
 	/// What it's doing right now ("Bash npm test", "Thinking"), for the home tiles.
 	pub activity: Option<String>,
 	#[serde(skip)]
@@ -154,6 +157,7 @@ impl Store {
 					state: State::Idle,
 					title: None,
 					topic: None,
+					thread: None,
 					activity: None,
 					last_event: now,
 					since: now,
@@ -248,6 +252,7 @@ impl Store {
 			state: r.state,
 			title: None,
 			topic: r.topic,
+			thread: None,
 			activity: None,
 			last_event: then,
 			since: then,
@@ -283,6 +288,25 @@ impl Store {
 			}
 			_ => false,
 		}
+	}
+
+	/// fork: the project thread a session runs for. Returns true if it changed.
+	pub fn set_thread(&mut self, id: &str, thread: Option<String>) -> bool {
+		match self.sessions.iter_mut().find(|s| s.id == id) {
+			Some(s) if s.thread != thread => {
+				s.thread = thread;
+				true
+			}
+			_ => false,
+		}
+	}
+
+	/// fork: (session id, thread id) for sessions that run a project thread.
+	pub fn threads(&self) -> Vec<(String, String)> {
+		self.sessions
+			.iter()
+			.filter_map(|s| Some((s.id.clone(), s.thread.clone()?)))
+			.collect()
 	}
 
 	/// You looked at it: a finished session goes back to idle.
@@ -606,6 +630,9 @@ mod tests {
 			Some("fix the deck"),
 			"envelopes are not prompts"
 		);
+		assert!(s.set_thread("a", Some("cmsg_x".into())));
+		assert!(!s.set_thread("a", Some("cmsg_x".into())));
+		assert_eq!(s.threads(), [("a".to_owned(), "cmsg_x".to_owned())]);
 		s.set_title("a", Some("Deck dropout".into()));
 		assert_eq!(
 			s.sessions()[0].name(),
