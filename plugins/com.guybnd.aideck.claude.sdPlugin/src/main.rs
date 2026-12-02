@@ -15,6 +15,7 @@ mod menu;
 mod nav; // fork: folder drill-down on the home page
 mod notify; // fork: notification settings
 mod notify_key;
+mod pages; // fork: deck pages (PC stats, Media, Windows) + right-knob switcher
 mod permissions;
 mod projects; // fork: live project threads from the aideck-projects mod
 mod prompt_text;
@@ -1063,6 +1064,18 @@ impl Action for ScrollAction {
 			redraw().await;
 			return Ok(());
 		}
+		// fork: deck pages: sparkline window / app volume / window selection.
+		if pages::SHOWN.load(Ordering::Relaxed) {
+			touched();
+			let page = pages::visible();
+			let _ = tokio::task::spawn_blocking(move || {
+				pages::big_turn(page, ticks as i64, Instant::now())
+			})
+			.await;
+			redraw().await;
+			redraw_after(pages::media::OVERLAY);
+			return Ok(());
+		}
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		if HOME_VISIBLE.load(Ordering::Relaxed) && turn_strip_page(ticks.signum() as i64) {
 			redraw().await;
@@ -1107,6 +1120,12 @@ impl Action for ScrollAction {
 	}
 
 	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		// fork: deck pages: Task Manager / play-pause / switch to the framed window.
+		if pages::SHOWN.load(Ordering::Relaxed) {
+			touched();
+			page_press(instance, pages::big_press(pages::visible())).await;
+			return Ok(());
+		}
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		let target = if HOME_VISIBLE.load(Ordering::Relaxed) {
 			home_selected(&sessions)
@@ -1583,6 +1602,15 @@ impl<const M: bool> Action for AudioAction<M> {
 			redraw().await;
 			return Ok(());
 		}
+		// fork: right knob in page mode swaps pages.
+		if !M
+			&& HOME_VISIBLE.load(Ordering::Relaxed)
+			&& pages::turn_mode(ticks as i64, Instant::now())
+		{
+			touched();
+			page_changed().await;
+			return Ok(());
+		}
 		if let Some((level, muted)) = audio(instance, move || {
 			let level = system::change_volume(Self::endpoint(), ticks, VOLUME_STEP)?;
 			Ok((level, system::is_muted(Self::endpoint()).unwrap_or(false)))
@@ -1595,6 +1623,14 @@ impl<const M: bool> Action for AudioAction<M> {
 	}
 
 	async fn dial_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		// fork: right knob press on the AI Dock profile = page mode (speaker mute moved to the
+		// Media page: hold the output key). Elsewhere it still mutes.
+		if !M && HOME_VISIBLE.load(Ordering::Relaxed) {
+			touched();
+			pages::press_mode(Instant::now());
+			page_changed().await;
+			return Ok(());
+		}
 		if let Some(muted) = audio(instance, || system::toggle_mute(Self::endpoint())).await {
 			show_hud(home::Hud::new(
 				Self::hud_title(),
@@ -1859,10 +1895,27 @@ async fn put(instance: &Instance, image: String, sent: &mut HashMap<String, Stri
 
 async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, String>) {
 	if !HOME_VISIBLE.load(Ordering::Relaxed) && visible_instances(HOME_SLOT).await.is_empty() {
+		pages::SHOWN.store(false, Ordering::Relaxed); // fork
 		return;
 	}
 	let dim = BREATH.load(Ordering::Relaxed);
 	let (takeover, takeover_name) = current_takeover(sessions);
+	// fork: deck pages draw on these six keys; prompts, questions and talk still take over.
+	let takes_over = matches!(
+		takeover,
+		home::Takeover::Approval { .. }
+			| home::Takeover::Question { .. }
+			| home::Takeover::Choice { .. }
+			| home::Takeover::Talk { .. }
+	);
+	let page_banner = pages::banner(Instant::now())
+		.filter(|_| !takes_over)
+		.map(pages::banner_images);
+	if pages::current() != pages::Page::AiDock && !takes_over {
+		redraw_page(page_banner, sent).await;
+		return;
+	}
+	pages::SHOWN.store(false, Ordering::Relaxed);
 	if takeover == home::Takeover::None {
 		STRIP_SHOWN.lock().unwrap().clear();
 	}
@@ -1910,9 +1963,11 @@ async fn redraw_home(sessions: &[sessions::Session], sent: &mut HashMap<String, 
 			.zip(nav.top(&groups, keys.len(), peek))
 			.enumerate()
 		{
-			let image = match &cell {
-				nav::Cell::Empty => render_home::empty_tile(hooks || i > 0),
-				_ => nav_image(&cell, &groups, sessions, dim),
+			let image = match (&page_banner, &cell) {
+				// fork: landing on AI Dock in page mode: its name on the top row.
+				(Some(banner), _) => banner[i.min(2)].clone(),
+				(None, nav::Cell::Empty) => render_home::empty_tile(hooks || i > 0),
+				(None, _) => nav_image(&cell, &groups, sessions, dim),
 			};
 			slot_map.insert(instance.instance_id.clone(), Some(cell));
 			put(instance, image, sent).await;
@@ -2506,6 +2561,19 @@ impl Action for HomeSlotAction {
 
 	async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		touched();
+		// fork: a deck page shows: its top-row key.
+		if pages::SHOWN.load(Ordering::Relaxed) {
+			let index = keys_by_device(HOME_SLOT)
+				.await
+				.iter()
+				.find_map(|keys| {
+					keys.iter()
+						.position(|k| k.instance_id == instance.instance_id)
+				})
+				.unwrap_or(0);
+			page_press(instance, pages::key_up(index, Instant::now())).await;
+			return Ok(());
+		}
 		let shown = HOME_SLOTS
 			.lock()
 			.unwrap()
@@ -2611,8 +2679,22 @@ impl<const K: u8> Action for HomeActAction<K> {
 		Ok(())
 	}
 
+	async fn key_down(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		// fork: deck pages time holds (Media: hold the output key = mute speakers).
+		if pages::SHOWN.load(Ordering::Relaxed) {
+			pages::key_down(3 + K as usize, Instant::now());
+		}
+		Ok(())
+	}
+
 	// On release, like Who Needs Me: a page switch mustn't hand this press's key-up to a new key.
 	async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+		// fork: a deck page shows: its bottom-row key.
+		if pages::SHOWN.load(Ordering::Relaxed) {
+			touched();
+			page_press(instance, pages::key_up(3 + K as usize, Instant::now())).await;
+			return Ok(());
+		}
 		if dismiss_hud() {
 			redraw().await;
 			return Ok(());
@@ -2750,6 +2832,10 @@ impl Action for SteerAction {
 			redraw().await;
 			return Ok(());
 		}
+		// fork: on a deck page the left knob only goes home (press).
+		if pages::SHOWN.load(Ordering::Relaxed) {
+			return Ok(());
+		}
 		let sessions = STORE.lock().unwrap().sessions().to_vec();
 		let groups = nav_groups(&sessions);
 		NAV.lock().unwrap().turn_groups(&groups, ticks as i64);
@@ -2771,6 +2857,11 @@ impl Action for SteerAction {
 	async fn dial_down(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
 		touched();
 		*PEEK_UNTIL.lock().unwrap() = None;
+		// fork: left knob press = back to AI Dock from a deck page.
+		if pages::go_home() {
+			redraw().await;
+			return Ok(());
+		}
 		NAV.lock().unwrap().back();
 		redraw().await;
 		Ok(())
@@ -2841,6 +2932,7 @@ impl global_events::GlobalEventHandler for GlobalHandler {
 		event: global_events::DidReceiveGlobalSettingsEvent,
 	) -> OpenActionResult<()> {
 		icons::set_overrides(&event.payload.settings);
+		pages::set_off(&event.payload.settings); // fork
 		spawn_redraw();
 		Ok(())
 	}
@@ -3005,6 +3097,10 @@ fn cli(args: &[String]) -> Option<i32> {
 		println!("{}", usage_json());
 		eprintln!("read in {} ms", started.elapsed().as_millis());
 		return Some(0);
+	}
+	// fork: deck pages: poll each page once and print (and optionally draw) what it shows.
+	if command == "pages" {
+		return Some(pages::cli(args.get(2).map(String::as_str)));
 	}
 	// fork: put the cursor in the Claude app's prompt box (what a session key press does).
 	if command == "focus-prompt" {
@@ -3203,6 +3299,15 @@ async fn main() -> OpenActionResult<()> {
 		}
 	});
 
+	// fork: deck pages: poll the page that shows (only that one), about once a second.
+	tokio::spawn(async {
+		let mut tick = tokio::time::interval(Duration::from_secs(1));
+		loop {
+			tick.tick().await;
+			page_tick().await;
+		}
+	});
+
 	// fork: project icon overrides live in the plugin's global settings.
 	global_events::set_global_event_handler(&GlobalHandler);
 	let _ = permissions::ON_CHANGE.set(spawn_redraw);
@@ -3259,4 +3364,84 @@ async fn main() -> OpenActionResult<()> {
 	register_action(thread_keys::ThreadsAction).await;
 
 	run(args).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// fork: deck pages (PC stats, Media, Windows) and the right-knob switcher. See pages/mod.rs.
+
+/// Draw the current page on the AI Dock keys (top row = `banner` while it shows).
+async fn redraw_page(banner: Option<Vec<String>>, sent: &mut HashMap<String, String>) {
+	pages::SHOWN.store(true, Ordering::Relaxed);
+	let hud = current_hud().map(|h| render_home::hud(&h, 3));
+	let mut images = pages::images(pages::current(), Instant::now(), hud);
+	if let Some(banner) = banner {
+		images.splice(0..3, banner);
+	}
+	let mut slot_map = HashMap::new();
+	for keys in keys_by_device(HOME_SLOT).await {
+		for (instance, image) in keys.iter().zip(&images[..3]) {
+			slot_map.insert(instance.instance_id.clone(), None);
+			put(instance, image.clone(), sent).await;
+		}
+	}
+	*HOME_SLOTS.lock().unwrap() = slot_map;
+	for (k, uuid) in [HOME_ACT_1, HOME_ACT_2, HOME_ACT_3].into_iter().enumerate() {
+		for instance in visible_instances(uuid).await {
+			put(&instance, images[3 + k].clone(), sent).await;
+		}
+	}
+}
+
+/// A key or big-knob press on a page.
+async fn page_press(instance: &Instance, press: pages::Press) {
+	if press == pages::Press::Nothing {
+		return;
+	}
+	match tokio::task::spawn_blocking(move || pages::run(press)).await {
+		Ok(Err(error)) => {
+			log::warn!("pages: {press:?}: {error}");
+			let _ = instance.show_alert().await;
+		}
+		Err(error) => log::error!("pages: task failed: {error}"),
+		Ok(Ok(())) => {}
+	}
+	redraw().await;
+}
+
+/// Redraw once more after `delay` (an overlay, banner or page mode ends).
+fn redraw_after(delay: Duration) {
+	if let Some(rt) = RUNTIME.get() {
+		rt.spawn(async move {
+			tokio::time::sleep(delay + Duration::from_millis(40)).await;
+			pages::expire(Instant::now());
+			redraw().await;
+		});
+	}
+}
+
+/// Right knob changed the page or page mode: show it now, fetch its data, and redraw when the
+/// banner and page mode end.
+async fn page_changed() {
+	redraw().await;
+	let page = pages::current();
+	let _ = tokio::task::spawn_blocking(move || pages::poll(page)).await;
+	redraw().await;
+	redraw_after(pages::BANNER);
+	redraw_after(pages::MODE_TIMEOUT);
+}
+
+/// Once a second: end page mode on time out, poll the page that shows.
+async fn page_tick() {
+	if pages::expire(Instant::now()) {
+		redraw().await;
+	}
+	let page = if HOME_VISIBLE.load(Ordering::Relaxed) {
+		pages::visible()
+	} else {
+		pages::Page::AiDock
+	};
+	let _ = tokio::task::spawn_blocking(move || pages::poll(page)).await;
+	if page != pages::Page::AiDock {
+		redraw().await;
+	}
 }
