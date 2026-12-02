@@ -14,7 +14,12 @@ history:
   - type: activity
     user: Agent
     date: '2026-12-01T13:24:10.768Z'
+    comment: Created ticket.
+  - type: activity
+    user: Agent
+    date: '2026-12-01T13:24:10.768Z'
     comment: Created as subtask of AIDECK-7.
+    id: a-2026-12-01t13-24-10-768z
 ---
 > **TL;DR:** The aideck-projects mod only gets the first page of each thread section, so idle threads are cut at about 5 per project. Follow each section's `next_cursor` so the deck sees them all.
 

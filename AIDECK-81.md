@@ -14,6 +14,7 @@ history:
     user: Agent
     date: '2026-12-01T17:05:39.378Z'
     comment: Created ticket.
+    id: a-2026-12-01t17-05-39-378z
 ---
 > **TL;DR:** Press Resolve on a cloud thread in the deck's project view once a Claude session running mod 0.2.0 is the projects leader, and check that the thread shows as resolved in the Claude app.
 
