@@ -1,13 +1,13 @@
 ---
 id: AIDECK-88
 title: 'Deck usability pass: push-to-talk, deck pages, mic state'
-status: In Progress
+status: Todo
 priority: High
 effort: M
 assignee: unassigned
 tags: []
 createdBy: Agent
-updatedBy: Agent
+updatedBy: Event Horizon
 history:
   - type: activity
     user: Agent
@@ -61,11 +61,17 @@ history:
       Fixes shipped in PR 65. Four QoL choices need Guy's picks on
       https://claude.ai/artifact/CYECT85conMnQtiNcVwKTX (muted mic during talk,
       Media Previous key, hold+turn page switching, press-to-update key).
+  - type: activity
+    user: Event Horizon
+    date: '2026-12-02T05:10:31.220Z'
+    comment: Claim by claude-code@guy-pc expired (no heartbeat for 30 min)
+    id: a-2026-12-02t05-10-31-220z
+  - type: status_change
+    from: In Progress
+    to: Todo
+    user: Event Horizon
+    date: '2026-12-02T05:10:31.774Z'
 needsAction: null
-claim:
-  holder: claude-code@guy-pc
-  claimedAt: '2026-12-02T04:39:56.318Z'
-  expiresAt: '2026-12-02T05:09:56.318Z'
 swimlane: require-input
 ---
 > **TL;DR:** Push-to-talk and the project drill-down broke because the dev app now starts outside the Claude app's MSIX sandbox, so it can't see files the sandbox wrote (whisper models, projects state). Fix that, log page key presses, add mic state to the talk live view, then a QoL pick page.
