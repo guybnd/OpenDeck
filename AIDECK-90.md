@@ -16,6 +16,16 @@ history:
     user: Agent
     date: '2026-12-03T05:35:45.142Z'
     comment: Created ticket.
+    id: a-2026-12-03t05-35-45-142z
+  - type: activity
+    user: Agent
+    date: '2026-12-03T05:38:24.410Z'
+    comment: >-
+      PR https://github.com/guybnd/OpenDeck/pull/68 opened (whisper 0.6.9);
+      -Quick green incl. new tests. Shipping with ship.ps1 -NoRestart (installed
+      release is running; plugin update reaches it via next release/PTT plugin
+      install).
+    id: a-2026-12-03t05-38-24-410z
 ---
 > **TL;DR:** PTT stopped working because the always-open mic stream went silent after Windows rebuilt the USB audio devices; the plugin kept transcribing pure silence and typed Whisper's "Thank you." hallucination. Fix: detect a silent recording, reopen the mic, and alert instead of typing.
 
