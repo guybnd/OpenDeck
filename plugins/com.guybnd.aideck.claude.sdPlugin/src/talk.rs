@@ -384,8 +384,16 @@ mod tests {
 		}
 	}
 
+	/// Tests that use the shared TALK state run one at a time (they raced under `cargo test`).
+	static SHARED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+	fn shared() -> std::sync::MutexGuard<'static, ()> {
+		SHARED.lock().unwrap_or_else(|e| e.into_inner())
+	}
+
 	#[test]
 	fn mic_name_and_silence_for_the_live_view() {
+		let _shared = shared();
 		assert_eq!(short_mic("Microphone (Maono Fairy)"), "Maono Fairy");
 		assert_eq!(
 			short_mic("Microphone (4- USB Audio Device)"),
@@ -458,6 +466,7 @@ mod tests {
 	// One test walks the shared state through every path, so tests can't interfere.
 	#[test]
 	fn talk_flow() {
+		let _shared = shared();
 		let now = Instant::now();
 		// Not on the home page: decline, push-to-talk types itself.
 		assert_eq!(

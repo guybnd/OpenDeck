@@ -73,6 +73,15 @@ pub fn meter(peak: f32) -> f32 {
 	((20.0 * peak.log10() + 55.0) / 45.0).clamp(0.0, 1.0)
 }
 
+/// Below this peak (-80 dBFS) a recording is silence: no real mic is that quiet while you talk.
+/// Pure zeros come from a stale stream (Windows rebuilt the audio devices under it) or a muted mic.
+const SILENT_PEAK: f32 = 1e-4;
+
+/// The recording has no sound at all (empty counts as not silent: that's a mis-press).
+pub fn is_silent(samples: &[f32]) -> bool {
+	!samples.is_empty() && samples.iter().all(|s| s.abs() < SILENT_PEAK)
+}
+
 /// Peak and RMS level in dBFS (for the log, so a quiet or wrong mic shows up).
 pub fn levels(samples: &[f32]) -> (f32, f32) {
 	if samples.is_empty() {
@@ -256,6 +265,8 @@ struct Active {
 	_stream: cpal::Stream,
 	buffer: Arc<Mutex<Vec<f32>>>,
 	recording: Arc<AtomicBool>,
+	/// Set by the stream's error callback (device gone): reopen before the next recording.
+	dead: Arc<AtomicBool>,
 	/// The mic setting it was opened for.
 	mic: String,
 	rate: u32,
@@ -301,6 +312,7 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 	let channels = config.channels as usize;
 	let buffer = Arc::new(Mutex::new(Vec::<f32>::new()));
 	let recording = Arc::new(AtomicBool::new(false));
+	let dead = Arc::new(AtomicBool::new(false));
 	let cap = rate as usize * channels * MAX_SECONDS;
 	let keep = rate as usize * channels * PREROLL_MS / 1000;
 
@@ -310,6 +322,7 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 			let rec = recording.clone();
 			let mut scratch = Vec::<f32>::new();
 			let mut boosted = false;
+			let gone = dead.clone();
 			device.build_input_stream::<$t, _, _>(
 				config,
 				move |data: &[$t], _| {
@@ -328,7 +341,10 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 						PEAK.fetch_max(peak.to_bits(), Ordering::Relaxed);
 					}
 				},
-				|error| log::error!("microphone stream error: {error}"),
+				move |error| {
+					log::error!("microphone stream error: {error}");
+					gone.store(true, Ordering::Relaxed);
+				},
 				None,
 			)?
 		}};
@@ -348,6 +364,7 @@ fn open(mic: &str) -> anyhow::Result<Active> {
 		_stream: stream,
 		buffer,
 		recording,
+		dead,
 		mic: mic.to_owned(),
 		rate,
 		channels,
@@ -361,7 +378,10 @@ impl Recorder {
 			let mut active: Option<Active> = None;
 			// Reuse the open stream when it's for the same mic setting.
 			let ensure = |active: &mut Option<Active>, mic: &str| -> anyhow::Result<()> {
-				if active.as_ref().is_none_or(|a| a.mic != mic) {
+				if active
+					.as_ref()
+					.is_none_or(|a| a.mic != mic || a.dead.load(Ordering::Relaxed))
+				{
 					*active = None;
 					*active = Some(open(mic)?);
 				}
@@ -387,6 +407,7 @@ impl Recorder {
 								let (rate, channels) = (a.rate, a.channels);
 								a.recording.store(false, Ordering::Relaxed);
 								let buffer = a.buffer.clone();
+								let mic = a.mic.clone();
 								if keep_open {
 									active = Some(a);
 								} else {
@@ -400,6 +421,19 @@ impl Recorder {
 									"push-to-talk: {:.2}s, peak {peak:.1} dBFS, rms {rms:.1} dBFS",
 									mono.len() as f32 / rate as f32
 								);
+								// fork: a kept-open stream can go silent for good when Windows
+								// rebuilds the audio devices (2026-12-03). Reopen it now so the
+								// next press works; the caller alerts instead of transcribing.
+								if is_silent(&mono) && active.is_some() {
+									log::warn!(
+										"push-to-talk: no sound from {:?}: reopening the mic",
+										open_mic()
+									);
+									active = None;
+									if let Err(error) = ensure(&mut active, &mic) {
+										log::warn!("push-to-talk: can't reopen the mic: {error:#}");
+									}
+								}
 								keep_recording(&mono, rate);
 								resample(&mono, rate, WHISPER_RATE)
 							}
@@ -522,6 +556,16 @@ mod tests {
 		assert_eq!((mono.len(), rate), (4, 32_000));
 		assert!((mono[0] - 0.5).abs() < 1e-3);
 		assert!(read_wav_raw(b"nope").is_err());
+	}
+
+	#[test]
+	fn silence_is_only_near_zero_audio() {
+		assert!(is_silent(&[0.0; 1000]));
+		assert!(is_silent(&[0.00005, -0.00005, 0.0]));
+		assert!(!is_silent(&[]), "empty is a mis-press, not silence");
+		assert!(!is_silent(&tone(300.0, WHISPER_RATE, 0.1)));
+		// Guy's quietest real recordings peak around -27 dBFS; a -60 dBFS hiss isn't silence.
+		assert!(!is_silent(&[0.0, 0.001, 0.0]));
 	}
 
 	#[test]
