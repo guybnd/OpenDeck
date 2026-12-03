@@ -131,6 +131,7 @@ pub fn transcribe(
 	}
 	// fork: and noise too. No speech frames → don't ask Whisper at all.
 	let heard = crate::speech::hear(samples);
+	log::info!("push-to-talk: heard {heard:?}");
 	if !heard.has_speech() {
 		return Err(crate::speech::NoSpeech(heard).into());
 	}

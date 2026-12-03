@@ -82,6 +82,12 @@ pub fn is_silent(samples: &[f32]) -> bool {
 	!samples.is_empty() && samples.iter().all(|s| s.abs() < SILENT_PEAK)
 }
 
+/// Exact digital zeros: what a dead or orphaned device gives. Even a denoised quiet room (NVIDIA
+/// Broadcast, -109 dBFS) is not all zeros.
+pub fn is_zero(samples: &[f32]) -> bool {
+	!samples.is_empty() && samples.iter().all(|s| *s == 0.0)
+}
+
 /// Peak and RMS level in dBFS (for the log, so a quiet or wrong mic shows up).
 pub fn levels(samples: &[f32]) -> (f32, f32) {
 	if samples.is_empty() {
@@ -240,6 +246,8 @@ fn keep_recording(mono: &[f32], rate: u32) {
 			format!("last-{i}.wav")
 		})
 	};
+	// fork: the folder may not exist outside the Claude sandbox (models live in its copy).
+	let _ = std::fs::create_dir_all(&dir);
 	for i in (0..KEEP - 1).rev() {
 		let _ = std::fs::rename(name(i), name(i + 1));
 	}
@@ -302,9 +310,59 @@ fn pick(host: &cpal::Host, mic: &str) -> anyhow::Result<cpal::Device> {
 		.ok_or_else(|| anyhow::anyhow!("no microphone found"))
 }
 
-fn open(mic: &str) -> anyhow::Result<Active> {
+/// fork: virtual mics (NVIDIA Broadcast and friends) only relay another mic, so a real one is
+/// tried first when falling back.
+fn is_virtual(name: &str) -> bool {
+	let n = name.to_lowercase();
+	[
+		"nvidia broadcast",
+		"virtual",
+		"sonar",
+		"cable output",
+		"vb-audio",
+		"voicemeeter",
+	]
+	.iter()
+	.any(|v| n.contains(v))
+}
+
+/// Mics to try when `silent` gives no sound: every other input, real ones first.
+pub fn fallback_order(names: &[String], silent: &str) -> Vec<String> {
+	let mut out: Vec<String> = names.iter().filter(|n| *n != silent).cloned().collect();
+	out.sort_by_key(|n| is_virtual(n));
+	out.dedup();
+	out
+}
+
+/// Open `name` briefly and say whether it gives any sound at all (a working mic always has
+/// some room noise; a dead or orphaned one gives exact zeros).
+fn has_sound(name: &str) -> bool {
+	let Ok(a) = open(name, Some(name)) else {
+		return false;
+	};
+	std::thread::sleep(std::time::Duration::from_millis(400));
+	let raw = std::mem::take(&mut *a.buffer.lock().unwrap());
+	let mono = to_mono(&raw, a.channels);
+	let peak = levels(&mono).0;
+	log::info!("push-to-talk: probe {name:?}: peak {peak:.1} dBFS");
+	!mono.is_empty() && !is_zero(&mono)
+}
+
+/// The first mic in `order` that gives sound.
+fn first_with_sound(order: &[String]) -> Option<String> {
+	order.iter().find(|name| has_sound(name)).cloned()
+}
+
+/// `device`: open this exact input instead of the one `mic` (the setting) picks.
+fn open(mic: &str, device: Option<&str>) -> anyhow::Result<Active> {
 	let host = cpal::default_host();
-	let device = pick(&host, mic)?;
+	let device = match device {
+		Some(name) => host
+			.input_devices()?
+			.find(|d| device_name(d) == name)
+			.ok_or_else(|| anyhow::anyhow!("microphone {name:?} is gone"))?,
+		None => pick(&host, mic)?,
+	};
 	let supported = device.default_input_config()?;
 	let format = supported.sample_format();
 	let config = supported.config();
@@ -376,26 +434,40 @@ impl Recorder {
 		let (tx, rx) = mpsc::channel::<Command>();
 		std::thread::spawn(move || {
 			let mut active: Option<Active> = None;
+			// fork: a live mic used instead of the setting's, after that one gave pure silence
+			// (2026-12-03: NVIDIA Broadcast lost its source mic and relayed zeros for hours).
+			let mut fallback: Option<String> = None;
 			// Reuse the open stream when it's for the same mic setting.
-			let ensure = |active: &mut Option<Active>, mic: &str| -> anyhow::Result<()> {
+			let ensure = |active: &mut Option<Active>,
+			              fallback: &mut Option<String>,
+			              mic: &str|
+			 -> anyhow::Result<()> {
+				if active.as_ref().is_some_and(|a| a.mic != mic) {
+					*fallback = None;
+				}
 				if active
 					.as_ref()
 					.is_none_or(|a| a.mic != mic || a.dead.load(Ordering::Relaxed))
 				{
 					*active = None;
-					*active = Some(open(mic)?);
+					*active = Some(match open(mic, fallback.as_deref()) {
+						Ok(a) => a,
+						// The fallback mic went away: back to the setting's.
+						Err(_) if fallback.take().is_some() => open(mic, None)?,
+						Err(error) => return Err(error),
+					});
 				}
 				Ok(())
 			};
 			for command in rx {
 				match command {
 					Command::Warm(mic) => {
-						if let Err(error) = ensure(&mut active, &mic) {
+						if let Err(error) = ensure(&mut active, &mut fallback, &mic) {
 							log::warn!("push-to-talk: can't warm the mic: {error:#}");
 						}
 					}
 					Command::Start(mic, reply) => {
-						let result = ensure(&mut active, &mic);
+						let result = ensure(&mut active, &mut fallback, &mic);
 						if let Some(a) = &active {
 							a.recording.store(true, Ordering::Relaxed);
 						}
@@ -424,13 +496,30 @@ impl Recorder {
 								// fork: a kept-open stream can go silent for good when Windows
 								// rebuilds the audio devices (2026-12-03). Reopen it now so the
 								// next press works; the caller alerts instead of transcribing.
-								if is_silent(&mono) && active.is_some() {
+								// A freshly opened mic that is still silent is dead (or relays a dead
+								// one): switch to another input that gives sound, real mics first.
+								if is_zero(&mono) {
+									let silent = open_mic();
 									log::warn!(
-										"push-to-talk: no sound from {:?}: reopening the mic",
-										open_mic()
+										"push-to-talk: no sound from {silent:?}: looking for a live mic"
 									);
 									active = None;
-									if let Err(error) = ensure(&mut active, &mic) {
+									let order = fallback_order(&microphones().0, &silent);
+									match first_with_sound(&order) {
+										Some(live) => {
+											log::warn!(
+												"push-to-talk: using {live:?} instead of {silent:?} until the mic setting changes"
+											);
+											fallback = Some(live);
+										}
+										None => {
+											log::warn!("push-to-talk: no other mic gives sound");
+											fallback = None;
+										}
+									}
+									if keep_open
+										&& let Err(error) = ensure(&mut active, &mut fallback, &mic)
+									{
 										log::warn!("push-to-talk: can't reopen the mic: {error:#}");
 									}
 								}
@@ -566,6 +655,37 @@ mod tests {
 		assert!(!is_silent(&tone(300.0, WHISPER_RATE, 0.1)));
 		// Guy's quietest real recordings peak around -27 dBFS; a -60 dBFS hiss isn't silence.
 		assert!(!is_silent(&[0.0, 0.001, 0.0]));
+		assert!(is_zero(&[0.0; 10]));
+		assert!(!is_zero(&[0.0, 1e-6]), "a denoised room is quiet, not dead");
+		assert!(!is_zero(&[]));
+	}
+
+	#[test]
+	fn fallback_tries_real_mics_before_virtual_ones() {
+		let names: Vec<String> = [
+			"Microphone (NVIDIA Broadcast)",
+			"Microphone (USB Audio Device)",
+			"Microphone (Maono Fairy)",
+			"CABLE Output (VB-Audio Virtual Cable)",
+		]
+		.map(String::from)
+		.to_vec();
+		assert_eq!(
+			fallback_order(&names, "Microphone (NVIDIA Broadcast)"),
+			[
+				"Microphone (USB Audio Device)",
+				"Microphone (Maono Fairy)",
+				"CABLE Output (VB-Audio Virtual Cable)"
+			]
+		);
+		assert_eq!(
+			fallback_order(&names, "Microphone (Maono Fairy)")[..2],
+			[
+				"Microphone (USB Audio Device)",
+				"Microphone (NVIDIA Broadcast)"
+			]
+		);
+		assert!(fallback_order(&[], "x").is_empty());
 	}
 
 	#[test]
