@@ -2,7 +2,7 @@
 	"Name": "AI Dock: Push to Talk",
 	"Description": "Hold a key to talk, release to type it into the focused window. Speech-to-text runs locally (Whisper).",
 	"Author": "guybnd",
-	"Version": "0.6.9",
+	"Version": "0.6.10",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-whisper.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-whisper",
