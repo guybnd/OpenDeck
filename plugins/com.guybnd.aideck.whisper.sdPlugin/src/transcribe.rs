@@ -122,9 +122,17 @@ pub fn transcribe(
 	samples: &[f32],
 	tuning: &Tuning,
 ) -> anyhow::Result<String> {
+	if samples.len() < MIN_SAMPLES {
+		return Ok(String::new());
+	}
 	// fork: Whisper turns pure silence into "Thank you." and similar, which then got typed.
-	if samples.len() >= MIN_SAMPLES && crate::audio::is_silent(samples) {
+	if crate::audio::is_silent(samples) {
 		anyhow::bail!("no sound from the microphone (muted, or the device changed)");
+	}
+	// fork: and noise too. No speech frames → don't ask Whisper at all.
+	let heard = crate::speech::hear(samples);
+	if !heard.has_speech() {
+		return Err(crate::speech::NoSpeech(heard).into());
 	}
 	let prepared;
 	let samples = if tuning.prepare {
@@ -159,6 +167,8 @@ pub fn transcribe(
 	params.set_n_threads(threads as i32);
 	params.set_no_context(true);
 	params.set_suppress_blank(true);
+	// fork: no temperature fallback. Retrying hot on unclear audio is where the inventions come from.
+	params.set_temperature_inc(0.0);
 	params.set_print_special(false);
 	params.set_print_progress(false);
 	params.set_print_realtime(false);
@@ -166,10 +176,25 @@ pub fn transcribe(
 	state.full(params, samples)?;
 	let mut text = String::new();
 	for segment in state.as_iter() {
+		// fork: Whisper's own "this was no speech" vote.
+		let no_speech = segment.no_speech_probability();
+		if no_speech > crate::speech::NO_SPEECH {
+			log::info!(
+				"push-to-talk: dropped a no-speech segment ({no_speech:.2}): {:?}",
+				segment.to_str_lossy()?
+			);
+			continue;
+		}
 		text.push_str(&segment.to_str_lossy()?);
 		text.push(' ');
 	}
-	Ok(clean(&text))
+	let text = clean(&text);
+	crate::speech::keep(&text, heard).ok_or_else(|| {
+		if !text.is_empty() {
+			log::info!("push-to-talk: dropped filler {text:?} ({heard:?})");
+		}
+		crate::speech::NoSpeech(heard).into()
+	})
 }
 
 #[cfg(test)]
@@ -194,6 +219,20 @@ mod tests {
 		assert_eq!(
 			transcribe(m, &[0.0; 100], &Tuning::with_words("")).unwrap(),
 			""
+		);
+	}
+
+	#[test]
+	fn noise_only_never_reaches_whisper() {
+		// No model loaded or downloaded: the gate must answer before Whisper would run.
+		let m = crate::model::find("base.en");
+		let hiss: Vec<f32> = (0..MIN_SAMPLES * 10)
+			.map(|i| if i % 2 == 0 { 0.001 } else { -0.001 })
+			.collect();
+		let error = transcribe(m, &hiss, &Tuning::with_words("")).unwrap_err();
+		assert!(
+			error.downcast_ref::<crate::speech::NoSpeech>().is_some(),
+			"{error:#}"
 		);
 	}
 

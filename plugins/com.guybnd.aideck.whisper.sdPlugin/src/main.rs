@@ -6,6 +6,7 @@ mod audio;
 mod deck;
 mod model;
 mod send;
+mod speech;
 mod transcribe;
 mod typing;
 
@@ -314,7 +315,12 @@ async fn finish(instance: &Instance, settings: &Settings) {
 	match result {
 		Ok(Ok(text)) => log::info!("push-to-talk: typed {} chars", text.chars().count()),
 		Ok(Err(error)) => {
-			log::error!("push-to-talk: {error:#}");
+			// fork: nothing heard is normal (a press with only noise): note it, alert, type nothing.
+			if error.downcast_ref::<speech::NoSpeech>().is_some() {
+				log::info!("push-to-talk: {error:#}");
+			} else {
+				log::error!("push-to-talk: {error:#}");
+			}
 			let _ = instance.show_alert().await;
 		}
 		Err(error) => log::error!("push-to-talk: {error}"),
