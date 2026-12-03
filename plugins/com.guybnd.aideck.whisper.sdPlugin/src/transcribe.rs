@@ -122,6 +122,10 @@ pub fn transcribe(
 	samples: &[f32],
 	tuning: &Tuning,
 ) -> anyhow::Result<String> {
+	// fork: Whisper turns pure silence into "Thank you." and similar, which then got typed.
+	if samples.len() >= MIN_SAMPLES && crate::audio::is_silent(samples) {
+		anyhow::bail!("no sound from the microphone (muted, or the device changed)");
+	}
 	let prepared;
 	let samples = if tuning.prepare {
 		prepared = crate::audio::prepare(samples);
@@ -191,6 +195,14 @@ mod tests {
 			transcribe(m, &[0.0; 100], &Tuning::with_words("")).unwrap(),
 			""
 		);
+	}
+
+	#[test]
+	fn silence_is_an_error_not_text() {
+		let m = crate::model::find("base.en");
+		let silence = vec![0.0; MIN_SAMPLES * 10];
+		assert!(transcribe(m, &silence, &Tuning::with_words("")).is_err());
+		assert!(transcribe(m, &silence, &Tuning::legacy()).is_err());
 	}
 
 	#[test]
