@@ -1,12 +1,65 @@
 //! Local speech-to-text with whisper.cpp. The loaded model is cached between presses.
 
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use crate::model::{self, Model};
 
 static CONTEXT: Mutex<Option<(&'static str, WhisperContext)>> = Mutex::new(None);
+/// Last time the model was loaded, used or a recording started (for the idle unload).
+static LAST_USE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Default for "Free GPU memory after idle", in minutes.
+pub const DEFAULT_IDLE_MINUTES: u32 = 10;
+
+/// Mark the model as in use now (a press, a load, a transcription; any future external
+/// transcribe request should call this too).
+pub fn touch() {
+	*LAST_USE.lock().unwrap() = Some(Instant::now());
+}
+
+/// Idle timeout from the setting: 0 minutes = never unload.
+pub fn idle_timeout(minutes: u32) -> Option<Duration> {
+	(minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
+}
+
+/// Pure idle decision: unload once `timeout` has passed since `last_use`, never while `busy`
+/// (recording, loading or transcribing) and never when the timeout is off.
+pub fn should_unload(
+	last_use: Option<Instant>,
+	now: Instant,
+	timeout: Option<Duration>,
+	busy: bool,
+) -> bool {
+	match (last_use, timeout) {
+		(Some(last), Some(timeout)) if !busy => now.saturating_duration_since(last) >= timeout,
+		_ => false,
+	}
+}
+
+/// Drop the loaded model (frees its ~2 GB of VRAM) if it has been idle past `timeout`.
+/// `recording`: a press is in progress, so the model is about to be needed. A model that is
+/// loading or transcribing holds CONTEXT, so `try_lock` failing also means busy.
+/// Returns the unloaded model and how long it was idle.
+pub fn unload_if_idle(
+	timeout: Option<Duration>,
+	recording: bool,
+) -> Option<(&'static str, Duration)> {
+	let mut slot = CONTEXT.try_lock().ok()?;
+	let id = slot.as_ref()?.0;
+	let last = *LAST_USE.lock().unwrap();
+	let now = Instant::now();
+	if !should_unload(last, now, timeout, recording) {
+		return None;
+	}
+	*slot = None;
+	Some((
+		id,
+		last.map_or(Duration::ZERO, |l| now.saturating_duration_since(l)),
+	))
+}
 
 /// Less than this much audio is a mis-press, not speech.
 pub const MIN_SAMPLES: usize = crate::audio::WHISPER_RATE as usize * 3 / 10;
@@ -40,6 +93,7 @@ fn load(
 	slot: &mut Option<(&'static str, WhisperContext)>,
 	model: &'static Model,
 ) -> anyhow::Result<()> {
+	touch();
 	if slot.as_ref().is_some_and(|(id, _)| *id == model.id) {
 		return Ok(());
 	}
@@ -60,6 +114,7 @@ fn load(
 		started.elapsed().as_secs_f32()
 	);
 	*slot = Some((model.id, ctx));
+	touch();
 	Ok(())
 }
 
@@ -174,7 +229,9 @@ pub fn transcribe(
 	params.set_print_progress(false);
 	params.set_print_realtime(false);
 	params.set_print_timestamps(false);
-	state.full(params, samples)?;
+	let ran = state.full(params, samples);
+	touch();
+	ran?;
 	let mut text = String::new();
 	for segment in state.as_iter() {
 		// fork: Whisper's own "this was no speech" vote.
@@ -243,6 +300,36 @@ mod tests {
 		let silence = vec![0.0; MIN_SAMPLES * 10];
 		assert!(transcribe(m, &silence, &Tuning::with_words("")).is_err());
 		assert!(transcribe(m, &silence, &Tuning::legacy()).is_err());
+	}
+
+	#[test]
+	fn idle_unload_decision() {
+		let t0 = Instant::now();
+		let ten = idle_timeout(10);
+		assert_eq!(ten, Some(Duration::from_secs(600)));
+		let at = |secs| t0 + Duration::from_secs(secs);
+		assert!(
+			!should_unload(Some(t0), at(599), ten, false),
+			"not idle long enough"
+		);
+		assert!(should_unload(Some(t0), at(600), ten, false));
+		assert!(should_unload(Some(t0), at(7200), ten, false));
+		assert!(
+			!should_unload(Some(t0), at(7200), ten, true),
+			"recording or transcribing"
+		);
+		assert!(
+			!should_unload(Some(t0), at(7200), idle_timeout(0), false),
+			"Never"
+		);
+		assert!(!should_unload(None, at(7200), ten, false), "never used");
+		// A clock that went backwards (last use after now) is not idle.
+		assert!(!should_unload(Some(at(10)), t0, ten, false));
+	}
+
+	#[test]
+	fn nothing_to_unload_without_a_model() {
+		assert_eq!(unload_if_idle(Some(Duration::ZERO), false), None);
 	}
 
 	#[test]

@@ -47,7 +47,12 @@ export interface PttSettings {
 	mic: string;
 	target: "auto" | "focused";
 	keep_mic: boolean;
+	/** Free the model's GPU memory after this many idle minutes; 0 = never. */
+	idle_unload: number;
 }
+
+/** Choices for push-to-talk's "Free GPU memory after idle" (minutes, 0 = never). */
+export const IDLE_MINUTES = [0, 2, 5, 10, 30, 60];
 
 export function pttSettings(s: any): PttSettings {
 	return {
@@ -58,6 +63,7 @@ export function pttSettings(s: any): PttSettings {
 		mic: String(s?.mic ?? ""),
 		target: s?.target === "focused" ? "focused" : "auto",
 		keep_mic: s?.keep_mic !== false,
+		idle_unload: IDLE_MINUTES.includes(Number(s?.idle_unload)) ? Number(s.idle_unload) : 10,
 	};
 }
 

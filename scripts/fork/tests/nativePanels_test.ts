@@ -20,6 +20,9 @@ Deno.test("settings defaults match the HTML inspectors", () => {
 	assert.equal(p.keep_mic, true);
 	assert.equal(pttSettings({ keep_mic: false, target: "x" }).keep_mic, false);
 	assert.equal(pttSettings({ target: "x" }).target, "auto");
+	assert.equal(p.idle_unload, 10);
+	assert.equal(pttSettings({ idle_unload: 0 }).idle_unload, 0);
+	assert.equal(pttSettings({ idle_unload: 7 }).idle_unload, 10);
 });
 
 Deno.test("model status lines", () => {
