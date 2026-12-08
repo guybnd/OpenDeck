@@ -37,6 +37,29 @@ history:
     date: '2026-12-08T08:11:11.351Z'
     selfAttested: true
     id: c-2026-12-08t08-11-11-351z
+  - type: comment
+    user: Agent
+    comment: >-
+      Two test-PNG attempts, approved by Guy in the thread at 08:30Z ("Post the
+      pic test"). No image was posted.
+
+      1. claude.ai/v1/filestore/fs/createFile → 403: Cloudflare's "Just a
+      moment…" bot challenge. Not usable from the mod, and not to be bypassed.
+
+      2. api.anthropic.com/v1/filestore/fs/createFile → 400
+      {"code":"invalid_argument","message":"file missing from multipart form
+      data"}. So api.anthropic.com is the right host: it reads the form, accepts
+      the JWT and finds the params, but not the file part.
+
+      Next suspects: how $.http.fetch sends a `{base64}` body with our own
+      multipart content-type (check whether it rewrites the content-type or the
+      bytes), or the file part's headers. The mod's multipart builder is
+      unit-tested; compare it byte for byte with what the host sends (for
+      example against a local echo server). The host change was dropped, so main
+      is unchanged. Stays in Grooming.
+    date: '2026-12-08T08:32:24.866Z'
+    selfAttested: true
+    id: c-2026-12-08t08-32-24-866z
 ---
 > **TL;DR:** The mod can post text into a thread, but images don't work yet. The server refused the thread's own upload, and the project-upload fallback failed at the filestore step with a 400. Find the right host or headers for createFile, and say how images otherwise reach a thread.
 
