@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { backoffMs, buildFeed, checkAction, mayTakeLock, openDecision, parseLock, statusLine, threadTitle, toProject, toThreads } from './logic'
+import { backoffMs, baseName, buildFeed, checkAction, checkPost, extOf, grantFrom, mayTakeLock, messageBody, multipart, openDecision, parseLock, pngSize, POST_MAX_TEXT_BYTES, statusLine, threadTitle, toProject, toThreads, uploadError, uuid } from './logic'
 
 const CHAN = 'chan_01Test'
 const ROOT = 'cmsg_01Root'
@@ -96,4 +96,63 @@ test('lock: free, stale, own or released may be taken', () => {
   expect(backoffMs(0)).toBe(0)
   expect(backoffMs(1)).toBe(10_000)
   expect(backoffMs(20)).toBe(300_000)
+})
+
+// ---- posts -------------------------------------------------------------------
+
+
+const post = { v: 1, id: 'p1', kind: 'post', project: CHAN, thread: ROOT, text: ' hub test: ignore ' }
+
+test('post requests are checked', () => {
+  expect(checkPost(post)).toEqual({ ok: true, post: { v: 1, id: 'p1', kind: 'post', project: CHAN, thread: ROOT, text: 'hub test: ignore', image: null } })
+  expect(checkPost({ ...post, kind: 'choose' })).toEqual({ ok: false, id: 'p1', error: 'unknown kind' })
+  expect(checkPost({ ...post, thread: 'cmsg_../x' })).toEqual({ ok: false, id: 'p1', error: 'bad thread' })
+  expect(checkPost({ ...post, project: 'chan_a/b' })).toEqual({ ok: false, id: 'p1', error: 'bad project' })
+  expect(checkPost({ ...post, text: '  ' })).toEqual({ ok: false, id: 'p1', error: 'empty text' })
+  expect(checkPost({ ...post, text: 'é'.repeat(POST_MAX_TEXT_BYTES / 2 + 1) })).toEqual({ ok: false, id: 'p1', error: 'text too long' })
+  expect(checkPost({ ...post, image: { path: 'C:\\a.bmp', mime: 'image/bmp' } })).toEqual({ ok: false, id: 'p1', error: 'image type not supported' })
+  const withImage = checkPost({ ...post, image: { path: 'C:\\n\\a.png', mime: 'image/png', width: 64, height: -1 } })
+  expect(withImage.ok && withImage.post.image).toEqual({ path: 'C:\\n\\a.png', mime: 'image/png', width: 64, height: null })
+})
+
+test('message body replies in the thread and carries the staged image', () => {
+  const p = checkPost(post)
+  if (!p.ok) throw new Error('bad')
+  expect(messageBody(p.post, 'c1', null)).toEqual({ body: 'hub test: ignore', reply_to_message_id: ROOT, client_message_id: 'c1' })
+  expect(messageBody(p.post, 'c1', { path: '/up/a.png', filename: 'a.png', mime: 'image/png', width: 64, height: 64 }).attachments)
+    .toEqual([{ staged_upload_path: '/up/a.png', filename: 'a.png', mime_type: 'image/png', image_width: 64, image_height: 64 }])
+  expect(messageBody(p.post, 'c1', { path: '/up/a.jpg', filename: 'a.jpg', mime: 'image/jpeg', width: null, height: null }).attachments)
+    .toEqual([{ staged_upload_path: '/up/a.jpg', filename: 'a.jpg', mime_type: 'image/jpeg' }])
+})
+
+test('upload grant is read like the app reads it', () => {
+  expect(grantFrom({ filesystem_id: 'fs1', filestore_jwt: 'j', upload_path: '/u/1', max_bytes: '1000' })).toEqual({ filesystemId: 'fs1', jwt: 'j', path: '/u/1', maxBytes: 1000 })
+  expect(grantFrom({ filesystem_id: 'fs1', filestore_jwt: 'j', upload_path: '/u/1', upload_paths: ['bad', '/u/2'] })?.path).toBe('/u/2')
+  expect(grantFrom({ filesystem_id: 'fs1', filestore_jwt: 'j', upload_path: 'relative' })).toBe(null)
+  expect(grantFrom({ filestore_jwt: 'j', upload_path: '/u/1' })).toBe(null)
+})
+
+test('multipart has the params part, then the file bytes', () => {
+  const body = multipart('B', { filesystem_id: 'fs1' }, new Uint8Array([1, 2, 3]), 'a"b.png', 'image/png')
+  const text = new TextDecoder().decode(body)
+  expect(text.startsWith('--B\r\nContent-Disposition: form-data; name="params"\r\nContent-Type: application/json\r\n\r\n{"filesystem_id":"fs1"}\r\n')).toBe(true)
+  expect(text.includes('name="file"; filename="a_b.png"\r\nContent-Type: image/png\r\n\r\n\u0001\u0002\u0003\r\n--B--\r\n')).toBe(true)
+})
+
+test('upload errors map like the app', () => {
+  expect(uploadError(413, '')).toBe('too_large')
+  expect(uploadError(429, '')).toBe('rate_limited')
+  expect(uploadError(403, '')).toBe('credential')
+  expect(uploadError(400, 'exceeded maximum filesystem size limit')).toBe('storage_full')
+  expect(uploadError(400, 'nope')).toBe('http 400')
+})
+
+test('png size, uuid and file names', () => {
+  const ihdr = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 64, 0, 0, 1, 0]
+  expect(pngSize(new Uint8Array(ihdr))).toEqual({ width: 64, height: 256 })
+  expect(pngSize(new Uint8Array([1, 2, 3]))).toBe(null)
+  expect(uuid(new Uint8Array(16))).toBe('00000000-0000-4000-8000-000000000000')
+  expect(baseName('C:\\notes\\pic.png')).toBe('pic.png')
+  expect(extOf('Pic.PNG')).toBe('.png')
+  expect(extOf('noext')).toBe('')
 })

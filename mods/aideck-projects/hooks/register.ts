@@ -2,14 +2,17 @@ import type { EngineInterface, Register } from 'claude-code'
 import {
   backoffMs, buildFeed, checkAction, type Decision, type Feed, feedKey, type FeedProject, type FeedThread,
   type Lock, mayTakeLock, openDecision, parseLock, statusLine, toProject, toThreads,
+  baseName, checkPost, extOf, grantFrom, messageBody, multipart, pngSize, type Post, POST_MAX_IMAGE_BYTES, type Staged, uploadError, uuid,
 } from './logic'
 
 // Feeds the AI Dock deck with Claude Code project threads and answers decision cards.
 // One session polls (leader, via lock.json); the rest only show the status line.
-// Writes: D/state.json (feed), D/results/<id>.json. Reads: D/actions/*.json.
+// Writes: D/state.json (feed), D/results/<id>.json. Reads: D/actions/*.json, D/posts/*.json (any session; results in D/posts/results/).
 // Never logs tokens or message bodies.
 
 const API = 'https://api.anthropic.com'
+/** The app posts to a relative /v1/filestore URL; tried in this order, the next on a 404/405. */
+const FILESTORE_HOSTS = ['https://api.anthropic.com', 'https://claude.ai']
 const TICK_MS = 2_000
 const LOCK_REFRESH_MS = 10_000
 const CHANNELS_EVERY_MS = 60_000
@@ -56,11 +59,11 @@ function headers(app = false): Record<string, string> {
 }
 
 /** One API call; a 401 is retried once after 2 s. Rejects `{ status }` on a non-2xx. */
-async function api($: $, method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown): Promise<any> {
+async function api($: $, method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown, app = false): Promise<any> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const auth = (await $.session.authorize())?.handle
     if (!auth) throw { status: 0 } satisfies HttpErr
-    const h = headers(method === 'PATCH')
+    const h = headers(app || method === 'PATCH')
     if (body !== undefined) h['content-type'] = 'application/json'
     const res = await $.http.fetch(API + url, { method, headers: h, auth, ...(body !== undefined && { body: JSON.stringify(body) }) })
     if (res.ok) return res.text ? JSON.parse(res.text) : {}
@@ -213,6 +216,97 @@ async function handleActions($: $) {
   }
 }
 
+// ---- posts (Field Notes hub) ---------------------------------------------------
+// D\posts\<any>.json: {"v":1,"id","kind":"post","project":"chan_...","thread":"cmsg_... (root)","text",
+// "image"?:{"path","mime","width"?,"height"?}}. Handled by any session running this version, not only
+// the leader (rename claims it), so an older leader never eats one as "unknown kind".
+
+const randomBytes = (n: number) => crypto.getRandomValues(new Uint8Array(n))
+
+/** Stages an image the app's way: beginUpload grant, then createFile with the grant's JWT. */
+async function stageImage($: $, post: Post): Promise<{ staged: Staged; host: string }> {
+  const img = post.image!
+  const read = await $.fs.read(img.path, { as: 'bytes', length: POST_MAX_IMAGE_BYTES + 1 }) as { base64: string }
+  const bytes = Uint8Array.fromBase64(read.base64)
+  if (bytes.length > POST_MAX_IMAGE_BYTES) throw { status: 413, reason: 'too_large' }
+  const size = img.mime === 'image/png' ? pngSize(bytes) : null
+  const begin = (session: boolean) => api($, 'POST', `/v1/code/channels/${encodeURIComponent(post.project)}/files:beginUpload`,
+    session ? { size_bytes: bytes.length, session_upload: true, reply_to_message_id: post.thread } : { size_bytes: bytes.length }, true)
+  // Like the app: the thread's session upload first; where the server refuses it ("a large file
+  // can't be attached here right now", or a grant without session_upload), a project upload.
+  let session = true
+  let raw: any
+  try {
+    raw = await begin(true)
+    if (raw?.session_upload !== true) throw { status: 400, reason: 'no session upload' }
+  } catch (err) {
+    if ((err as HttpErr).status !== 400) throw err
+    session = false
+    raw = await begin(false)
+  }
+  const grant = grantFrom(raw)
+  if (!grant) throw { status: 502, reason: 'bad upload grant' }
+  if (grant.maxBytes !== null && bytes.length > grant.maxBytes) throw { status: 413, reason: 'too_large' }
+  const boundary = `aideck${uuid(randomBytes(16)).replace(/-/g, '')}`
+  const filename = baseName(img.path)
+  const uploadPath = session ? grant.path + extOf(filename) : grant.path
+  const body = multipart(boundary, { filesystem_id: grant.filesystemId, path: uploadPath, media_type: img.mime, overwrite_existing: true }, bytes, filename, img.mime)
+  let last = { status: 0, reason: 'no host' }
+  for (const host of FILESTORE_HOSTS) {
+    const res = await $.http.fetch(`${host}/v1/filestore/fs/createFile`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${grant.jwt}`, 'content-type': `multipart/form-data; boundary=${boundary}`, ...(org && { 'x-organization-uuid': org }) },
+      body: { base64: body.toBase64() },
+      timeoutMs: 60_000,
+    })
+    if (res.ok) {
+      const width = img.width ?? size?.width ?? null
+      const height = img.height ?? size?.height ?? null
+      return { staged: { path: uploadPath, session, filename, mime: img.mime, width, height }, host }
+    }
+    // The server's own error text (no secrets in it) says why; kept short.
+    last = { status: res.status, reason: `${uploadError(res.status, res.text ?? '')} at ${host}: ${(res.text ?? '').replace(/\s+/g, ' ').slice(0, 160)}` }
+    if (res.status !== 404 && res.status !== 405) break
+  }
+  throw last
+}
+
+async function handlePosts($: $) {
+  let entries: { name: string; kind: string }[] = []
+  try { entries = await $.fs.list(path('posts')) } catch { return }
+  for (const entry of entries) {
+    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
+    const src = path('posts', entry.name)
+    const taking = `${src}.taking`
+    if (!(await move($, src, taking))) continue
+    const verdict = checkPost(await readJson(taking, $))
+    const fallbackId = entry.name.replace(/\.json$/, '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'unknown'
+    const id = verdict.ok ? verdict.post.id : (verdict.id ?? fallbackId)
+    const at = async () => new Date(await $.clock.now()).toISOString()
+    let result: Record<string, unknown>
+    if (!verdict.ok) {
+      result = { id, ok: false, status: null, error: verdict.error, at: await at() }
+    } else {
+      const p = verdict.post
+      let step = 'upload'
+      try {
+        const up = p.image ? await stageImage($, p) : null
+        step = 'message'
+        const r = await api($, 'POST', `/v1/code/channels/${encodeURIComponent(p.project)}/messages`, messageBody(p, uuid(randomBytes(16)), up?.staged ?? null), true)
+        result = { id, ok: true, status: 200, error: null, message: typeof r?.message_id === 'string' ? r.message_id : null, filestoreHost: up?.host ?? null, at: await at() }
+        projectAt.set(p.project, 0)
+      } catch (err) {
+        const e = err as { status?: number; reason?: string; message?: string }
+        result = { id, ok: false, status: e.status ?? null, error: `${step}: ${e.reason || e.message || `http ${e.status ?? 'error'}`}`, at: await at() }
+        note($, `post ${step}`, err)
+      }
+    }
+    // Not D/results: the deck takes (and deletes) every file there as a decision outcome.
+    await writeAtomic($, path('posts', 'results', `${id}.json`), JSON.stringify(result))
+    await remove($, taking)
+  }
+}
+
 /** Logs a failure once per distinct message; never a token or a message body. */
 let lastNote = ''
 function note($: $, where: string, err: unknown) {
@@ -230,6 +324,7 @@ async function tick($: $) {
   try {
     const now = await $.clock.now()
     await electOrRefresh($, now)
+    await handlePosts($)
     if (!leader) {
       const shown = await readJson(path('state.json'), $)
       if (shown?.v === 2) $.ui.status(statusLine(shown))
@@ -279,6 +374,7 @@ export const register: Register = on => {
       nonce = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('')
       org = await orgId($)
       await $.fs.write(path('actions', '.keep'), '')
+      await $.fs.write(path('posts', '.keep'), '')
       timer?.cancel()
       timer = $.clock.every(TICK_MS, () => tick($))
       void tick($)
