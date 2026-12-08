@@ -187,6 +187,8 @@ history:
     date: '2026-11-30T08:59:53.863Z'
 swimlane: null
 needsAction: null
+subtasks:
+  - AIDECK-93
 ---
 > **TL;DR:** Hold a round button to dictate into the focused window (the Claude desktop app prompt) using **local Whisper**, shipped as an **optional plugin** for the app (not bundled by default).
 
