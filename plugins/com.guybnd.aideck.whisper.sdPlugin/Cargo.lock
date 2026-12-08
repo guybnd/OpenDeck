@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aideck-whisper"
-version = "0.6.11"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "cpal",

@@ -37,6 +37,35 @@ static LAST: Mutex<Option<send::Last<Settings>>> = Mutex::new(None);
 /// Settings of the recording a held Send / Redo started (its release finishes it).
 static LAST_REDO_SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
 static PRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Idle unload timeout in minutes (0 = never). Keys can differ: the key last pressed (or whose
+/// settings were last edited) wins, since that's the setting the user is acting on right now.
+static IDLE_MINUTES: std::sync::atomic::AtomicU32 =
+	std::sync::atomic::AtomicU32::new(transcribe::DEFAULT_IDLE_MINUTES);
+/// How often the idle unload checks.
+const IDLE_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Background: free the model once it has been idle past the timeout. Never during a recording
+/// (RECORDING) or a load/transcription (they hold the model's lock). The next press loads it
+/// again while you talk (start() -> preload), so the reload is hidden behind speech.
+fn spawn_idle_unload() {
+	tokio::spawn(async {
+		loop {
+			tokio::time::sleep(IDLE_CHECK).await;
+			let minutes = IDLE_MINUTES.load(std::sync::atomic::Ordering::Relaxed);
+			let recording = RECORDING.lock().unwrap().is_some();
+			let unloaded = tokio::task::spawn_blocking(move || {
+				transcribe::unload_if_idle(transcribe::idle_timeout(minutes), recording)
+			})
+			.await;
+			if let Ok(Some((id, idle))) = unloaded {
+				log::info!(
+					"push-to-talk: unloaded {id} after {} min idle",
+					idle.as_secs() / 60
+				);
+			}
+		}
+	});
+}
 static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Download>>> =
 	LazyLock::new(Default::default);
 
@@ -68,6 +97,8 @@ struct Settings {
 	/// the press is kept, so the first word isn't lost while the mic wakes up. Windows shows its
 	/// microphone-in-use icon while it's open. Audio stays in memory and is only kept on a press.
 	keep_mic: bool,
+	/// Free the model's GPU memory after this many idle minutes; 0 = never.
+	idle_unload: u32,
 }
 
 impl Default for Settings {
@@ -80,6 +111,7 @@ impl Default for Settings {
 			mic: String::new(),
 			target: "auto".to_owned(),
 			keep_mic: true,
+			idle_unload: transcribe::DEFAULT_IDLE_MINUTES,
 		}
 	}
 }
@@ -186,6 +218,8 @@ async fn show_idle(instance: &Instance, settings: &Settings) {
 }
 
 async fn start(instance: &Instance, settings: &Settings) {
+	IDLE_MINUTES.store(settings.idle_unload, std::sync::atomic::Ordering::Relaxed);
+	transcribe::touch();
 	let m = model::find(&settings.model);
 	if !model::path(m).exists() {
 		log::warn!("push-to-talk: model {} not downloaded", m.id);
@@ -584,6 +618,7 @@ impl Action for PushToTalk {
 	) -> OpenActionResult<()> {
 		// Only the settings panel sends settings: its model/mic become everyone's.
 		update_shared(settings);
+		IDLE_MINUTES.store(settings.idle_unload, std::sync::atomic::Ordering::Relaxed);
 		let settings = &effective(settings);
 		show_idle(instance, settings).await;
 		warm(settings);
@@ -782,6 +817,7 @@ async fn main() -> OpenActionResult<()> {
 	}
 	register_action(PushToTalk).await;
 	register_action(SendRedo).await;
+	spawn_idle_unload();
 	run(args).await
 }
 
@@ -820,6 +856,7 @@ mod tests {
 		let s: Settings = serde_json::from_str("{}").unwrap();
 		assert_eq!(s.model, model::DEFAULT);
 		assert!(!s.enter);
+		assert_eq!(s.idle_unload, 10, "existing keys get the 10 min default");
 	}
 
 	#[test]

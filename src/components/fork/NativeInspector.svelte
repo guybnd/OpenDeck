@@ -5,7 +5,7 @@
 	import type { PanelKind, PttModel } from "$lib/fork/nativePanels";
 
 	import { feedState } from "$lib/fork/feedStore";
-	import { launchSettings, modelStatus, pttSettings, sendTextSettings } from "$lib/fork/nativePanels";
+	import { IDLE_MINUTES, launchSettings, modelStatus, pttSettings, sendTextSettings } from "$lib/fork/nativePanels";
 	import { getWebserverUrl } from "$lib/ports";
 	import { localisations } from "$lib/settings";
 
@@ -170,6 +170,14 @@
 		</label>
 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={ptt.enter} on:change={savePtt} /> Press Enter after (send right away)</label>
 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={ptt.keep_mic} on:change={savePtt} /> Keep the mic open between presses</label>
+		<label class="flex flex-col gap-1">
+			<span>Free GPU memory after idle</span>
+			<select class={field} bind:value={ptt.idle_unload} on:change={savePtt}>
+				{#each IDLE_MINUTES as m}
+					<option value={m}>{m == 0 ? "Never (keep the model loaded)" : `${m} min`}</option>
+				{/each}
+			</select>
+		</label>
 		<label class="flex flex-col gap-1">
 			<span>Words</span>
 			<textarea class={field} rows="2" bind:value={ptt.words} on:input={savePtt} placeholder="Names and terms it should spell right, e.g. Guy, Event Horizon"

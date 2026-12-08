@@ -24,6 +24,9 @@
 				enter.checked = !!settings.enter;
 				const keepMic = document.getElementById("keepMic");
 				keepMic.checked = settings.keep_mic !== false;
+				const idle = document.getElementById("idle");
+				idle.value = String(settings.idle_unload ?? 10);
+				if (!idle.value) idle.value = "10";
 				const words = document.getElementById("words");
 				words.value = settings.words ?? "";
 				const mic = document.getElementById("mic");
@@ -37,7 +40,7 @@
 					payload: { request, model: model.value },
 				}));
 				save = () => {
-					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value, target: target.value, keep_mic: keepMic.checked };
+					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value, target: target.value, keep_mic: keepMic.checked, idle_unload: Number(idle.value) };
 					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
 					ask("status");
 				};
@@ -115,6 +118,17 @@
 		<div class="sdpi-item">
 			<div class="sdpi-item-label">Mic ready</div>
 			<label class="sdpi-item-value"><input type="checkbox" id="keepMic" onchange="save()" /> keep the mic open between presses (instant start, first word not lost; Windows shows its mic icon)</label>
+		</div>
+		<div class="sdpi-item">
+			<div class="sdpi-item-label">Free GPU</div>
+			<select id="idle" class="sdpi-item-value" onchange="save()" title="Free the model's GPU memory after this long without a press. The next press loads it again while you talk.">
+				<option value="0">Never (keep the model loaded)</option>
+				<option value="2">after 2 min idle</option>
+				<option value="5">after 5 min idle</option>
+				<option value="10">after 10 min idle</option>
+				<option value="30">after 30 min idle</option>
+				<option value="60">after 60 min idle</option>
+			</select>
 		</div>
 		<div class="sdpi-item">
 			<div class="sdpi-item-label">Words</div>
