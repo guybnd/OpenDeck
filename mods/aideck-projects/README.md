@@ -21,6 +21,17 @@ claude --plugin-dir E:\Git\aideck\mods\aideck-projects
 | `D\state.json` | mod | The feed, written atomically (temp file + rename) on change and at least every 30 s. |
 | `D\actions\<any>.json` | deck | A request: `{"v":1,"id":"<[A-Za-z0-9_-]{1,64}>","kind":"choose","project":"chan_…","decision":"cmsg_…","option":0}` |
 | `D\actions\<any>.json` | deck | Or resolve a thread (deck project view): `{"v":1,"id":"…","kind":"resolve","project":"chan_…","thread":"cmsg_… (root)"}` → `PATCH /v1/code/channels/{chan}/threads/{root}` with `{"resolved":true}`, the app's own Resolve (sent with the app's `anthropic-beta: ccr-byoc-2025-07-29` and `anthropic-client-feature: ccr`). |
+| `D\posts\<any>.json` | Field Notes hub | Post into a thread as the signed-in user: `{"v":1,"id":"…","kind":"post","project":"chan_…","thread":"cmsg_… (root)","text":"…","image"?:{"path":"C:\\…\\a.png","mime":"image/png","width"?,"height"?}}`. Any session running this version takes it (rename to `.taking`), not only the leader. Text: up to 30 000 UTF-8 bytes. Image: png/jpeg/gif/webp, up to ~4 MiB. |
+| `D\posts\results\<id>.json` | mod | `{"id","ok","status","error","message","filestoreHost","at"}`. Kept apart from `D\results`, which the deck consumes. |
+
+### Posting (Field Notes hub)
+
+Text works (tested 2026-12-08): `POST /v1/code/channels/{chan}/messages` with `{body, reply_to_message_id: <thread root>, client_message_id: <uuid>}`.
+
+Images follow the app's three steps, **not working yet**:
+1. `POST …/{chan}/files:beginUpload` `{size_bytes, session_upload: true, reply_to_message_id}`. On AI Dock's project this answered 400 "a large file can't be attached here right now"; the mod then asks `{size_bytes}` (a project upload), which the server granted.
+2. `POST {host}/v1/filestore/fs/createFile`, multipart `params` = `{filesystem_id, path, media_type, overwrite_existing: true}` + `file`, with `Authorization: Bearer <filestore_jwt>` and `x-organization-uuid`. On api.anthropic.com this answered 400; the server's error text is now kept in the result to find out why. The app sends it to a relative URL (the host it was loaded from), so the host is still unconfirmed.
+3. The message, with `attachments: [{staged_upload_path, filename, mime_type, image_width, image_height}]`.
 | `D\results\<id>.json` | mod | `{"id","ok","status","error","at"}`. The action file is removed. |
 
 ### state.json (v 2)
