@@ -14,7 +14,29 @@ history:
   - type: activity
     user: Agent
     date: '2026-12-08T08:07:35.147Z'
+    comment: Created ticket.
+    id: a-2026-12-08t08-07-35-147z
+  - type: activity
+    user: Agent
+    date: '2026-12-08T08:07:35.147Z'
     comment: Created as subtask of AIDECK-94.
+    id: a-2026-12-08t08-07-35-147z
+  - type: comment
+    user: Agent
+    comment: >-
+      Host found in the app code (app.asar). The desktop app builds every
+      filestore and /v1/code/devices URL on Ewt(), its claude.ai host, for
+      example `${Ewt()}/v1/filestore/fs/readFile` with the filestore JWT as
+      token. So createFile should go to
+      https://claude.ai/v1/filestore/fs/createFile, not api.anthropic.com
+      (that's where we got the 400). The fix is one line: FILESTORE_HOSTS =
+      ['https://claude.ai', 'https://api.anthropic.com'] in
+      mods/aideck-projects/hooks/register.ts. Retry blocked: the PC session's
+      safety check refused the second test-PNG post, because the approval came
+      relayed rather than in Guy's own words. Nothing was posted or changed.
+    date: '2026-12-08T08:11:11.351Z'
+    selfAttested: true
+    id: c-2026-12-08t08-11-11-351z
 ---
 > **TL;DR:** The mod can post text into a thread, but images don't work yet. The server refused the thread's own upload, and the project-upload fallback failed at the filestore step with a 400. Find the right host or headers for createFile, and say how images otherwise reach a thread.
 
