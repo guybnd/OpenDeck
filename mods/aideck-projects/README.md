@@ -28,9 +28,9 @@ claude --plugin-dir E:\Git\aideck\mods\aideck-projects
 
 Text works (tested 2026-12-08): `POST /v1/code/channels/{chan}/messages` with `{body, reply_to_message_id: <thread root>, client_message_id: <uuid>}`.
 
-Images follow the app's three steps, **not working yet**:
+Images work too (tested 2026-12-08, filestore on api.anthropic.com). They need Claude Code 2.1.335 or later: 2.1.319 sends a `{base64}` fetch body as the text "[object Object]", so createFile answers 400 "file missing from multipart form data". The three steps:
 1. `POST …/{chan}/files:beginUpload` `{size_bytes, session_upload: true, reply_to_message_id}`. On AI Dock's project this answered 400 "a large file can't be attached here right now"; the mod then asks `{size_bytes}` (a project upload), which the server granted.
-2. `POST {host}/v1/filestore/fs/createFile`, multipart `params` = `{filesystem_id, path, media_type, overwrite_existing: true}` + `file`, with `Authorization: Bearer <filestore_jwt>` and `x-organization-uuid`. On api.anthropic.com this answered 400; the server's error text is now kept in the result to find out why. The app sends it to a relative URL (the host it was loaded from), so the host is still unconfirmed.
+2. `POST {host}/v1/filestore/fs/createFile`, multipart `params` = `{filesystem_id, path, media_type, overwrite_existing: true}` + `file`, with `Authorization: Bearer <filestore_jwt>` and `x-organization-uuid`. api.anthropic.com takes it; claude.ai (the app's own host) answers non-browser requests with a Cloudflare 403, so it is only the fallback.
 3. The message, with `attachments: [{staged_upload_path, filename, mime_type, image_width, image_height}]`.
 | `D\results\<id>.json` | mod | `{"id","ok","status","error","at"}`. The action file is removed. |
 
