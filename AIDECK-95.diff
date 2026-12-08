@@ -1,0 +1,383 @@
+diff --git a/docs/fork/PLAN.md b/docs/fork/PLAN.md
+index e15fe1d..7a56f36 100644
+--- a/docs/fork/PLAN.md
++++ b/docs/fork/PLAN.md
+@@ -95,6 +95,7 @@ Design + Guy's picks: https://claude.ai/artifact/3eUrj1N4sWX8WLdCi3zxhW (layout
+ - GPU (whisper 0.5): when the CUDA toolkit is installed (CUDA_PATH), build.ts builds whisper with the `cuda` feature for this PC's GPU only (CUDAARCHS=native) and bundles cudart/cublas DLLs next to the exe; OPENDECK_WHISPER_CPU=1 forces CPU. Flash attention on GPU. Measured on Guy's RTX 3090: ~1.7-2 s per CLI call including model load (vs ~9 s for small.en on his busy CPU). small.en stays the default: Turbo q5_0 invented a phrase on a quiet clip.
+ - Whisper 0.6: no default prompt (the coding-words prompt made Whisper invent "OpenDeck" on unclear audio; only the key's own Words are used, like Field notes); full-precision Large v3 Turbo offered. Mic stays open between presses by default ("Mic ready" setting) with a 0.5-1 s pre-roll: opening NVIDIA Broadcast on each press took ~2 s and mangled the first word. The key shows Recording before the mic opens.
+ - Whisper 0.6.5: Model and Mic are one shared setting for every push-to-talk key (stored in shared.json next to the models); changing it on any key changes all of them. Words, Enter and target stay per key.
++- Whisper 0.7: idle unload. The loaded model (~2 GB VRAM for large-v3-turbo) is freed after a per-key "Free GPU" timeout (Never / 2 / 5 / 10 / 30 / 60 min, default 10; the key last pressed or edited sets it). Never during a recording, load or transcription; the next press reloads it while you talk (~1 s on the 3090), so it's hidden behind speech. Log: "push-to-talk: unloaded <model> after N min idle". Decision logic: `transcribe::should_unload` (unit-tested).
+ - Build needs CMake (VS Build Tools' copy is found automatically); without it the plugin is skipped, not the app build. `WHISPER_DONT_GENERATE_BINDINGS=1` = no libclang.
+ - Self-test CLI: `aideck-whisper.exe download [model]`, `aideck-whisper.exe transcribe-wav <file.wav> [model]`.
+ 
+diff --git a/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.lock b/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.lock
+index 9a25b3f..7bf4ca5 100644
+--- a/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.lock
++++ b/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.lock
+@@ -19,7 +19,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "aideck-whisper"
+-version = "0.6.11"
++version = "0.7.0"
+ dependencies = [
+  "anyhow",
+  "cpal",
+diff --git a/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.toml b/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.toml
+index 6cbf545..af2f53a 100644
+--- a/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.toml
++++ b/plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "aideck-whisper"
+-version = "0.6.11"
++version = "0.7.0"
+ authors = ["guybnd"]
+ license = "GPL-3.0-or-later"
+ edition = "2024"
+diff --git a/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/manifest.json b/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/manifest.json
+index 9162b9e..5383d9f 100644
+--- a/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/manifest.json
++++ b/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/manifest.json
+@@ -2,7 +2,7 @@
+ 	"Name": "AI Dock: Push to Talk",
+ 	"Description": "Hold a key to talk, release to type it into the focused window. Speech-to-text runs locally (Whisper).",
+ 	"Author": "guybnd",
+-	"Version": "0.6.11",
++	"Version": "0.7.0",
+ 	"CodePaths": {
+ 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/aideck-whisper.exe",
+ 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/aideck-whisper",
+diff --git a/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/propertyInspector/ptt.html b/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/propertyInspector/ptt.html
+index 1b19bfc..c459754 100644
+--- a/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/propertyInspector/ptt.html
++++ b/plugins/com.guybnd.aideck.whisper.sdPlugin/assets/propertyInspector/ptt.html
+@@ -24,6 +24,9 @@
+ 				enter.checked = !!settings.enter;
+ 				const keepMic = document.getElementById("keepMic");
+ 				keepMic.checked = settings.keep_mic !== false;
++				const idle = document.getElementById("idle");
++				idle.value = String(settings.idle_unload ?? 10);
++				if (!idle.value) idle.value = "10";
+ 				const words = document.getElementById("words");
+ 				words.value = settings.words ?? "";
+ 				const mic = document.getElementById("mic");
+@@ -37,7 +40,7 @@
+ 					payload: { request, model: model.value },
+ 				}));
+ 				save = () => {
+-					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value, target: target.value, keep_mic: keepMic.checked };
++					settings = { model: model.value, enter: enter.checked, words: words.value, picked: !!settings.picked, mic: mic.value, target: target.value, keep_mic: keepMic.checked, idle_unload: Number(idle.value) };
+ 					websocket.send(JSON.stringify({ event: "setSettings", context: inActionInfo.context, payload: settings }));
+ 					ask("status");
+ 				};
+@@ -116,6 +119,17 @@
+ 			<div class="sdpi-item-label">Mic ready</div>
+ 			<label class="sdpi-item-value"><input type="checkbox" id="keepMic" onchange="save()" /> keep the mic open between presses (instant start, first word not lost; Windows shows its mic icon)</label>
+ 		</div>
++		<div class="sdpi-item">
++			<div class="sdpi-item-label">Free GPU</div>
++			<select id="idle" class="sdpi-item-value" onchange="save()" title="Free the model's GPU memory after this long without a press. The next press loads it again while you talk.">
++				<option value="0">Never (keep the model loaded)</option>
++				<option value="2">after 2 min idle</option>
++				<option value="5">after 5 min idle</option>
++				<option value="10">after 10 min idle</option>
++				<option value="30">after 30 min idle</option>
++				<option value="60">after 60 min idle</option>
++			</select>
++		</div>
+ 		<div class="sdpi-item">
+ 			<div class="sdpi-item-label">Words</div>
+ 			<textarea id="words" class="sdpi-item-value" rows="3" oninput="save()" placeholder="Names and terms it should spell right, e.g. Guy, Event Horizon, FHOOU"></textarea>
+diff --git a/plugins/com.guybnd.aideck.whisper.sdPlugin/src/main.rs b/plugins/com.guybnd.aideck.whisper.sdPlugin/src/main.rs
+index 69f6776..25c4963 100644
+--- a/plugins/com.guybnd.aideck.whisper.sdPlugin/src/main.rs
++++ b/plugins/com.guybnd.aideck.whisper.sdPlugin/src/main.rs
+@@ -37,6 +37,35 @@ static LAST: Mutex<Option<send::Last<Settings>>> = Mutex::new(None);
+ /// Settings of the recording a held Send / Redo started (its release finishes it).
+ static LAST_REDO_SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
+ static PRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++/// Idle unload timeout in minutes (0 = never). Keys can differ: the key last pressed (or whose
++/// settings were last edited) wins, since that's the setting the user is acting on right now.
++static IDLE_MINUTES: std::sync::atomic::AtomicU32 =
++	std::sync::atomic::AtomicU32::new(transcribe::DEFAULT_IDLE_MINUTES);
++/// How often the idle unload checks.
++const IDLE_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
++
++/// Background: free the model once it has been idle past the timeout. Never during a recording
++/// (RECORDING) or a load/transcription (they hold the model's lock). The next press loads it
++/// again while you talk (start() -> preload), so the reload is hidden behind speech.
++fn spawn_idle_unload() {
++	tokio::spawn(async {
++		loop {
++			tokio::time::sleep(IDLE_CHECK).await;
++			let minutes = IDLE_MINUTES.load(std::sync::atomic::Ordering::Relaxed);
++			let recording = RECORDING.lock().unwrap().is_some();
++			let unloaded = tokio::task::spawn_blocking(move || {
++				transcribe::unload_if_idle(transcribe::idle_timeout(minutes), recording)
++			})
++			.await;
++			if let Ok(Some((id, idle))) = unloaded {
++				log::info!(
++					"push-to-talk: unloaded {id} after {} min idle",
++					idle.as_secs() / 60
++				);
++			}
++		}
++	});
++}
+ static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Download>>> =
+ 	LazyLock::new(Default::default);
+ 
+@@ -68,6 +97,8 @@ struct Settings {
+ 	/// the press is kept, so the first word isn't lost while the mic wakes up. Windows shows its
+ 	/// microphone-in-use icon while it's open. Audio stays in memory and is only kept on a press.
+ 	keep_mic: bool,
++	/// Free the model's GPU memory after this many idle minutes; 0 = never.
++	idle_unload: u32,
+ }
+ 
+ impl Default for Settings {
+@@ -80,6 +111,7 @@ impl Default for Settings {
+ 			mic: String::new(),
+ 			target: "auto".to_owned(),
+ 			keep_mic: true,
++			idle_unload: transcribe::DEFAULT_IDLE_MINUTES,
+ 		}
+ 	}
+ }
+@@ -186,6 +218,8 @@ async fn show_idle(instance: &Instance, settings: &Settings) {
+ }
+ 
+ async fn start(instance: &Instance, settings: &Settings) {
++	IDLE_MINUTES.store(settings.idle_unload, std::sync::atomic::Ordering::Relaxed);
++	transcribe::touch();
+ 	let m = model::find(&settings.model);
+ 	if !model::path(m).exists() {
+ 		log::warn!("push-to-talk: model {} not downloaded", m.id);
+@@ -584,6 +618,7 @@ impl Action for PushToTalk {
+ 	) -> OpenActionResult<()> {
+ 		// Only the settings panel sends settings: its model/mic become everyone's.
+ 		update_shared(settings);
++		IDLE_MINUTES.store(settings.idle_unload, std::sync::atomic::Ordering::Relaxed);
+ 		let settings = &effective(settings);
+ 		show_idle(instance, settings).await;
+ 		warm(settings);
+@@ -782,6 +817,7 @@ async fn main() -> OpenActionResult<()> {
+ 	}
+ 	register_action(PushToTalk).await;
+ 	register_action(SendRedo).await;
++	spawn_idle_unload();
+ 	run(args).await
+ }
+ 
+@@ -820,6 +856,7 @@ mod tests {
+ 		let s: Settings = serde_json::from_str("{}").unwrap();
+ 		assert_eq!(s.model, model::DEFAULT);
+ 		assert!(!s.enter);
++		assert_eq!(s.idle_unload, 10, "existing keys get the 10 min default");
+ 	}
+ 
+ 	#[test]
+diff --git a/plugins/com.guybnd.aideck.whisper.sdPlugin/src/transcribe.rs b/plugins/com.guybnd.aideck.whisper.sdPlugin/src/transcribe.rs
+index f67a130..98b7638 100644
+--- a/plugins/com.guybnd.aideck.whisper.sdPlugin/src/transcribe.rs
++++ b/plugins/com.guybnd.aideck.whisper.sdPlugin/src/transcribe.rs
+@@ -1,12 +1,65 @@
+ //! Local speech-to-text with whisper.cpp. The loaded model is cached between presses.
+ 
+ use std::sync::Mutex;
++use std::time::{Duration, Instant};
+ 
+ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+ 
+ use crate::model::{self, Model};
+ 
+ static CONTEXT: Mutex<Option<(&'static str, WhisperContext)>> = Mutex::new(None);
++/// Last time the model was loaded, used or a recording started (for the idle unload).
++static LAST_USE: Mutex<Option<Instant>> = Mutex::new(None);
++
++/// Default for "Free GPU memory after idle", in minutes.
++pub const DEFAULT_IDLE_MINUTES: u32 = 10;
++
++/// Mark the model as in use now (a press, a load, a transcription; any future external
++/// transcribe request should call this too).
++pub fn touch() {
++	*LAST_USE.lock().unwrap() = Some(Instant::now());
++}
++
++/// Idle timeout from the setting: 0 minutes = never unload.
++pub fn idle_timeout(minutes: u32) -> Option<Duration> {
++	(minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
++}
++
++/// Pure idle decision: unload once `timeout` has passed since `last_use`, never while `busy`
++/// (recording, loading or transcribing) and never when the timeout is off.
++pub fn should_unload(
++	last_use: Option<Instant>,
++	now: Instant,
++	timeout: Option<Duration>,
++	busy: bool,
++) -> bool {
++	match (last_use, timeout) {
++		(Some(last), Some(timeout)) if !busy => now.saturating_duration_since(last) >= timeout,
++		_ => false,
++	}
++}
++
++/// Drop the loaded model (frees its ~2 GB of VRAM) if it has been idle past `timeout`.
++/// `recording`: a press is in progress, so the model is about to be needed. A model that is
++/// loading or transcribing holds CONTEXT, so `try_lock` failing also means busy.
++/// Returns the unloaded model and how long it was idle.
++pub fn unload_if_idle(
++	timeout: Option<Duration>,
++	recording: bool,
++) -> Option<(&'static str, Duration)> {
++	let mut slot = CONTEXT.try_lock().ok()?;
++	let id = slot.as_ref()?.0;
++	let last = *LAST_USE.lock().unwrap();
++	let now = Instant::now();
++	if !should_unload(last, now, timeout, recording) {
++		return None;
++	}
++	*slot = None;
++	Some((
++		id,
++		last.map_or(Duration::ZERO, |l| now.saturating_duration_since(l)),
++	))
++}
+ 
+ /// Less than this much audio is a mis-press, not speech.
+ pub const MIN_SAMPLES: usize = crate::audio::WHISPER_RATE as usize * 3 / 10;
+@@ -40,6 +93,7 @@ fn load(
+ 	slot: &mut Option<(&'static str, WhisperContext)>,
+ 	model: &'static Model,
+ ) -> anyhow::Result<()> {
++	touch();
+ 	if slot.as_ref().is_some_and(|(id, _)| *id == model.id) {
+ 		return Ok(());
+ 	}
+@@ -60,6 +114,7 @@ fn load(
+ 		started.elapsed().as_secs_f32()
+ 	);
+ 	*slot = Some((model.id, ctx));
++	touch();
+ 	Ok(())
+ }
+ 
+@@ -174,7 +229,9 @@ pub fn transcribe(
+ 	params.set_print_progress(false);
+ 	params.set_print_realtime(false);
+ 	params.set_print_timestamps(false);
+-	state.full(params, samples)?;
++	let ran = state.full(params, samples);
++	touch();
++	ran?;
+ 	let mut text = String::new();
+ 	for segment in state.as_iter() {
+ 		// fork: Whisper's own "this was no speech" vote.
+@@ -245,6 +302,36 @@ mod tests {
+ 		assert!(transcribe(m, &silence, &Tuning::legacy()).is_err());
+ 	}
+ 
++	#[test]
++	fn idle_unload_decision() {
++		let t0 = Instant::now();
++		let ten = idle_timeout(10);
++		assert_eq!(ten, Some(Duration::from_secs(600)));
++		let at = |secs| t0 + Duration::from_secs(secs);
++		assert!(
++			!should_unload(Some(t0), at(599), ten, false),
++			"not idle long enough"
++		);
++		assert!(should_unload(Some(t0), at(600), ten, false));
++		assert!(should_unload(Some(t0), at(7200), ten, false));
++		assert!(
++			!should_unload(Some(t0), at(7200), ten, true),
++			"recording or transcribing"
++		);
++		assert!(
++			!should_unload(Some(t0), at(7200), idle_timeout(0), false),
++			"Never"
++		);
++		assert!(!should_unload(None, at(7200), ten, false), "never used");
++		// A clock that went backwards (last use after now) is not idle.
++		assert!(!should_unload(Some(at(10)), t0, ten, false));
++	}
++
++	#[test]
++	fn nothing_to_unload_without_a_model() {
++		assert_eq!(unload_if_idle(Some(Duration::ZERO), false), None);
++	}
++
+ 	#[test]
+ 	fn prompt_adds_user_words() {
+ 		assert_eq!(initial_prompt(" \n,"), None);
+diff --git a/scripts/fork/tests/nativePanels_test.ts b/scripts/fork/tests/nativePanels_test.ts
+index 5182c6f..0eac394 100644
+--- a/scripts/fork/tests/nativePanels_test.ts
++++ b/scripts/fork/tests/nativePanels_test.ts
+@@ -20,6 +20,9 @@ Deno.test("settings defaults match the HTML inspectors", () => {
+ 	assert.equal(p.keep_mic, true);
+ 	assert.equal(pttSettings({ keep_mic: false, target: "x" }).keep_mic, false);
+ 	assert.equal(pttSettings({ target: "x" }).target, "auto");
++	assert.equal(p.idle_unload, 10);
++	assert.equal(pttSettings({ idle_unload: 0 }).idle_unload, 0);
++	assert.equal(pttSettings({ idle_unload: 7 }).idle_unload, 10);
+ });
+ 
+ Deno.test("model status lines", () => {
+diff --git a/src/components/fork/NativeInspector.svelte b/src/components/fork/NativeInspector.svelte
+index 511ffdc..9e3b961 100644
+--- a/src/components/fork/NativeInspector.svelte
++++ b/src/components/fork/NativeInspector.svelte
+@@ -5,7 +5,7 @@
+ 	import type { PanelKind, PttModel } from "$lib/fork/nativePanels";
+ 
+ 	import { feedState } from "$lib/fork/feedStore";
+-	import { launchSettings, modelStatus, pttSettings, sendTextSettings } from "$lib/fork/nativePanels";
++	import { IDLE_MINUTES, launchSettings, modelStatus, pttSettings, sendTextSettings } from "$lib/fork/nativePanels";
+ 	import { getWebserverUrl } from "$lib/ports";
+ 	import { localisations } from "$lib/settings";
+ 
+@@ -170,6 +170,14 @@
+ 		</label>
+ 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={ptt.enter} on:change={savePtt} /> Press Enter after (send right away)</label>
+ 		<label class="flex items-center gap-2"><input type="checkbox" bind:checked={ptt.keep_mic} on:change={savePtt} /> Keep the mic open between presses</label>
++		<label class="flex flex-col gap-1">
++			<span>Free GPU memory after idle</span>
++			<select class={field} bind:value={ptt.idle_unload} on:change={savePtt}>
++				{#each IDLE_MINUTES as m}
++					<option value={m}>{m == 0 ? "Never (keep the model loaded)" : `${m} min`}</option>
++				{/each}
++			</select>
++		</label>
+ 		<label class="flex flex-col gap-1">
+ 			<span>Words</span>
+ 			<textarea class={field} rows="2" bind:value={ptt.words} on:input={savePtt} placeholder="Names and terms it should spell right, e.g. Guy, Event Horizon"
+diff --git a/src/lib/fork/nativePanels.ts b/src/lib/fork/nativePanels.ts
+index 06a728c..f8833d1 100644
+--- a/src/lib/fork/nativePanels.ts
++++ b/src/lib/fork/nativePanels.ts
+@@ -47,8 +47,13 @@ export interface PttSettings {
+ 	mic: string;
+ 	target: "auto" | "focused";
+ 	keep_mic: boolean;
++	/** Free the model's GPU memory after this many idle minutes; 0 = never. */
++	idle_unload: number;
+ }
+ 
++/** Choices for push-to-talk's "Free GPU memory after idle" (minutes, 0 = never). */
++export const IDLE_MINUTES = [0, 2, 5, 10, 30, 60];
++
+ export function pttSettings(s: any): PttSettings {
+ 	return {
+ 		model: String(s?.model ?? ""),
+@@ -58,6 +63,7 @@ export function pttSettings(s: any): PttSettings {
+ 		mic: String(s?.mic ?? ""),
+ 		target: s?.target === "focused" ? "focused" : "auto",
+ 		keep_mic: s?.keep_mic !== false,
++		idle_unload: IDLE_MINUTES.includes(Number(s?.idle_unload)) ? Number(s.idle_unload) : 10,
+ 	};
+ }
+ 

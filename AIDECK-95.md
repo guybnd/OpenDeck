@@ -1,7 +1,7 @@
 ---
 id: AIDECK-95
 title: 'Field Notes hub: delivery-path spike'
-status: In Progress
+status: Done
 priority: None
 effort: S
 assignee: unassigned
@@ -102,8 +102,95 @@ history:
       needs it anyway; I then run the test through it. (B) You allow it: run the
       probe yourself, or add a PowerShell allow rule for node on hubprobe.mjs.
       (C) Stop here with the endpoints traced.
-swimlane: require-input
+  - type: activity
+    user: Agent
+    date: '2026-12-08T08:07:24.890Z'
+    comment: Updated implementation link.
+    id: a-2026-12-08t08-07-24-890z
+  - type: comment
+    user: Agent
+    comment: >-
+      Guy approved the test post plus one PNG and skipped the paste test
+      (decision card, 07:35Z).
+    date: '2026-12-08T08:07:25.603Z'
+    id: c-2026-12-08t08-07-25-603z
+  - type: swimlane_change
+    swimlane: require-input
+    action: cleared
+    user: Agent
+    date: '2026-12-08T08:07:25.603Z'
+    comment: >-
+      Guy approved the test post plus one PNG and skipped the paste test
+      (decision card, 07:35Z).
+  - type: comment
+    user: Agent
+    comment: >-
+      Spike answered. Text into a project thread works through the
+      aideck-projects mod 0.3.0 "post" action, using the session's own sign-in.
+      PR #72 merged as 268ba16 through ship.ps1, full -Test passed. Live: "hub
+      test: ignore" landed at 07:40:35Z. Image: not yet. The session upload was
+      refused (400 "a large file can't be attached here right now"), and the
+      project-upload fallback's createFile on api.anthropic.com answered 400;
+      follow-up is AIDECK-96. Code session: images go as saved files plus a path
+      (paste test skipped by Guy).
+    date: '2026-12-08T08:07:37.196Z'
+    completionComment: true
+    id: c-2026-12-08t08-07-37-196z
+  - type: status_change
+    from: In Progress
+    to: Ready
+    user: Agent
+    date: '2026-12-08T08:07:37.196Z'
+  - type: comment
+    user: Agent
+    comment: >-
+      Delivery paths mapped. Text into a thread works (mod 0.3.0 post action, PR
+      #72). Images into threads are blocked at createFile (AIDECK-96). Images
+      into Code sessions go as saved files plus a path.
+    completionComment: true
+    date: '2026-12-08T08:07:47.978Z'
+    id: c-2026-12-08t08-07-47-978z
+  - type: status_change
+    from: Ready
+    to: Done
+    user: Agent
+    date: '2026-12-08T08:07:48.820Z'
+swimlane: null
 needsAction: null
+implementationLink: 'https://github.com/guybnd/OpenDeck/pull/72'
+baselineCommit: 66fa804dd15984ad52f3a45370ea8f989aad45ed
+diffSummary:
+  - file: docs/fork/PLAN.md
+    additions: 1
+    deletions: 0
+  - file: plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.lock
+    additions: 1
+    deletions: 1
+  - file: plugins/com.guybnd.aideck.whisper.sdPlugin/Cargo.toml
+    additions: 1
+    deletions: 1
+  - file: plugins/com.guybnd.aideck.whisper.sdPlugin/assets/manifest.json
+    additions: 1
+    deletions: 1
+  - file: >-
+      plugins/com.guybnd.aideck.whisper.sdPlugin/assets/propertyInspector/ptt.html
+    additions: 15
+    deletions: 1
+  - file: plugins/com.guybnd.aideck.whisper.sdPlugin/src/main.rs
+    additions: 37
+    deletions: 0
+  - file: plugins/com.guybnd.aideck.whisper.sdPlugin/src/transcribe.rs
+    additions: 88
+    deletions: 1
+  - file: scripts/fork/tests/nativePanels_test.ts
+    additions: 3
+    deletions: 0
+  - file: src/components/fork/NativeInspector.svelte
+    additions: 9
+    deletions: 1
+  - file: src/lib/fork/nativePanels.ts
+    additions: 6
+    deletions: 0
 ---
 > **TL;DR:** Both delivery paths look doable. Posting text into a project thread is mapped out but not tested live, because that needs Guy's own OK. Images into a Code session work through a file path the session reads; clipboard paste is likely but untested. Video only works as stills.
 

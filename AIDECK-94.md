@@ -17,6 +17,7 @@ history:
     id: a-2026-12-08t07-15-17-645z
 subtasks:
   - AIDECK-95
+  - AIDECK-96
 ---
 > **TL;DR:** Bundle the Field Notes Node server as an AI Dock plugin, so notes from the phone (text, pictures, video) arrive on the PC and AI Dock sends each one to the right Claude project thread or Code session.
 
